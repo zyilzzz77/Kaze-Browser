@@ -222,8 +222,10 @@
         data-left={pointer.x > frame.width - 130 || undefined}
         data-up={pointer.y > frame.height - 48 || undefined}
         style:left={`${pointer.x}px`}
-        style:top={`${pointer.y}px`}>{box.width} × {box.height} px</span
+        style:top={`${pointer.y}px`}
       >
+        {box.width} × {box.height} px
+      </span>
     {/if}
     <div
       class="bar"
@@ -253,20 +255,22 @@
         />
         <span class="unit">px</span>
       </span>
-      <Button size="compact" variant="ghost" onclick={() => screenshot.cancel()}
-        >{m.action_cancel()}</Button
-      >
-      <Button size="compact" onclick={() => void screenshot.finish(box, "copy")}
-        >{m.screenshot_copy_only()}</Button
-      >
-      <Button size="compact" onclick={() => void screenshot.finish(box, "save")}
-        >{m.screenshot_save()}</Button
-      >
+      <Button size="compact" variant="ghost" onclick={() => screenshot.cancel()}>
+        {m.action_cancel()}
+      </Button>
+      <Button size="compact" onclick={() => void screenshot.finish(box, "copy")}>
+        {m.screenshot_copy_only()}
+      </Button>
+      <Button size="compact" onclick={() => void screenshot.finish(box, "save")}>
+        {m.screenshot_save()}
+      </Button>
       <Button
         size="compact"
         variant="primary"
-        onclick={() => void screenshot.finish(box, "settings")}>{m.screenshot_capture()}</Button
+        onclick={() => void screenshot.finish(box, "settings")}
       >
+        {m.screenshot_capture()}
+      </Button>
     </div>
   {:else}
     <div class="dim"></div>
@@ -275,12 +279,12 @@
 
   <div class="modes" data-controls hidden={pointer !== null}>
     <span class="mode" aria-current="true">{m.screenshot_crop()}</span>
-    <Button size="compact" variant="ghost" onclick={() => void screenshot.finish(null, "settings")}
-      >{m.screenshot_visible()}</Button
-    >
-    <Button size="compact" variant="ghost" onclick={() => void screenshot.takeFull()}
-      >{m.screenshot_full()}</Button
-    >
+    <Button size="compact" variant="ghost" onclick={() => void screenshot.finish(null, "settings")}>
+      {m.screenshot_visible()}
+    </Button>
+    <Button size="compact" variant="ghost" onclick={() => void screenshot.takeFull()}>
+      {m.screenshot_full()}
+    </Button>
     <span class="rule" aria-hidden="true"></span>
     <SegmentedControl
       label={m.screenshot_ratio()}

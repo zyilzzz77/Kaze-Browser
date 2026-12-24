@@ -113,13 +113,13 @@
       {#if item.site_host && item.site_title}<span class="page">{item.site_title}</span>{/if}
     {/if}
     <span class="when">
-      <time datetime={new Date(item.copied_at * 1000).toISOString()}
-        >{relativeTime(item.copied_at, now)}</time
-      >
+      <time datetime={new Date(item.copied_at * 1000).toISOString()}>
+        {relativeTime(item.copied_at, now)}
+      </time>
       <span>{exactTime(item.copied_at)}</span>
-      {#if item.used_at !== null}<span
-          >{m.clipboard_last_used({ when: relativeTime(item.used_at, now) })}</span
-        >{/if}
+      {#if item.used_at !== null}<span>
+          {m.clipboard_last_used({ when: relativeTime(item.used_at, now) })}
+        </span>{/if}
     </span>
     <span class="size">{measure(item)}</span>
   </div>

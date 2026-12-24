@@ -175,8 +175,9 @@
           pending={busy === "manage"}
           disabled={!!busy && busy !== "manage"}
           onclick={() => void session.manage()}
-          >{m.account_billing_manage()}<Icon icon={ArrowUpRight01Icon} size={13} /></Button
-        >{/if}
+        >
+          {m.account_billing_manage()}<Icon icon={ArrowUpRight01Icon} size={13} />
+        </Button>{/if}
     </header>
     {#if ai}<div class="usage">
         <h4>{m.account_usage_title()}</h4>
@@ -200,16 +201,20 @@
         {#if canPlans && !paid}<Button
             variant="primary"
             disabled={!!busy}
-            onclick={() => void showPlans()}>{m.account_upgrade()}</Button
-          >{/if}
+            onclick={() => void showPlans()}
+          >
+            {m.account_upgrade()}
+          </Button>{/if}
         {#if canCredits}<Button
             variant={paid ? "primary" : "secondary"}
             disabled={!!busy}
-            onclick={() => void showCredits()}>{m.account_credits_open()}</Button
-          >{/if}
-        {#if canPlans && paid}<Button disabled={!!busy} onclick={() => void showPlans()}
-            >{m.account_plans_change()}</Button
-          >{/if}
+            onclick={() => void showCredits()}
+          >
+            {m.account_credits_open()}
+          </Button>{/if}
+        {#if canPlans && paid}<Button disabled={!!busy} onclick={() => void showPlans()}>
+            {m.account_plans_change()}
+          </Button>{/if}
       </div>{/if}
     {#if review}<div class="review" role="status">
         <h4>{m.account_review_title()}</h4>
@@ -220,25 +225,27 @@
             onclick={(event) => {
               event.preventDefault();
               void commands.browserOpenUrl(SUPPORT_MAIL, true).catch(() => {});
-            }}>{m.account_review_contact()}</a
-          >.
+            }}
+          >
+            {m.account_review_contact()}
+          </a>.
         </p>
       </div>{/if}
     {#if Change && change}<Change />{/if}
     {#if ai}<div class="rows" class:flush={!!(Change && change)}>
-        {#if bonusLine}<SettingsRow title={m.account_bonus_title()}
-            ><span class="value">{bonusLine}</span></SettingsRow
-          >{/if}
-        {#if per}<SettingsRow title={m.account_extra_title()}
-            ><span class="value" data-none={!hasPurchased || undefined}
-              >{hasPurchased
+        {#if bonusLine}<SettingsRow title={m.account_bonus_title()}>
+            <span class="value">{bonusLine}</span>
+          </SettingsRow>{/if}
+        {#if per}<SettingsRow title={m.account_extra_title()}>
+            <span class="value" data-none={!hasPurchased || undefined}>
+              {hasPurchased
                 ? m.account_extra_value({ amount: purchased ?? "0" })
-                : m.account_extra_none()}</span
-            ></SettingsRow
-          >{/if}
-        {#if heldCredits}<SettingsRow title={m.account_held_title()}
-            ><span class="value">{m.account_held_value({ amount: heldCredits })}</span></SettingsRow
-          >{/if}
+                : m.account_extra_none()}
+            </span>
+          </SettingsRow>{/if}
+        {#if heldCredits}<SettingsRow title={m.account_held_title()}>
+            <span class="value">{m.account_held_value({ amount: heldCredits })}</span>
+          </SettingsRow>{/if}
         <AccountDailyLimit />
         <button
           type="button"

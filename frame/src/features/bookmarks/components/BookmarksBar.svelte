@@ -176,9 +176,9 @@
 <div class="bookmarks-bar" role="toolbar" aria-label={m.bookmarks_bar_label()}>
   <div class="bookmarks-bar-scroll" data-tauri-drag-region="deep" onwheel={wheel}>
     {#if folders.length === 0 && rootLinks.length === 0}
-      <span class="bookmarks-bar-empty"
-        >{addKeys ? m.bookmarks_bar_empty({ keys: addKeys }) : m.bookmarks_empty()}</span
-      >
+      <span class="bookmarks-bar-empty">
+        {addKeys ? m.bookmarks_bar_empty({ keys: addKeys }) : m.bookmarks_empty()}
+      </span>
     {:else}
       {#each folders as folder (folder.id)}
         <button
@@ -191,9 +191,9 @@
         >
           <Icon icon={Folder01Icon} size={14} />
           <span>{folder.title}</span>
-          <span class="folder-chevron" aria-hidden="true"
-            ><Icon icon={ArrowRight01Icon} size={11} /></span
-          >
+          <span class="folder-chevron" aria-hidden="true">
+            <Icon icon={ArrowRight01Icon} size={11} />
+          </span>
         </button>
       {/each}
       {#each rootLinks as item (item.id)}

@@ -17,9 +17,9 @@
   }
 </script>
 
-<Button size="compact" variant="ghost" disabled={!!busy} onclick={() => void start()}
-  >{m.account_email_change_open()}</Button
->
+<Button size="compact" variant="ghost" disabled={!!busy} onclick={() => void start()}>
+  {m.account_email_change_open()}
+</Button>
 
 {#if Flow}<AccountDialog bind:open title={m.account_email_change_title()} width={440}>
     <Flow onclose={() => (open = false)} />

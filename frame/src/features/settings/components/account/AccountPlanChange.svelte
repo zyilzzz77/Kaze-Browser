@@ -162,16 +162,19 @@
             disabled={!!busy && busy !== "plan_dismiss"}
             pending={busy === "plan_dismiss"}
             onclick={() => (step === "review" ? void session.dismissPlanChange() : back())}
-            >{m.action_cancel()}</Button
           >
+            {m.action_cancel()}
+          </Button>
           {#if expired}
             <Button
               size="compact"
               variant="primary"
               pending={busy === "plan_preview"}
               disabled={!!busy}
-              onclick={() => void renew()}>{m.account_change_new_quote()}</Button
+              onclick={() => void renew()}
             >
+              {m.account_change_new_quote()}
+            </Button>
           {:else}
             <Button
               size="compact"
@@ -204,8 +207,10 @@
           size="compact"
           variant="primary"
           disabled={!!busy}
-          onclick={() => void session.dismissPlanChange()}>{m.account_change_done()}</Button
+          onclick={() => void session.dismissPlanChange()}
         >
+          {m.account_change_done()}
+        </Button>
       </div>
     {:else if change.status === "scheduled"}
       <h4 id="change-title">
@@ -219,8 +224,10 @@
           size="compact"
           variant="primary"
           disabled={!!busy}
-          onclick={() => void session.dismissPlanChange()}>{m.account_change_done()}</Button
+          onclick={() => void session.dismissPlanChange()}
         >
+          {m.account_change_done()}
+        </Button>
       </div>
     {:else}
       <h4 id="change-title">{m.account_change_failed()}</h4>
@@ -232,8 +239,10 @@
           size="compact"
           variant="primary"
           disabled={!!busy}
-          onclick={() => void session.dismissPlanChange()}>{m.account_change_done()}</Button
+          onclick={() => void session.dismissPlanChange()}
         >
+          {m.account_change_done()}
+        </Button>
       </div>
     {/if}
   </section>

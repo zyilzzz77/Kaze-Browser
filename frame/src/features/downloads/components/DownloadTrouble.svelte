@@ -31,9 +31,9 @@
     {#if tips}
       <p class="main" data-seen={tips.seen || undefined}>{tips.main}</p>
       {#if tips.more}<p>{tips.more}</p>{/if}
-      {#if tips.settings && onsettings}<button type="button" class="settings" onclick={onsettings}
-          >{m.prism_tip_settings()}</button
-        >{/if}
+      {#if tips.settings && onsettings}<button type="button" class="settings" onclick={onsettings}>
+          {m.prism_tip_settings()}
+        </button>{/if}
     {/if}
     {#if detail}<details class:fold>
         <summary>{m.prism_tip_detail()}</summary>

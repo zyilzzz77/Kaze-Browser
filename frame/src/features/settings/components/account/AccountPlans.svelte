@@ -97,8 +97,9 @@
         options={intervals.map((value) => ({ value, label: intervalName(value) }))}
         bind:value={picked}
       />
-      {#if saving && interval === "yearly"}<span class="saving">{m.account_plans_two_months()}</span
-        >{/if}
+      {#if saving && interval === "yearly"}<span class="saving">
+          {m.account_plans_two_months()}
+        </span>{/if}
     </div>{/if}
   <ul class="cards">
     {#each cards as card (card.id)}
@@ -116,20 +117,21 @@
           {/each}
         </ul>
         <div class="action">
-          {#if card.action === "current"}<span class="here"
-              >{paid && held && card.id !== "free"
+          {#if card.action === "current"}<span class="here">
+              {paid && held && card.id !== "free"
                 ? m.account_plans_current_interval({ interval: intervalName(held) })
-                : m.account_plans_current()}</span
-            >
+                : m.account_plans_current()}
+            </span>
           {:else if card.action === "upgrade" || card.action === "switch"}<Button
               variant={card.downgrade ? "secondary" : "primary"}
               pending={working === card.id}
               disabled={!!busy || !!working}
               onclick={() => void choose(card)}
-              >{card.action === "upgrade"
+            >
+              {card.action === "upgrade"
                 ? m.account_upgrade_to({ plan: card.name })
-                : m.account_switch_to({ plan: card.name })}</Button
-            >{/if}
+                : m.account_switch_to({ plan: card.name })}
+            </Button>{/if}
         </div>
       </li>
     {/each}

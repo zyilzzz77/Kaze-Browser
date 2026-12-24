@@ -186,24 +186,28 @@
       <p>
         {#if typeof status === "string"}<span class="address">{status}</span>{:else if status}<span
             class="status"
-            data-tone={status.tone}><span class="dot" aria-hidden="true"></span>{status.text}</span
-          >{:else}{description}{/if}
+            data-tone={status.tone}
+          >
+            <span class="dot" aria-hidden="true"></span>{status.text}
+          </span>{:else}{description}{/if}
       </p>
     </div>
     {#if !editing}
       <div class="actions">
         {#if !configured}
-          <Button size="compact" onclick={() => void edit()}
-            >{custom ? m.ai_endpoint_set_up() : m.ai_key_add()}</Button
-          >
+          <Button size="compact" onclick={() => void edit()}>
+            {custom ? m.ai_endpoint_set_up() : m.ai_key_add()}
+          </Button>
         {:else}
           {#if !custom}<Button
               size="compact"
               variant="ghost"
               pending={testing}
               disabled={!!session.busy}
-              onclick={() => void test()}>{m.ai_key_test()}</Button
-            >{/if}
+              onclick={() => void test()}
+            >
+              {m.ai_key_test()}
+            </Button>{/if}
           <Menu
             label={m.ai_key_options({ provider: name })}
             triggerClass="ai-row-more"
@@ -237,27 +241,29 @@
           void commands.browserOpenUrl(keyUrl, true).catch(() => {
             message = { text: m.ai_link_failed(), tone: "error" };
           });
-        }}>{m.ai_get_key({ provider: name })}</a
+        }}
       >
+        {m.ai_get_key({ provider: name })}
+      </a>
     </p>{/if}
-  {#if custom && !configured && !editing && local.length}<Fold
-      ><div class="local">
+  {#if custom && !configured && !editing && local.length}<Fold>
+      <div class="local">
         {#each local as server (server.kind)}<Button
             size="compact"
             disabled={!!session.busy}
             onclick={() => void useLocal(server)}
-            >{server.kind === "ollama"
-              ? m.ai_local_use_ollama()
-              : m.ai_local_use_lm_studio()}</Button
-          >{/each}
-      </div></Fold
-    >{/if}
-  {#if custom && ollama && !editing}<Fold><p class="message">{m.ai_local_ollama_context()}</p></Fold
-    >{/if}
+          >
+            {server.kind === "ollama" ? m.ai_local_use_ollama() : m.ai_local_use_lm_studio()}
+          </Button>{/each}
+      </div>
+    </Fold>{/if}
+  {#if custom && ollama && !editing}<Fold>
+      <p class="message">{m.ai_local_ollama_context()}</p>
+    </Fold>{/if}
   {#if providerFault && !message}<p class="message" role="status">{explain(providerFault)}</p>{/if}
   {#if editing}
-    <Fold
-      ><form
+    <Fold>
+      <form
         class="editor"
         bind:this={input}
         onsubmit={(event) => {
@@ -287,8 +293,10 @@
                 onclick={() => {
                   address = preset.base;
                   secret = "";
-                }}>{preset.label}</button
-              >{/each}
+                }}
+              >
+                {preset.label}
+              </button>{/each}
           </div>{/if}
         <Field
           label={custom ? m.ai_endpoint_key() : m.ai_key_field({ provider: name })}
@@ -307,11 +315,13 @@
             variant="primary"
             type="submit"
             pending={saving}
-            disabled={custom ? !address.trim() : !secret.trim()}>{m.ai_key_save()}</Button
+            disabled={custom ? !address.trim() : !secret.trim()}
           >
+            {m.ai_key_save()}
+          </Button>
         </div>
-      </form></Fold
-    >
+      </form>
+    </Fold>
   {/if}
   {#if message}<p
       class="message"

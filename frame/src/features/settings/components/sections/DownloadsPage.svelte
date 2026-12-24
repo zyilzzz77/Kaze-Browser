@@ -15,7 +15,8 @@
       loadingLabel={m.download_loading()}
       failureLabel={m.surface_render_failed()}
       retryLabel={m.surface_retry()}
-      >{#snippet children(PrismDownloadSettings)}<PrismDownloadSettings
+    >
+      {#snippet children(PrismDownloadSettings)}<PrismDownloadSettings
           profile={tabs.profile()!.id}
-        />{/snippet}</LazyView
-    >{/key}{/if}
+        />{/snippet}
+    </LazyView>{/key}{/if}

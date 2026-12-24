@@ -249,8 +249,9 @@
             aria-label={m.space_icon_none()}
             title={m.space_icon_none()}
             onclick={() => change(() => (icon = null))}
-            ><Icon icon={UnavailableIcon} size={15} strokeWidth={1.6} /></button
           >
+            <Icon icon={UnavailableIcon} size={15} strokeWidth={1.6} />
+          </button>
           {#each SPACE_SYMBOLS as symbol, index (index)}
             <button
               type="button"
@@ -259,8 +260,9 @@
               aria-checked={icon?.kind === "symbol" && icon.index === index}
               aria-label={m.space_symbol({ index: String(index + 1) })}
               onclick={() => change(() => (icon = { kind: "symbol", index }))}
-              ><Icon icon={symbol} size={15} strokeWidth={1.8} /></button
             >
+              <Icon icon={symbol} size={15} strokeWidth={1.8} />
+            </button>
           {/each}
         </div>
       </div>
@@ -296,8 +298,9 @@
             title={m.space_theme_follows()}
             aria-label={m.space_theme_none()}
             onclick={() => change(() => (chosen = null))}
-            ><Icon icon={UnavailableIcon} size={14} strokeWidth={1.6} /></button
           >
+            <Icon icon={UnavailableIcon} size={14} strokeWidth={1.6} />
+          </button>
           {#snippet chip(label: string, value: SpaceThemeView, seeds: palette.Seeds)}
             <button
               type="button"
@@ -312,9 +315,9 @@
               onclick={() => change(() => (chosen = value))}
             >
               <span class="theme-swatch"><i></i></span>
-              {#if same(chosen, value)}<span class="theme-tick"
-                  ><Icon icon={Tick02Icon} size={9} strokeWidth={2.8} /></span
-                >{/if}
+              {#if same(chosen, value)}<span class="theme-tick">
+                  <Icon icon={Tick02Icon} size={9} strokeWidth={2.8} />
+                </span>{/if}
             </button>
           {/snippet}
           {#each palette.presets as entry (entry.id)}
@@ -347,15 +350,19 @@
             size="compact"
             variant="secondary"
             disabled={deleting}
-            onclick={() => (confirming = false)}>{m.space_cancel()}</Button
+            onclick={() => (confirming = false)}
           >
+            {m.space_cancel()}
+          </Button>
           <Button
             size="compact"
             variant="danger"
             disabled={sending}
             pending={deleting}
-            onclick={remove}>{m.space_delete_confirm()}</Button
+            onclick={remove}
           >
+            {m.space_delete_confirm()}
+          </Button>
         </div>
       </div>
     {:else}
@@ -369,11 +376,13 @@
               if (typing !== undefined) void commit();
               deleteFailed = false;
               confirming = true;
-            }}>{m.space_delete()}</Button
-          >{/if}
-        <Button size="compact" variant="primary" type="submit" pending={finishing}
-          >{m.space_done()}</Button
-        >
+            }}
+          >
+            {m.space_delete()}
+          </Button>{/if}
+        <Button size="compact" variant="primary" type="submit" pending={finishing}>
+          {m.space_done()}
+        </Button>
       </div>
     {/if}
   </form>

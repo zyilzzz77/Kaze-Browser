@@ -53,8 +53,10 @@
               class="favorites-pill"
               class:active={folder === item.id}
               title={item.title}
-              onclick={() => (folder = folder === item.id ? null : item.id)}>{item.title}</button
+              onclick={() => (folder = folder === item.id ? null : item.id)}
             >
+              {item.title}
+            </button>
           {/each}
         </div>
       {/if}

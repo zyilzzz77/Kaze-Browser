@@ -151,11 +151,11 @@
 
 {#snippet name(entry: DownloadView)}
   {@const parts = filenameParts(entry.filename)}
-  <span class="name" title={entry.filename}
-    ><span class="stem">{parts.stem}</span>{#if parts.extension}<span class="extension"
-        >{parts.extension}</span
-      >{/if}</span
-  >
+  <span class="name" title={entry.filename}>
+    <span class="stem">{parts.stem}</span>{#if parts.extension}<span class="extension">
+        {parts.extension}
+      </span>{/if}
+  </span>
 {/snippet}
 
 {#if !silent}<section
@@ -168,9 +168,9 @@
     {#if session.error}
       <div class="notice" role="alert">
         <p>{downloadErrors[session.error]()}</p>
-        <Button size="compact" variant="ghost" onclick={() => void session.retry()}
-          >{m.surface_retry()}</Button
-        >
+        <Button size="compact" variant="ghost" onclick={() => void session.retry()}>
+          {m.surface_retry()}
+        </Button>
       </div>
     {/if}
     {#if session.cleanup.error}
@@ -203,8 +203,10 @@
             variant="ghost"
             aria-label={m.download_clear_label()}
             disabled={session.busy}
-            onclick={() => void session.perform({ kind: "clear" })}>{m.download_clear()}</Button
-          >{/if}
+            onclick={() => void session.perform({ kind: "clear" })}
+          >
+            {m.download_clear()}
+          </Button>{/if}
       </div>
       <ul>
         {#each group.entries as entry (entry.id)}
@@ -225,18 +227,20 @@
                 onclick={() => void session.perform({ kind: "open", id: entry.id })}
               >
                 <FileGlyph filename={entry.filename} />
-                <span class="copy"
-                  >{@render name(entry)}<span class="line">{line(entry)}</span></span
-                >
+                <span class="copy">
+                  {@render name(entry)}<span class="line">{line(entry)}</span>
+                </span>
               </button>{:else}<div class="body">
                 <FileGlyph filename={entry.filename} alert={problem} />
-                <span class="copy"
-                  >{@render name(entry)}<span
+                <span class="copy">
+                  {@render name(entry)}<span
                     class="line"
                     title={entry.error
                       ? downloadDetail(entry.error, entry.state === "paused")
-                      : undefined}>{line(entry)}</span
+                      : undefined}
                   >
+                    {line(entry)}
+                  </span>
                   {#if entry.state === "receiving" || entry.state === "pending"}<span
                       class="track"
                       role="progressbar"
@@ -247,25 +251,28 @@
                         ? undefined
                         : Math.round(progress * 100)}
                       data-indeterminate={progress === undefined}
-                      ><i
+                    >
+                      <i
                         style:transform={progress === undefined ? undefined : `scaleX(${progress})`}
-                      ></i></span
-                    >{/if}
+                      ></i>
+                    </span>{/if}
                   {#if problem && folderProblem(entry.error)}<span class="fixes">
                       {#if entry.error === "permission" && IS_MAC}<Button
                           size="compact"
                           variant="secondary"
                           onclick={() => session.openAccessSettings()}
-                          >{m.download_allow_access()}</Button
-                        >{/if}<Button
+                        >
+                          {m.download_allow_access()}
+                        </Button>{/if}<Button
                         size="compact"
                         variant="ghost"
                         disabled={session.busy}
                         onclick={() => void session.perform({ kind: "choose_directory" })}
-                        >{m.download_change_folder()}</Button
-                      ></span
-                    >{/if}</span
-                >
+                      >
+                        {m.download_change_folder()}
+                      </Button>
+                    </span>{/if}
+                </span>
               </div>{/if}
             <div class="actions">
               {#if entry.state === "held"}<Button
@@ -273,14 +280,16 @@
                   variant="secondary"
                   disabled={session.busy}
                   onclick={() => void session.perform({ kind: "keep", id: entry.id })}
-                  >{m.download_keep()}</Button
-                ><Button
+                >
+                  {m.download_keep()}
+                </Button><Button
                   size="compact"
                   variant="ghost"
                   disabled={session.busy}
                   onclick={() => void session.perform({ kind: "discard", id: entry.id })}
-                  >{m.download_discard()}</Button
-                >{/if}
+                >
+                  {m.download_discard()}
+                </Button>{/if}
               {#if entry.state === "receiving"}<IconButton
                   icon={PauseIcon}
                   label={m.download_pause()}
@@ -294,8 +303,9 @@
                   variant="secondary"
                   disabled={session.busy}
                   onclick={() => void session.perform({ kind: "resume", id: entry.id })}
-                  >{entry.error ? m.download_resume() : m.download_resume_paused()}</Button
-                >{/if}
+                >
+                  {entry.error ? m.download_resume() : m.download_resume_paused()}
+                </Button>{/if}
               {#if entry.state === "pending" || entry.state === "receiving" || entry.state === "paused"}<IconButton
                   icon={Cancel01Icon}
                   label={m.download_cancel()}
@@ -334,8 +344,10 @@
     {#if session.next}<Button
         variant="ghost"
         disabled={session.loading || !session.canLoadMore}
-        onclick={() => void session.reload(true)}>{m.download_more()}</Button
-      >{/if}
+        onclick={() => void session.reload(true)}
+      >
+        {m.download_more()}
+      </Button>{/if}
   </section>{/if}
 
 <style>

@@ -87,8 +87,10 @@
                 variant="ghost"
                 pending={revoking === device.id}
                 disabled={!!revoking}
-                onclick={() => void revoke(device.id)}>{m.account_device_sign_out()}</Button
-              >{/if}
+                onclick={() => void revoke(device.id)}
+              >
+                {m.account_device_sign_out()}
+              </Button>{/if}
           </SettingsRow>
         {:else}<p class="empty">{m.account_devices_empty()}</p>
         {/each}
@@ -97,21 +99,24 @@
         title={m.account_sign_out_all_title()}
         description={m.account_sign_out_all_desc()}
       >
-        {#if confirming}<Button size="compact" variant="ghost" onclick={() => (confirming = false)}
-            >{m.action_cancel()}</Button
-          ><Button
+        {#if confirming}<Button size="compact" variant="ghost" onclick={() => (confirming = false)}>
+            {m.action_cancel()}
+          </Button><Button
             size="compact"
             variant="danger"
             pending={busy === "sign_out_all"}
             onclick={() => void session.signOutEverywhere()}
-            >{m.account_sign_out_all_confirm()}</Button
           >
+            {m.account_sign_out_all_confirm()}
+          </Button>
         {:else}<Button
             size="compact"
             variant="ghost"
             disabled={!!busy}
-            onclick={() => (confirming = true)}>{m.account_sign_out_all()}</Button
-          >{/if}
+            onclick={() => (confirming = true)}
+          >
+            {m.account_sign_out_all()}
+          </Button>{/if}
       </SettingsRow>
     {/if}
   </div>

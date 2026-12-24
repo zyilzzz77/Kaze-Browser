@@ -67,8 +67,9 @@
           variant="ghost"
           disabled={!!busy}
           onclick={() => void edit()}
-          >{limit ? m.account_daily_change() : m.account_daily_set()}</Button
-        >{/if}
+        >
+          {limit ? m.account_daily_change() : m.account_daily_set()}
+        </Button>{/if}
     </span>
   </SettingsRow>
   {#if editing}
@@ -97,14 +98,16 @@
             variant="ghost"
             pending={busy === "limit"}
             disabled={!!busy}
-            onclick={() => void remove()}>{m.account_daily_remove()}</Button
-          >{/if}
-        <Button size="compact" variant="ghost" onclick={() => (editing = false)}
-          >{m.action_cancel()}</Button
-        >
-        <Button size="compact" type="submit" variant="primary" disabled={!units || !!busy}
-          >{m.account_daily_save()}</Button
-        >
+            onclick={() => void remove()}
+          >
+            {m.account_daily_remove()}
+          </Button>{/if}
+        <Button size="compact" variant="ghost" onclick={() => (editing = false)}>
+          {m.action_cancel()}
+        </Button>
+        <Button size="compact" type="submit" variant="primary" disabled={!units || !!busy}>
+          {m.account_daily_save()}
+        </Button>
       </div>
     </form>
   {/if}

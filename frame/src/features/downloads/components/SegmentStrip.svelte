@@ -31,13 +31,14 @@
         data-segment={slice.status}
         style:left={`${slice.left * 100}%`}
         style:width={`${slice.width * 100}%`}
-        ><i style:transform={`scaleX(${slice.filled})`}></i></span
       >
+        <i style:transform={`scaleX(${slice.filled})`}></i>
+      </span>
     {/each}
   {:else}
-    <span class="lane whole"
-      ><i style:transform={progress === undefined ? undefined : `scaleX(${progress})`}></i></span
-    >
+    <span class="lane whole">
+      <i style:transform={progress === undefined ? undefined : `scaleX(${progress})`}></i>
+    </span>
   {/if}
 </span>
 

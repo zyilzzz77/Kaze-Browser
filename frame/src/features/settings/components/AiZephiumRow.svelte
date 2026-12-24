@@ -41,8 +41,9 @@
         size="compact"
         variant={account?.signed_in ? "secondary" : "primary"}
         onclick={() => settings.select("account")}
-        >{account?.signed_in ? m.ai_cloud_account() : m.ai_cloud_sign_in()}</Button
       >
+        {account?.signed_in ? m.ai_cloud_account() : m.ai_cloud_sign_in()}
+      </Button>
     </div>
   </SettingsGroup>{/if}
 

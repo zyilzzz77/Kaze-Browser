@@ -286,12 +286,12 @@
           <option value={folder.id}>{folder.title}</option>
         {/each}
       </select>
-      <Button size="compact" variant="secondary" onclick={() => void focusAdd()}
-        ><Icon icon={Add01Icon} size={14} />{m.bookmarks_page_add()}</Button
-      >
-      <Button size="compact" variant="ghost" onclick={() => (addingFolder = !addingFolder)}
-        ><Icon icon={FolderAddIcon} size={14} />{m.bookmarks_page_add_folder()}</Button
-      >
+      <Button size="compact" variant="secondary" onclick={() => void focusAdd()}>
+        <Icon icon={Add01Icon} size={14} />{m.bookmarks_page_add()}
+      </Button>
+      <Button size="compact" variant="ghost" onclick={() => (addingFolder = !addingFolder)}>
+        <Icon icon={FolderAddIcon} size={14} />{m.bookmarks_page_add_folder()}
+      </Button>
     </div>
 
     {#if adding}
@@ -319,11 +319,12 @@
           {/each}
         </select>
         <Button type="submit" size="compact" variant="primary">{m.bookmarks_page_save()}</Button>
-        <Button size="compact" variant="ghost" onclick={() => (adding = false)}
-          >{m.bookmarks_page_cancel()}</Button
-        >
-        {#if addError}<span class="bookmarks-error" role="alert">{m.bookmark_save_failed()}</span
-          >{/if}
+        <Button size="compact" variant="ghost" onclick={() => (adding = false)}>
+          {m.bookmarks_page_cancel()}
+        </Button>
+        {#if addError}<span class="bookmarks-error" role="alert">
+            {m.bookmark_save_failed()}
+          </span>{/if}
       </form>
     {/if}
 
@@ -338,11 +339,12 @@
           bind:value={folderName}
         />
         <Button type="submit" size="compact" variant="primary">{m.bookmarks_page_save()}</Button>
-        <Button size="compact" variant="ghost" onclick={() => (addingFolder = false)}
-          >{m.bookmarks_page_cancel()}</Button
-        >
-        {#if folderError}<span class="bookmarks-error" role="alert">{m.bookmark_save_failed()}</span
-          >{/if}
+        <Button size="compact" variant="ghost" onclick={() => (addingFolder = false)}>
+          {m.bookmarks_page_cancel()}
+        </Button>
+        {#if folderError}<span class="bookmarks-error" role="alert">
+            {m.bookmark_save_failed()}
+          </span>{/if}
       </form>
     {/if}
 
@@ -390,15 +392,15 @@
                     {/each}
                   </select>
                 {/if}
-                <Button size="compact" variant="primary" onclick={() => void saveEdit(item)}
-                  >{m.bookmarks_page_save()}</Button
-                >
-                <Button size="compact" variant="ghost" onclick={() => (editingId = null)}
-                  >{m.bookmarks_page_cancel()}</Button
-                >
-                {#if editError}<span class="bookmarks-error" role="alert"
-                    >{m.bookmark_save_failed()}</span
-                  >{/if}
+                <Button size="compact" variant="primary" onclick={() => void saveEdit(item)}>
+                  {m.bookmarks_page_save()}
+                </Button>
+                <Button size="compact" variant="ghost" onclick={() => (editingId = null)}>
+                  {m.bookmarks_page_cancel()}
+                </Button>
+                {#if editError}<span class="bookmarks-error" role="alert">
+                    {m.bookmark_save_failed()}
+                  </span>{/if}
               </div>
             {:else}
               <span class="bookmarks-glyph">
@@ -417,28 +419,29 @@
               <span class="bookmarks-text">
                 {#if item.url === null}
                   <span class="bookmarks-title">{item.title}</span>
-                  <span class="bookmarks-detail"
-                    >{m.bookmarks_folder_count({ count: item.children })}</span
-                  >
+                  <span class="bookmarks-detail">
+                    {m.bookmarks_folder_count({ count: item.children })}
+                  </span>
                 {:else}
                   <button
                     type="button"
                     class="bookmarks-title bookmarks-open"
                     title={item.url}
                     onclick={(event) => open(item, event.ctrlKey || event.metaKey)}
-                    >{item.title}</button
                   >
+                    {item.title}
+                  </button>
                   <span class="bookmarks-detail">{hostOf(item.url)}</span>
                 {/if}
               </span>
               <span class="bookmarks-actions">
                 {#if item.url !== null}
-                  <Button size="compact" variant="ghost" onclick={() => open(item, false)}
-                    >{m.bookmarks_page_open()}</Button
-                  >
-                  <Button size="compact" variant="ghost" onclick={() => open(item, true)}
-                    >{m.bookmarks_page_open_new_tab()}</Button
-                  >
+                  <Button size="compact" variant="ghost" onclick={() => open(item, false)}>
+                    {m.bookmarks_page_open()}
+                  </Button>
+                  <Button size="compact" variant="ghost" onclick={() => open(item, true)}>
+                    {m.bookmarks_page_open_new_tab()}
+                  </Button>
                 {/if}
                 <IconButton
                   icon={PencilEdit02Icon}
@@ -458,17 +461,18 @@
               {#if confirming === item.id}
                 <span class="bookmarks-confirm" role="group">
                   <span>{m.bookmarks_page_delete_folder_confirm({ count: item.children })}</span>
-                  <Button size="compact" variant="ghost" onclick={() => (confirming = null)}
-                    >{m.bookmarks_page_cancel()}</Button
-                  >
+                  <Button size="compact" variant="ghost" onclick={() => (confirming = null)}>
+                    {m.bookmarks_page_cancel()}
+                  </Button>
                   <Button
                     size="compact"
                     variant="danger"
                     onclick={() => void removeItem(item, true)}
-                    >{item.children === 1
-                      ? m.bookmarks_delete_items_one()
-                      : m.bookmarks_delete_items({ count: item.children })}</Button
                   >
+                    {item.children === 1
+                      ? m.bookmarks_delete_items_one()
+                      : m.bookmarks_delete_items({ count: item.children })}
+                  </Button>
                 </span>
               {/if}
             {/if}

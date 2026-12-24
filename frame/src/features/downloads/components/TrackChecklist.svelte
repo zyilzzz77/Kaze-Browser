@@ -26,14 +26,16 @@
 </script>
 
 <div class="bar">
-  <Button size="compact" disabled={left.size === 0} onclick={() => onchange(new Set())}
-    >{m.prism_lookup_select_all()}</Button
-  >
+  <Button size="compact" disabled={left.size === 0} onclick={() => onchange(new Set())}>
+    {m.prism_lookup_select_all()}
+  </Button>
   <Button
     size="compact"
     disabled={left.size === tracks.length}
-    onclick={() => onchange(new Set(tracks.keys()))}>{m.prism_lookup_select_none()}</Button
+    onclick={() => onchange(new Set(tracks.keys()))}
   >
+    {m.prism_lookup_select_none()}
+  </Button>
 </div>
 <ul class="tracks" aria-label={m.prism_lookup_songs()}>
   {#each tracks as track, at (at)}

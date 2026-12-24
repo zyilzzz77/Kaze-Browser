@@ -168,9 +168,9 @@
     {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
     <footer>
       <Button onclick={cancel}>{m.action_cancel()}</Button>
-      <Button type="submit" variant="primary" pending={saving} disabled={!!busy && !saving}
-        >{m.account_avatar_save()}</Button
-      >
+      <Button type="submit" variant="primary" pending={saving} disabled={!!busy && !saving}>
+        {m.account_avatar_save()}
+      </Button>
     </footer>
   </form>
 </AccountDialog>

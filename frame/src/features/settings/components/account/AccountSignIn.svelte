@@ -134,8 +134,10 @@
           variant="primary"
           size="large"
           pending={busy === "send"}
-          disabled={!emailValid}>{m.account_continue()}</Button
+          disabled={!emailValid}
         >
+          {m.account_continue()}
+        </Button>
       </form>
     </div>
     <div class="pane" role="group" aria-labelledby={`${uid}-code`} inert={step !== "code"}>
@@ -169,8 +171,10 @@
           variant="primary"
           size="large"
           pending={busy === "verify"}
-          disabled={codeDigits(code).length !== 6}>{m.account_continue()}</Button
+          disabled={codeDigits(code).length !== 6}
         >
+          {m.account_continue()}
+        </Button>
       </form>
     </div>
   </div>
@@ -211,16 +215,20 @@
         onclick={(event) => {
           event.preventDefault();
           open(TERMS_URL);
-        }}>{m.account_terms_link()}</a
+        }}
       >
+        {m.account_terms_link()}
+      </a>
       ·
       <a
         href={PRIVACY_URL}
         onclick={(event) => {
           event.preventDefault();
           open(PRIVACY_URL);
-        }}>{m.account_privacy_link()}</a
+        }}
       >
+        {m.account_privacy_link()}
+      </a>
     </p>
     <div class="pane links" inert={step !== "code"}>
       <Button
@@ -229,14 +237,13 @@
         disabled={resendIn > 0 || !!busy}
         pending={busy === "send"}
         onclick={() => void resend()}
-        >{resendIn > 0
-          ? m.account_code_resend_in({ seconds: resendIn })
-          : m.account_code_resend()}</Button
       >
+        {resendIn > 0 ? m.account_code_resend_in({ seconds: resendIn }) : m.account_code_resend()}
+      </Button>
       <span class="dot" aria-hidden="true">·</span>
-      <Button variant="ghost" size="compact" disabled={!!busy} onclick={() => void otherEmail()}
-        >{m.account_code_other()}</Button
-      >
+      <Button variant="ghost" size="compact" disabled={!!busy} onclick={() => void otherEmail()}>
+        {m.account_code_other()}
+      </Button>
     </div>
   </div>
 </div>

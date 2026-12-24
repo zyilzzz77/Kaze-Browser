@@ -621,26 +621,26 @@
               data-secure={secure(tab.url) || undefined}
               aria-label={secure(tab.url) ? m.peek_secure() : m.peek_not_secure()}
               title={secure(tab.url) ? m.peek_secure() : m.peek_not_secure()}
-              ><Icon icon={secure(tab.url) ? SquareLock02Icon : Alert02Icon} size={13} /></span
-            >{/if}
-          <span class="host" title={hostOf(tab.url)}
-            ><bdo dir="ltr" data-zephium-address={live ? "" : undefined}>{hostOf(tab.url)}</bdo
-            ></span
-          >
+            >
+              <Icon icon={secure(tab.url) ? SquareLock02Icon : Alert02Icon} size={13} />
+            </span>{/if}
+          <span class="host" title={hostOf(tab.url)}>
+            <bdo dir="ltr" data-zephium-address={live ? "" : undefined}>{hostOf(tab.url)}</bdo>
+          </span>
           <span class="title" data-zephium-tab-label={live ? "" : undefined}>{tab.title}</span>
         </div>
       {/if}
       <div class="group end">
-        <span class="extra"
-          ><IconButton
+        <span class="extra">
+          <IconButton
             icon={copied ? Tick02Icon : Link01Icon}
             label={copied ? m.peek_url_copied() : m.peek_copy_url()}
             size={15}
             buttonSize={28}
             disabled={!tab?.url}
             onclick={() => void copyUrl()}
-          /></span
-        >
+          />
+        </span>
         <IconButton
           icon={view.expanded ? ArrowShrink01Icon : ArrowExpand01Icon}
           label={view.expanded ? m.peek_restore() : m.peek_expand()}
@@ -648,16 +648,16 @@
           buttonSize={28}
           onclick={() => act("resize")}
         />
-        <span class="extra"
-          ><IconButton
+        <span class="extra">
+          <IconButton
             icon={LayoutTwoColumnIcon}
             label={m.peek_open_split()}
             size={15}
             buttonSize={28}
             disabled={!tab}
             onclick={() => act("open_in_split")}
-          /></span
-        >
+          />
+        </span>
         <IconButton
           icon={LinkSquare02Icon}
           label={m.peek_open_tab()}

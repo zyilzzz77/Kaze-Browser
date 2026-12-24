@@ -901,8 +901,8 @@
           </button>
 
           {#if authExpanded}
-            <Fold
-              ><div class="auth-fields">
+            <Fold>
+              <div class="auth-fields">
                 <Field
                   label={m.network_proxy_username()}
                   autocomplete="off"
@@ -937,8 +937,8 @@
                     </Button>
                   </div>
                 {/if}
-              </div></Fold
-            >
+              </div>
+            </Fold>
           {/if}
         </div>
       {/if}

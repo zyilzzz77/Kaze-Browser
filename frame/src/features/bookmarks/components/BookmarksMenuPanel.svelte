@@ -224,8 +224,10 @@
             onclick={() => {
               bookmarksMenu.folder = null;
               bookmarksMenu.active = 0;
-            }}>{m.bookmarks_menu_all()}</button
+            }}
           >
+            {m.bookmarks_menu_all()}
+          </button>
           {#each folders as folder (folder.id)}
             <button
               type="button"
@@ -234,8 +236,10 @@
               onclick={() => {
                 bookmarksMenu.folder = bookmarksMenu.folder === folder.id ? null : folder.id;
                 bookmarksMenu.active = 0;
-              }}>{folder.title}</button
+              }}
             >
+              {folder.title}
+            </button>
           {/each}
         </div>
       {/if}
@@ -310,9 +314,9 @@
         {/if}
       </div>
       <div class="menu-foot">
-        <button type="button" class="manage-link" onclick={manage}
-          >{m.bookmarks_menu_manage()}</button
-        >
+        <button type="button" class="manage-link" onclick={manage}>
+          {m.bookmarks_menu_manage()}
+        </button>
       </div>
     </div>
   </div>

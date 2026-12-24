@@ -615,8 +615,9 @@
             loadingLabel={m.surface_loading()}
             failureLabel={m.surface_render_failed()}
             retryLabel={m.surface_retry()}
-            >{#snippet children(View)}<View site={focus.cover() ?? ""} />{/snippet}</LazyView
           >
+            {#snippet children(View)}<View site={focus.cover() ?? ""} />{/snippet}
+          </LazyView>
         </div>
       </main>
     {:else if (tabs.activeTab()?.availability?.state === "waiting_for_capacity" || tabs.activeTab()?.availability?.state === "blocked_by_capacity") && browserPage.currentPage() === null}
@@ -627,8 +628,9 @@
             loadingLabel={m.surface_loading()}
             failureLabel={m.surface_render_failed()}
             retryLabel={m.surface_retry()}
-            >{#snippet children(View)}<View tab={capacityTab} />{/snippet}</LazyView
-          >{/if}
+          >
+            {#snippet children(View)}<View tab={capacityTab} />{/snippet}
+          </LazyView>{/if}
       </main>
     {:else if tabs.activeTab() && failedPane(tabs.activeTab()!) && browserPage.currentPage() === null}
       {@const failedTab = tabs.activeTab()}
@@ -641,8 +643,9 @@
               loadingLabel={m.surface_loading()}
               failureLabel={m.surface_render_failed()}
               retryLabel={m.surface_retry()}
-              >{#snippet children(View)}<View tab={failedTab} {failure} />{/snippet}</LazyView
-            >{/if}
+            >
+              {#snippet children(View)}<View tab={failedTab} {failure} />{/snippet}
+            </LazyView>{/if}
         </div>
       </main>
     {:else if newTabShown}
@@ -661,24 +664,27 @@
             loadingLabel={m.surface_loading()}
             failureLabel={m.surface_render_failed()}
             retryLabel={m.surface_retry()}
-            >{#snippet children(NewTab)}<NewTab
+          >
+            {#snippet children(NewTab)}<NewTab
                 oncustomize={openSettings}
                 onaccount={openAccount}
                 ontasks={() => void browserPage.open("tasks")}
                 ontime={() => void browserPage.open("time")}
-                >{#snippet search()}{#key tabs.activeId()}<LazyView
+              >
+                {#snippet search()}{#key tabs.activeId()}<LazyView
                       loader={loadNewTabSearch}
                       loadingLabel={m.surface_loading()}
                       failureLabel={m.surface_render_failed()}
                       retryLabel={m.surface_retry()}
-                      >{#snippet children(Search)}<Search
+                    >
+                      {#snippet children(Search)}<Search
                           tabId={tabs.activeId()}
                           {loadMenu}
                           onsettings={openSearchSettings}
-                        />{/snippet}</LazyView
-                    >{/key}{/snippet}</NewTab
-              >{/snippet}</LazyView
-          >
+                        />{/snippet}
+                    </LazyView>{/key}{/snippet}
+              </NewTab>{/snippet}
+          </LazyView>
         </div>
       </main>
     {/if}
@@ -697,77 +703,84 @@
                   loadingLabel={m.surface_loading()}
                   failureLabel={m.surface_render_failed()}
                   retryLabel={m.surface_retry()}
-                  >{#snippet children(View)}<View />{/snippet}</LazyView
                 >
+                  {#snippet children(View)}<View />{/snippet}
+                </LazyView>
               {:else if browserPage.currentPage() === "extensions"}
                 <LazyView
                   loader={loadWebExtensionManager}
                   loadingLabel={m.surface_loading()}
                   failureLabel={m.surface_render_failed()}
                   retryLabel={m.surface_retry()}
-                  >{#snippet children(View)}<View />{/snippet}</LazyView
                 >
+                  {#snippet children(View)}<View />{/snippet}
+                </LazyView>
               {:else if browserPage.currentPage() === "work"}
                 {#key tabs.profile()?.id}<LazyView
                     loader={loadWorkWorkspace}
                     loadingLabel={m.surface_loading()}
                     failureLabel={m.surface_render_failed()}
                     retryLabel={m.surface_retry()}
-                    >{#snippet children(View)}<View />{/snippet}</LazyView
-                  >{/key}
+                  >
+                    {#snippet children(View)}<View />{/snippet}
+                  </LazyView>{/key}
               {:else if browserPage.currentPage() === "notes"}
                 {#key tabs.profile()?.id}<LazyView
                     loader={loadNotesPage}
                     loadingLabel={m.surface_loading()}
                     failureLabel={m.surface_render_failed()}
                     retryLabel={m.surface_retry()}
-                    >{#snippet children(View)}<View
+                  >
+                    {#snippet children(View)}<View
                         profile={tabs.profile()?.id ?? ""}
                         onclose={() => void browserPage.close()}
-                      />{/snippet}</LazyView
-                  >{/key}
+                      />{/snippet}
+                  </LazyView>{/key}
               {:else if browserPage.currentPage() === "tasks"}
                 <LazyView
                   loader={loadTasksPage}
                   loadingLabel={m.surface_loading()}
                   failureLabel={m.surface_render_failed()}
                   retryLabel={m.surface_retry()}
-                  >{#snippet children(View)}<View />{/snippet}</LazyView
                 >
+                  {#snippet children(View)}<View />{/snippet}
+                </LazyView>
               {:else if browserPage.currentPage() === "time"}
                 {#key tabs.profile()?.id}<LazyView
                     loader={loadTimePage}
                     loadingLabel={m.surface_loading()}
                     failureLabel={m.surface_render_failed()}
                     retryLabel={m.surface_retry()}
-                    >{#snippet children(View)}<View />{/snippet}</LazyView
-                  >{/key}
+                  >
+                    {#snippet children(View)}<View />{/snippet}
+                  </LazyView>{/key}
               {:else if browserPage.currentPage() === "history"}
                 <LazyView
                   loader={loadHistoryPage}
                   loadingLabel={m.surface_loading()}
                   failureLabel={m.surface_render_failed()}
                   retryLabel={m.surface_retry()}
-                  >{#snippet children(View)}<View />{/snippet}</LazyView
                 >
+                  {#snippet children(View)}<View />{/snippet}
+                </LazyView>
               {:else if browserPage.currentPage() === "source"}
                 {#key tabs.activeId()}<LazyView
                     loader={loadSourcePage}
                     loadingLabel={m.surface_loading()}
                     failureLabel={m.surface_render_failed()}
                     retryLabel={m.surface_retry()}
-                    >{#snippet children(View)}<View
-                        tab={tabs.activeId() ?? ""}
-                      />{/snippet}</LazyView
-                  >{/key}
+                  >
+                    {#snippet children(View)}<View tab={tabs.activeId() ?? ""} />{/snippet}
+                  </LazyView>{/key}
               {:else}
                 <LazyView
                   loader={loadLibraryPage}
                   loadingLabel={m.surface_loading()}
                   failureLabel={m.surface_render_failed()}
                   retryLabel={m.surface_retry()}
-                  >{#snippet children(View)}<View kind="downloads" />{/snippet}</LazyView
-                >{/if}
+                >
+                  {#snippet children(View)}<View kind="downloads" />{/snippet}
+                </LazyView>{/if}
             </RenderBoundary>
           </div>{/key}
       </main>
@@ -949,8 +962,8 @@
       {#if bookmarksBar}<BookmarksBar />{/if}
     </div>
   {:else}
-    <Sidebar
-      >{#snippet browserBody(compact, sidebarVisible)}
+    <Sidebar>
+      {#snippet browserBody(compact, sidebarVisible)}
         {#if compact && (inWork || besideRail)}
           {#if !inWork && !(toolPage && !paneled)}<AddressField {compact} /><StoreInstallRail
             /><DownloadButton />{/if}
@@ -1019,9 +1032,9 @@
                   <p class="flex-1 text-[12px] text-accent" aria-live="polite">
                     {m.choose_split()}
                   </p>
-                  <Button variant="ghost" bind:ref={splitCancel} onclick={() => finishSplit()}
-                    >{m.action_cancel()}</Button
-                  >
+                  <Button variant="ghost" bind:ref={splitCancel} onclick={() => finishSplit()}>
+                    {m.action_cancel()}
+                  </Button>
                 </div>{/if}
               <SidebarBody
                 bind:this={sidebarBody}
@@ -1082,8 +1095,9 @@
                   label={m.essentials()}
                   {splitting}
                   onSelect={selectEssential}
-                  >{#snippet essentialTile(props)}<EssentialTile {...props} />{/snippet}</TabList
                 >
+                  {#snippet essentialTile(props)}<EssentialTile {...props} />{/snippet}
+                </TabList>
               </div>
             {/snippet}
             {#snippet sites()}
@@ -1094,9 +1108,9 @@
                 data-over={tabDrag.overEssentials()}
                 data-empty={tree.favorites.length === 0}
               >
-                {#if tree.favorites.length === 0}<span class="dock-sites-hint"
-                    >{m.essential_drop_hint()}</span
-                  >{/if}
+                {#if tree.favorites.length === 0}<span class="dock-sites-hint">
+                    {m.essential_drop_hint()}
+                  </span>{/if}
                 <TabList
                   entries={keptBeside}
                   section="favorites"
@@ -1104,8 +1118,9 @@
                   label={m.essentials()}
                   {splitting}
                   onSelect={selectEssential}
-                  >{#snippet essentialTile(props)}<EssentialTile {...props} />{/snippet}</TabList
                 >
+                  {#snippet essentialTile(props)}<EssentialTile {...props} />{/snippet}
+                </TabList>
               </div>
               {#if tabDrag.moveFailed()}<p class="sidebar-move-error" role="alert">
                   {m.essential_move_failed()}
@@ -1117,13 +1132,14 @@
           loadingLabel={m.surface_loading()}
           failureLabel={m.surface_render_failed()}
           retryLabel={m.surface_retry()}
-          >{#snippet children(View)}<View
+        >
+          {#snippet children(View)}<View
               tool={kind}
               profile={tabs.profile()?.id ?? "unbound"}
               onclose={toolHost.close}
-            />{/snippet}</LazyView
-        >{/snippet}</Sidebar
-    >
+            />{/snippet}
+        </LazyView>{/snippet}
+    </Sidebar>
   {/if}
   {@render stage()}
 </div>

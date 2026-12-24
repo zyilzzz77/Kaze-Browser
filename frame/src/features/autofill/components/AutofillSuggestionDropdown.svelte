@@ -140,10 +140,13 @@
         <span class="text">
           <span class="primary">{item.primary}</span>
           <span class="secondary">
-            {#if labelOf(category)}<span class="kind">{labelOf(category)}</span
-              >{/if}{#if detail}<span class="dot" aria-hidden="true">·</span><span class="detail"
-                >{detail}</span
-              >{/if}
+            {#if labelOf(category)}<span class="kind">
+                {labelOf(category)}
+              </span>{/if}{#if detail}<span class="dot" aria-hidden="true">·</span><span
+                class="detail"
+              >
+                {detail}
+              </span>{/if}
           </span>
         </span>
       </button>

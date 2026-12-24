@@ -53,8 +53,9 @@
         size="compact"
         variant="secondary"
         onclick={() => settings.select("shortcuts", "keymap.clipboard.show")}
-        >{m.clipboard_shortcut_change()}</Button
       >
+        {m.clipboard_shortcut_change()}
+      </Button>
     </div>
   </SettingsRow>
   <SettingsRow
@@ -70,19 +71,19 @@
   >
     <div class="shortcut">
       {#if asking === null}
-        <Button size="compact" variant="secondary" onclick={() => (asking = "unpinned")}
-          >{m.clipboard_clear_unpinned()}</Button
-        >
-        <Button size="compact" variant="secondary" onclick={() => (asking = "all")}
-          >{m.clipboard_clear_all()}</Button
-        >
+        <Button size="compact" variant="secondary" onclick={() => (asking = "unpinned")}>
+          {m.clipboard_clear_unpinned()}
+        </Button>
+        <Button size="compact" variant="secondary" onclick={() => (asking = "all")}>
+          {m.clipboard_clear_all()}
+        </Button>
       {:else}
-        <Button size="compact" variant="ghost" onclick={() => (asking = null)}
-          >{m.action_cancel()}</Button
-        >
-        <Button size="compact" variant="danger" disabled={clearing} onclick={() => void clear()}
-          >{m.clipboard_clear_now()}</Button
-        >
+        <Button size="compact" variant="ghost" onclick={() => (asking = null)}>
+          {m.action_cancel()}
+        </Button>
+        <Button size="compact" variant="danger" disabled={clearing} onclick={() => void clear()}>
+          {m.clipboard_clear_now()}
+        </Button>
       {/if}
     </div>
   </SettingsRow>

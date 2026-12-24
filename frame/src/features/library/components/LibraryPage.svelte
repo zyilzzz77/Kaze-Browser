@@ -36,21 +36,23 @@
           loadingLabel={m.download_loading()}
           failureLabel={m.surface_render_failed()}
           retryLabel={m.surface_retry()}
-          >{#snippet children(PrismDownloads)}<PrismDownloads
+        >
+          {#snippet children(PrismDownloads)}<PrismDownloads
               profile={tabs.profile()!.id}
               openLimit={() => openSettings("settings.section.downloads.speed")}
               openSettings={() => openSettings("settings.section.downloads")}
-            />{/snippet}</LazyView
-        ><LazyView
+            />{/snippet}
+        </LazyView><LazyView
           loader={loadDownloadsList}
           loadingLabel={m.download_loading()}
           failureLabel={m.surface_render_failed()}
           retryLabel={m.surface_retry()}
-          >{#snippet children(DownloadsList)}<DownloadsList
+        >
+          {#snippet children(DownloadsList)}<DownloadsList
               profile={tabs.profile()!.id}
               beneath
-            />{/snippet}</LazyView
-        >{/key}{/if}
+            />{/snippet}
+        </LazyView>{/key}{/if}
   </div>
 </section>
 

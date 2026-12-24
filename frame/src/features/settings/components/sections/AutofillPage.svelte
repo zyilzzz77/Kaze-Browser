@@ -384,8 +384,10 @@
             onclick={() => {
               showLoginForm = false;
               loginPassword = "";
-            }}>Cancel</Button
+            }}
           >
+            Cancel
+          </Button>
         </div>
       </form>
     {/if}
@@ -478,8 +480,10 @@
             onclick={() => {
               showCardForm = false;
               cardPan = "";
-            }}>Cancel</Button
+            }}
           >
+            Cancel
+          </Button>
         </div>
       </form>
     {/if}

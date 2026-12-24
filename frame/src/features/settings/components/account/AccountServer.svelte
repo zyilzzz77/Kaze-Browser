@@ -43,19 +43,23 @@
             variant="ghost"
             pending={busy === "server"}
             disabled={!!busy}
-            onclick={() => void save(null)}>{m.account_server_reset()}</Button
-          >{/if}
+            onclick={() => void save(null)}
+          >
+            {m.account_server_reset()}
+          </Button>{/if}
         {#if !editing}<Button
             size="compact"
             disabled={!!busy}
             onclick={() => {
               address = account?.custom_server ? (account.server ?? "") : "";
               editing = true;
-            }}>{m.account_server_change()}</Button
-          >{/if}
+            }}
+          >
+            {m.account_server_change()}
+          </Button>{/if}
       </SettingsRow>
-      {#if editing}<Fold
-          ><form
+      {#if editing}<Fold>
+          <form
             class="editor"
             onsubmit={(event) => {
               event.preventDefault();
@@ -74,18 +78,20 @@
                 if (event.key === "Escape" && !isComposing(event)) editing = false;
               }}
             />
-            <Button size="compact" variant="ghost" onclick={() => (editing = false)}
-              >{m.action_cancel()}</Button
-            >
+            <Button size="compact" variant="ghost" onclick={() => (editing = false)}>
+              {m.action_cancel()}
+            </Button>
             <Button
               size="compact"
               variant="primary"
               type="submit"
               pending={busy === "server"}
-              disabled={!address.trim()}>{m.account_server_save()}</Button
+              disabled={!address.trim()}
             >
-          </form></Fold
-        >{/if}
+              {m.account_server_save()}
+            </Button>
+          </form>
+        </Fold>{/if}
       {#if faultText}<p class="error" role="alert">{faultText}</p>{/if}
     </div>
     <p class="hint">{m.account_server_note()}</p>

@@ -88,9 +88,9 @@
       data-open={adding}
     >
       <div class="head">
-        <span class="tile" aria-hidden="true"
-          ><Icon icon={Plug01Icon} size={17} strokeWidth={1.5} /></span
-        >
+        <span class="tile" aria-hidden="true">
+          <Icon icon={Plug01Icon} size={17} strokeWidth={1.5} />
+        </span>
         <div class="copy">
           <h3>{m.connections_add_title()}</h3>
           <p>{m.connections_add_desc()}</p>
@@ -101,11 +101,13 @@
             onclick={() => {
               opened += 1;
               adding = true;
-            }}>{m.connections_add()}</Button
-          >{/if}
+            }}
+          >
+            {m.connections_add()}
+          </Button>{/if}
       </div>
-      {#if adding}<Fold
-          >{#key opened}<ServerEditor
+      {#if adding}<Fold>
+          {#key opened}<ServerEditor
               editing={null}
               {taken}
               saving={session?.busy === "save"}
@@ -115,8 +117,8 @@
                 void session?.cancelPreview();
                 adding = false;
               }}
-            />{/key}</Fold
-        >{/if}
+            />{/key}
+        </Fold>{/if}
     </div>
   </SettingsGroup>
   {#if session?.failed === "save" || session?.failed?.startsWith("remove:")}<p

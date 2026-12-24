@@ -154,9 +154,9 @@
       {/each}
     </ul>
     {#if history.more()}<div class="more">
-        <Button variant="ghost" size="compact" onclick={() => history.showMore()}
-          >{m.clipboard_show_more()}</Button
-        >
+        <Button variant="ghost" size="compact" onclick={() => history.showMore()}>
+          {m.clipboard_show_more()}
+        </Button>
       </div>{/if}
   {/if}
 </div>

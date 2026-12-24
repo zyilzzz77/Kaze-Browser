@@ -63,28 +63,31 @@
     triggerClass={name ? "ntp-account ntp-account-named" : "ntp-account"}
     panelClass="ntp-account-panel"
   >
-    {#snippet trigger()}<span class="disc" aria-hidden="true"
-        >{#if photo}<img
+    {#snippet trigger()}<span class="disc" aria-hidden="true">
+        {#if photo}<img
             src={photo}
             alt=""
             draggable="false"
             onerror={() => (broken = photo)}
-          />{:else}{account.initials}{/if}</span
-      >{#if ringed}<svg
+          />{:else}{account.initials}{/if}
+      </span>{#if ringed}<svg
           class="usage-ring"
           data-tone={account.tone}
           viewBox="0 0 32 32"
           aria-hidden="true"
           style:--fill={fill}
-          ><circle class="track" cx="16" cy="16" r="15" pathLength="100" /><circle
+        >
+          <circle class="track" cx="16" cy="16" r="15" pathLength="100" /><circle
             class="spent"
             cx="16"
             cy="16"
             r="15"
             pathLength="100"
             transform="rotate(-90 16 16)"
-          /></svg
-        >{/if}{#if name}<span class="who" bind:offsetWidth={nameWidth}>{name}</span>{/if}{/snippet}
+          />
+        </svg>{/if}{#if name}<span class="who" bind:offsetWidth={nameWidth}>
+          {name}
+        </span>{/if}{/snippet}
     <div class="body" role="presentation" onkeydown={keep}>
       <div class="summary">
         <AccountSummary
@@ -103,17 +106,21 @@
           role="menuitem"
           class="ui-menu-item row"
           onclick={() => onaccount("credits")}
-          ><span class="ui-menu-icon"><Icon icon={Add01Icon} size={16} /></span
-          >{m.account_credits_open()}</button
-        >{/if}
+        >
+          <span class="ui-menu-icon">
+            <Icon icon={Add01Icon} size={16} />
+          </span>{m.account_credits_open()}
+        </button>{/if}
       <button
         type="button"
         role="menuitem"
         class="ui-menu-item row"
         onclick={() => onaccount("account")}
-        ><span class="ui-menu-icon"><Icon icon={UserCircleIcon} size={16} /></span
-        >{m.account_manage_open()}</button
       >
+        <span class="ui-menu-icon">
+          <Icon icon={UserCircleIcon} size={16} />
+        </span>{m.account_manage_open()}
+      </button>
     </div>
   </Disclosure>
 {:else}
@@ -121,8 +128,10 @@
     type="button"
     class="sign-in"
     bind:offsetWidth={signInWidth}
-    onclick={() => onaccount("account")}>{m.settings_identity_sign_in()}</button
+    onclick={() => onaccount("account")}
   >
+    {m.settings_identity_sign_in()}
+  </button>
 {/if}
 
 <style>

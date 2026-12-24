@@ -43,17 +43,18 @@
         data-plate
         aria-current={current ? "page" : undefined}
         onclick={() => settings.select("account")}
-        >{#if signedIn}<ProfileAvatar
+      >
+        {#if signedIn}<ProfileAvatar
             size={30}
             view={identityAvatar(
               profiles.current(),
               initials(account.email, account.name),
               avatarUrl(account.avatar),
             )}
-          />{:else}<img class="mark" src="/zephium-icon.png" alt="" />{/if}<span class="copy"
-          ><strong>{title}</strong><small>{detail}</small></span
-        ></button
-      >{/if}
+          />{:else}<img class="mark" src="/zephium-icon.png" alt="" />{/if}<span class="copy">
+          <strong>{title}</strong><small>{detail}</small>
+        </span>
+      </button>{/if}
   </div>
 {/if}
 

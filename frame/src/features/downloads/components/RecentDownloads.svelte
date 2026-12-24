@@ -470,15 +470,17 @@
         {#if items.length > 0}<button
             type="button"
             class="quiet"
-            onclick={() => leaveFor(onviewall)}>{m.download_show_all()}</button
-          >{/if}
+            onclick={() => leaveFor(onviewall)}
+          >
+            {m.download_show_all()}
+          </button>{/if}
       </header>
       {#if items.length === 0}
         <div class="empty">
           <p>{m.download_recent_empty()}</p>
-          <button type="button" class="quiet" onclick={() => leaveFor(onviewall)}
-            >{m.prism_open_downloads()}</button
-          >
+          <button type="button" class="quiet" onclick={() => leaveFor(onviewall)}>
+            {m.prism_open_downloads()}
+          </button>
         </div>
       {:else}
         <ul use:smoothScroll>
@@ -502,11 +504,14 @@
                 <span class="copy">
                   <!-- What kind of file a click opens is never cut off with a long name. -->
                   <span class="name"><span class="stem">{stem}</span>{extension}</span>
-                  {#if entry.state === "held" && trouble?.id !== entry.id}<span class="ask"
-                      >{m.download_held_ask({ name: entry.filename })}</span
-                    >{:else}<span class="line" data-trouble={trouble?.id === entry.id || undefined}
-                      >{line(item)}</span
-                    >{/if}
+                  {#if entry.state === "held" && trouble?.id !== entry.id}<span class="ask">
+                      {m.download_held_ask({ name: entry.filename })}
+                    </span>{:else}<span
+                      class="line"
+                      data-trouble={trouble?.id === entry.id || undefined}
+                    >
+                      {line(item)}
+                    </span>{/if}
                   {#if moving(entry) && !cancelling}<span
                       class="track"
                       role="progressbar"
@@ -515,8 +520,9 @@
                       aria-valuemax={100}
                       aria-valuenow={percent ?? undefined}
                       data-unknown={(percent === null && entry.state !== "paused") || undefined}
-                      ><i style:transform={`scaleX(${(percent ?? 0) / 100})`}></i></span
-                    >{/if}
+                    >
+                      <i style:transform={`scaleX(${(percent ?? 0) / 100})`}></i>
+                    </span>{/if}
                 </span>
               {/snippet}
               {#if entry.can_open}<button
@@ -529,8 +535,10 @@
                     onstart: () => (handing = true),
                     onend: (outcome) => handedOver(entry.id, outcome),
                   }}
-                  onclick={() => void act(entry, "open")}>{@render face()}</button
-                >{:else}<div class="body" title={entry.filename}>{@render face()}</div>{/if}
+                  onclick={() => void act(entry, "open")}
+                >
+                  {@render face()}
+                </button>{:else}<div class="body" title={entry.filename}>{@render face()}</div>{/if}
               {#if entry.state === "held"}<span class="decision">
                   <button
                     type="button"
@@ -538,16 +546,18 @@
                     aria-label={m.download_discard_named({ name: entry.filename })}
                     disabled={busy}
                     onclick={() => void ask(entry.id, { kind: "discard", id: entry.id })}
-                    >{m.download_discard_file()}</button
                   >
+                    {m.download_discard_file()}
+                  </button>
                   <button
                     type="button"
                     class="answer keep"
                     aria-label={m.download_keep_named({ name: entry.filename })}
                     disabled={busy}
                     onclick={() => void ask(entry.id, { kind: "keep", id: entry.id })}
-                    >{m.download_keep()}</button
                   >
+                    {m.download_keep()}
+                  </button>
                 </span>{:else}<span class="actions" data-resting={entry.can_open || undefined}>
                   {#if entry.can_pause}<IconButton
                       icon={PauseIcon}

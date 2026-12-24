@@ -11,8 +11,8 @@
   let automatic = $derived(mode === "smart" || mode === "external");
 </script>
 
-<SettingsGroup title={m.peek_title()}
-  ><PreferenceSelect id="peek.trigger" preference="peek.trigger" /><PreferenceSwitch
+<SettingsGroup title={m.peek_title()}>
+  <PreferenceSelect id="peek.trigger" preference="peek.trigger" /><PreferenceSwitch
     id="peek.skip-search"
     preference="peek.skip-search"
     disabled={mode !== "external"}
@@ -31,9 +31,12 @@
   /><PreferenceSwitch id="peek.remember" preference="peek.remember" /><PreferenceRow
     id="peek.frame"
     preference="peek.frame"
-    ><Button
+  >
+    <Button
       disabled={preferences.saving() || preferences.value("peek.frame") === ""}
-      onclick={() => void preferences.set("peek.frame", "")}>{m.peek_reset_action()}</Button
-    ></PreferenceRow
-  ></SettingsGroup
->
+      onclick={() => void preferences.set("peek.frame", "")}
+    >
+      {m.peek_reset_action()}
+    </Button>
+  </PreferenceRow>
+</SettingsGroup>

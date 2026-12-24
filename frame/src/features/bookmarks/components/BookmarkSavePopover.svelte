@@ -171,8 +171,10 @@
             variant="ghost"
             size="compact"
             disabled={bookmarkSave.busy}
-            onclick={() => void bookmarkSave.remove()}>{m.bookmark_save_remove()}</Button
+            onclick={() => void bookmarkSave.remove()}
           >
+            {m.bookmark_save_remove()}
+          </Button>
         {/if}
         <span class="save-spacer"></span>
         <Button
@@ -180,8 +182,9 @@
           size="compact"
           disabled={bookmarkSave.busy}
           onclick={() => void bookmarkSave.save()}
-          >{bookmarkSave.busy ? m.bookmark_save_save() : m.bookmark_save_done()}</Button
         >
+          {bookmarkSave.busy ? m.bookmark_save_save() : m.bookmark_save_done()}
+        </Button>
       </div>
     </form>
   </div>

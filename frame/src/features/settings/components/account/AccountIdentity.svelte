@@ -89,9 +89,9 @@
   }
 </script>
 
-{#snippet face()}<ProfileAvatar view={avatar} size={56} /><span class="lens" aria-hidden="true"
-    ><Icon icon={Camera01Icon} size={18} strokeWidth={1.8} /></span
-  >{/snippet}
+{#snippet face()}<ProfileAvatar view={avatar} size={56} /><span class="lens" aria-hidden="true">
+    <Icon icon={Camera01Icon} size={18} strokeWidth={1.8} />
+  </span>{/snippet}
 
 <header class="account-identity">
   {#if photo}<Disclosure
@@ -107,18 +107,22 @@
         role="menuitem"
         class="ui-menu-item row"
         onclick={() => void choosePhoto()}
-        ><span class="ui-menu-icon"><Icon icon={Image02Icon} size={16} /></span
-        >{m.account_avatar_replace()}</button
       >
+        <span class="ui-menu-icon">
+          <Icon icon={Image02Icon} size={16} />
+        </span>{m.account_avatar_replace()}
+      </button>
       <button
         type="button"
         role="menuitem"
         class="ui-menu-item row"
         data-danger="true"
         onclick={removePhoto}
-        ><span class="ui-menu-icon"><Icon icon={Delete02Icon} size={16} /></span
-        >{m.account_avatar_remove()}</button
       >
+        <span class="ui-menu-icon">
+          <Icon icon={Delete02Icon} size={16} />
+        </span>{m.account_avatar_remove()}
+      </button>
     </Disclosure>
   {:else}<button
       type="button"
@@ -127,8 +131,10 @@
       title={m.account_avatar_add()}
       aria-busy={picking || busy === "avatar_remove" || undefined}
       disabled={picking}
-      onclick={() => void choosePhoto()}>{@render face()}</button
-    >{/if}
+      onclick={() => void choosePhoto()}
+    >
+      {@render face()}
+    </button>{/if}
   <div class="who">
     {#if editing}<form
         class="editor"
@@ -149,12 +155,12 @@
             if (event.key === "Escape" && !isComposing(event)) void stop();
           }}
         />
-        <Button size="compact" variant="ghost" onclick={() => void stop()}
-          >{m.account_name_cancel()}</Button
-        >
-        <Button size="compact" variant="primary" type="submit" pending={busy === "name"}
-          >{m.account_name_save()}</Button
-        >
+        <Button size="compact" variant="ghost" onclick={() => void stop()}>
+          {m.account_name_cancel()}
+        </Button>
+        <Button size="compact" variant="primary" type="submit" pending={busy === "name"}>
+          {m.account_name_save()}
+        </Button>
       </form>
     {:else}<div class="name">
         <h2>{account?.name ?? account?.email}</h2>
@@ -165,8 +171,10 @@
           disabled={!!busy}
           aria-label={m.account_name_edit_label()}
           title={m.account_name_edit_label()}
-          onclick={() => void start()}><Icon icon={PencilEdit02Icon} size={15} /></button
+          onclick={() => void start()}
         >
+          <Icon icon={PencilEdit02Icon} size={15} />
+        </button>
       </div>{/if}
     <p>
       {#if account?.name}<span class="email">{account.email}</span>{/if}

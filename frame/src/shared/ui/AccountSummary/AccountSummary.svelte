@@ -41,14 +41,14 @@
 </script>
 
 <span class="account-summary" data-tone={tone} style:--fill={fill / 100}>
-  <span class="disc" aria-hidden="true"
-    >{#if photo}<img
+  <span class="disc" aria-hidden="true">
+    {#if photo}<img
         src={photo}
         alt=""
         draggable="false"
         onerror={() => (broken = photo)}
-      />{:else}{initials}{/if}</span
-  >
+      />{:else}{initials}{/if}
+  </span>
   <span class="who">
     <span class="email">{email}</span>
     {#if plan}<span class="plan">{plan}</span>{/if}
@@ -64,8 +64,10 @@
       aria-label={m.account_usage_meter()}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={fill}><span class="fill"></span></span
+      aria-valuenow={fill}
     >
+      <span class="fill"></span>
+    </span>
   </span>
 </span>
 

@@ -275,15 +275,15 @@
       <span class="name" title={name}>{name}</span>
       {#if unfinished}<SegmentStrip {job} />{/if}
       <span class="line">
-        {#if job.media_site}<span class="site" data-site={job.media_site}
-            >{siteName(job.media_site)}</span
-          >{/if}{#if job.via_fallback}<span class="site" data-site="fallback"
-            >{m.prism_fallback_badge()}</span
-          >{/if}<span class="facts">{jobLine(job)}</span>
+        {#if job.media_site}<span class="site" data-site={job.media_site}>
+            {siteName(job.media_site)}
+          </span>{/if}{#if job.via_fallback}<span class="site" data-site="fallback">
+            {m.prism_fallback_badge()}
+          </span>{/if}<span class="facts">{jobLine(job)}</span>
       </span>
-      {#if unfinished && job.sign_in === "unread"}<span class="note"
-          >{m.prism_notice_sign_in_unread()}</span
-        >{/if}
+      {#if unfinished && job.sign_in === "unread"}<span class="note">
+          {m.prism_notice_sign_in_unread()}
+        </span>{/if}
       {#if job.status === "failed"}<DownloadTrouble
           fold
           error={job.error}
@@ -352,9 +352,9 @@
       <section class="card grab" aria-label={m.prism_grab_title()}>
         <header>
           <h2>{m.prism_grab_title()}</h2>
-          {#if prism.spaceName()}<span class="aside"
-              >{m.prism_manager_space({ space: prism.spaceName() })}</span
-            >{/if}
+          {#if prism.spaceName()}<span class="aside">
+              {m.prism_manager_space({ space: prism.spaceName() })}
+            </span>{/if}
         </header>
         <form class="paste" onsubmit={(event) => void submitLink(event)}>
           <span class="link">
@@ -370,16 +370,18 @@
               bind:value={link}
             />
           </span>
-          <Button size="large" disabled={!link.trim()} onclick={chooseQuality}
-            >{m.prism_paste_quality()}</Button
-          >
+          <Button size="large" disabled={!link.trim()} onclick={chooseQuality}>
+            {m.prism_paste_quality()}
+          </Button>
           <Button
             type="submit"
             size="large"
             variant="primary"
             pending={linkBusy}
-            disabled={!link.trim()}>{m.prism_paste_download()}</Button
+            disabled={!link.trim()}
           >
+            {m.prism_paste_download()}
+          </Button>
         </form>
         {#if prism.folder()}<p class="aside saves" title={prism.folder()}>
             {m.prism_picker_folder({ folder: prism.folder() ?? "" })}
@@ -407,11 +409,11 @@
           </svg>
         </div>
         <footer>
-          <button type="button" class="limit" onclick={() => openLimit?.()}
-            ><Icon icon={DashboardSpeed01Icon} size={13} />{m.prism_speed_limit({
+          <button type="button" class="limit" onclick={() => openLimit?.()}>
+            <Icon icon={DashboardSpeed01Icon} size={13} />{m.prism_speed_limit({
               limit: limit ? rate(limit * 1024) : m.prism_speed_off(),
-            })}</button
-          >
+            })}
+          </button>
           <span class="aside">{m.prism_speed_peak()} <strong>{rate(peak)}</strong></span>
         </footer>
       </section>
@@ -420,8 +422,8 @@
     <section class="card queue" bind:this={queue} aria-label={m.prism_queue_title()}>
       <h2 class="sr-only">{m.prism_queue_title()}</h2>
       <div class="toolbar">
-        <span class="tabs"
-          ><SegmentedControl
+        <span class="tabs">
+          <SegmentedControl
             label={m.prism_filter_label()}
             size="compact"
             value={filter}
@@ -430,28 +432,29 @@
               label: `${filterLabels[value]()} ${counts[value]}`,
             }))}
             onchange={(value) => (filter = value as PrismFilter)}
-          /></span
-        >
+          />
+        </span>
         <div class="tools">
-          <span class="search"
-            ><SearchField
+          <span class="search">
+            <SearchField
               label={m.prism_search()}
               placeholder={m.prism_search_placeholder()}
               bind:value={query}
-            /></span
-          >
+            />
+          </span>
           {#if anyRunning || anyPaused || anyFinished}<span class="bulk">
-              {#if anyRunning}<Button variant="ghost" onclick={() => void prism.bulk("pause_all")}
-                  >{m.prism_pause_all()}</Button
-                >{/if}
-              {#if anyPaused}<Button variant="ghost" onclick={() => void prism.bulk("resume_all")}
-                  >{m.prism_resume_all()}</Button
-                >{/if}
+              {#if anyRunning}<Button variant="ghost" onclick={() => void prism.bulk("pause_all")}>
+                  {m.prism_pause_all()}
+                </Button>{/if}
+              {#if anyPaused}<Button variant="ghost" onclick={() => void prism.bulk("resume_all")}>
+                  {m.prism_resume_all()}
+                </Button>{/if}
               {#if anyFinished}<Button
                   variant="ghost"
                   onclick={() => void prism.bulk("clear_finished")}
-                  >{m.prism_clear_finished()}</Button
-                >{/if}
+                >
+                  {m.prism_clear_finished()}
+                </Button>{/if}
             </span>{/if}
         </div>
       </div>

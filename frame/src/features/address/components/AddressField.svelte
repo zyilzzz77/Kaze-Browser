@@ -619,9 +619,9 @@
             data-address-ghost
             style:transform={`translateX(${-ghostScroll}px)`}
           >
-            <span class="address-ghost-prefix">{draft}</span><span class="address-ghost-suffix"
-              >{ghostSuffix}</span
-            >
+            <span class="address-ghost-prefix">{draft}</span><span class="address-ghost-suffix">
+              {ghostSuffix}
+            </span>
           </span>
         {/if}
       </span>
@@ -685,9 +685,9 @@
         onclick={() => find.hide()}
       />
     {:else if !compact}
-      {#if trailing}<span class="address-trailing" bind:clientWidth={trailingWidth}
-          >{@render trailing(sitePage)}</span
-        >{/if}
+      {#if trailing}<span class="address-trailing" bind:clientWidth={trailingWidth}>
+          {@render trailing(sitePage)}
+        </span>{/if}
     {/if}
   </div>
   {#if !compact && storeAction && listedInstalled}
@@ -698,25 +698,29 @@
         aria-label={m.webext_remove_confirm({ name: listedInstalled.name })}
       >
         <span>{m.webext_remove_confirm({ name: listedInstalled.name })}</span>
-        <Button size="compact" variant="secondary" onclick={() => (removing = false)}
-          >{m.webext_keep()}</Button
-        >
+        <Button size="compact" variant="secondary" onclick={() => (removing = false)}>
+          {m.webext_keep()}
+        </Button>
         <Button
           size="compact"
           variant="danger"
           onclick={() => {
             removing = false;
             if (listedInstalled) void webext.uninstall(listedInstalled.id);
-          }}>{m.webext_remove()}</Button
+          }}
         >
+          {m.webext_remove()}
+        </Button>
       </div>
     {:else}
       <Button
         variant="secondary"
         size="compact"
         class="mt-2 w-full"
-        onclick={() => (removing = true)}>{m.webext_store_remove()}</Button
+        onclick={() => (removing = true)}
       >
+        {m.webext_store_remove()}
+      </Button>
     {/if}
   {:else if !compact && storeAction && listedId !== null}
     <Button

@@ -15,13 +15,13 @@
 <div class="tools-banner" data-failed={prism.toolsFailed()}>
   <div class="copy">
     <strong>{m.prism_picker_tools_title()}</strong>
-    <span
-      >{prism.toolsFailed()
+    <span>
+      {prism.toolsFailed()
         ? m.prism_tools_failed()
         : installing && progress
           ? m.prism_tools_installing({ tool: progress.tool })
-          : m.prism_picker_tools_body()}</span
-    >
+          : m.prism_picker_tools_body()}
+    </span>
   </div>
   {#if installing}
     <span
@@ -32,12 +32,13 @@
       aria-valuemax={100}
       aria-valuenow={share === undefined ? undefined : Math.round(share * 100)}
       data-indeterminate={share === undefined}
-      ><i style:transform={share === undefined ? undefined : `scaleX(${share})`}></i></span
     >
+      <i style:transform={share === undefined ? undefined : `scaleX(${share})`}></i>
+    </span>
   {:else}
-    <Button size="compact" variant="primary" onclick={() => void prism.installTools()}
-      >{m.prism_tools_install()}</Button
-    >
+    <Button size="compact" variant="primary" onclick={() => void prism.installTools()}>
+      {m.prism_tools_install()}
+    </Button>
   {/if}
 </div>
 

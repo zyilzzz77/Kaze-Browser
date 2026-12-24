@@ -53,12 +53,12 @@
     description={folder ? displayDirectory(folder) : m.screenshot_folder_help()}
   >
     <div class="controls">
-      <Button size="compact" variant="ghost" disabled={choosing} onclick={() => void choose(true)}
-        >{m.screenshot_folder_default()}</Button
-      >
-      <Button disabled={choosing} onclick={() => void choose(false)}
-        >{m.settings_choose_folder()}</Button
-      >
+      <Button size="compact" variant="ghost" disabled={choosing} onclick={() => void choose(true)}>
+        {m.screenshot_folder_default()}
+      </Button>
+      <Button disabled={choosing} onclick={() => void choose(false)}>
+        {m.settings_choose_folder()}
+      </Button>
     </div>
   </SettingsRow>
   <SettingsRow
@@ -72,8 +72,9 @@
         size="compact"
         variant="secondary"
         onclick={() => settings.select("shortcuts", "keymap.screenshot.show")}
-        >{m.clipboard_shortcut_change()}</Button
       >
+        {m.clipboard_shortcut_change()}
+      </Button>
     </div>
   </SettingsRow>
 </SettingsGroup>

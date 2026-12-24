@@ -33,20 +33,23 @@
 
 <div class="downloads-toolbar">
   <span class="status" role="status">
-    {#if phase}<span class="pill" data-state={phase} title={status}><span>{status}</span></span
-      >{/if}
+    {#if phase}<span class="pill" data-state={phase} title={status}>
+        <span>{status}</span>
+      </span>{/if}
   </span>
   {#if phase === "missing" || phase === "failed"}<Button
       variant="primary"
-      onclick={() => void prism.installTools()}>{m.prism_tools_install()}</Button
-    >{/if}
+      onclick={() => void prism.installTools()}
+    >
+      {m.prism_tools_install()}
+    </Button>{/if}
   <span class="spacer"></span>
-  {#if prism.folder() && !prism.failed()}<Button onclick={() => void prism.openFolder()}
-      ><Icon icon={FolderOpenIcon} size={14} />{m.prism_open_folder()}</Button
-    >{/if}
-  <Button aria-label={m.prism_download_settings()} onclick={openSettings}
-    ><Icon icon={Settings02Icon} size={14} />{m.settings_title()}</Button
-  >
+  {#if prism.folder() && !prism.failed()}<Button onclick={() => void prism.openFolder()}>
+      <Icon icon={FolderOpenIcon} size={14} />{m.prism_open_folder()}
+    </Button>{/if}
+  <Button aria-label={m.prism_download_settings()} onclick={openSettings}>
+    <Icon icon={Settings02Icon} size={14} />{m.settings_title()}
+  </Button>
 </div>
 
 <style>

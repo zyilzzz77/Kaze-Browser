@@ -44,8 +44,10 @@
       session.clearFault();
       code = "";
       open = true;
-    }}>{m.account_delete_open()}</Button
+    }}
   >
+    {m.account_delete_open()}
+  </Button>
 </SettingsRow>
 
 <Dialog.Root bind:open>
@@ -61,9 +63,9 @@
       }}
     >
       <Dialog.Title class="settings-dialog-title">{m.account_delete_title()}</Dialog.Title>
-      <Dialog.Description class="settings-dialog-description"
-        >{m.account_delete_body()}</Dialog.Description
-      >
+      <Dialog.Description class="settings-dialog-description">
+        {m.account_delete_body()}
+      </Dialog.Description>
       <form
         onsubmit={(event) => {
           event.preventDefault();
@@ -87,16 +89,20 @@
               disabled={!!busy}
               onclick={async () => {
                 if (await session.sendDeletionCode()) code = "";
-              }}>{m.account_code_resend()}</Button
-            >{/if}
-          {#if !sent}<Button type="submit" pending={busy === "deletion_code"}
-              >{m.account_delete_send()}</Button
-            >{:else}<Button
+              }}
+            >
+              {m.account_code_resend()}
+            </Button>{/if}
+          {#if !sent}<Button type="submit" pending={busy === "deletion_code"}>
+              {m.account_delete_send()}
+            </Button>{:else}<Button
               type="submit"
               variant="danger"
               pending={busy === "delete"}
-              disabled={codeDigits(code).length !== 6}>{m.account_delete_confirm()}</Button
-            >{/if}
+              disabled={codeDigits(code).length !== 6}
+            >
+              {m.account_delete_confirm()}
+            </Button>{/if}
         </footer>
       </form>
     </Dialog.Content>

@@ -97,8 +97,9 @@
         onkeydown={keydown}
       />
       <span class="top">
-        {#if option.icon}<span class="tile"><Icon icon={option.icon} size={18} /></span
-          >{:else}<ZephiumTile size={36} />{/if}
+        {#if option.icon}<span class="tile">
+            <Icon icon={option.icon} size={18} />
+          </span>{:else}<ZephiumTile size={36} />{/if}
         {#if option.found}<span class="found">{option.found}</span>{/if}
       </span>
       <span class="title">{option.title}</span>

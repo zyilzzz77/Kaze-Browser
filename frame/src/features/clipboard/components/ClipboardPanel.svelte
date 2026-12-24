@@ -101,8 +101,9 @@
             variant="primary"
             disabled={preferences.saving()}
             onclick={() => void preferences.set("clipboard.enabled", "true")}
-            >{m.clipboard_enable()}</Button
           >
+            {m.clipboard_enable()}
+          </Button>
         </div>
       {/if}
     </div>

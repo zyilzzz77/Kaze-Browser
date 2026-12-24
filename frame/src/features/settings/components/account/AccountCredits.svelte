@@ -77,14 +77,14 @@
           <input type="radio" name="pack" value={offer.id} bind:group={chosen} />
           <span class="mark" aria-hidden="true"></span>
           <span class="what">
-            <span class="credits"
-              >{credits ?? offer.name ?? m.account_topup_title()}{#if credits}<span class="unit"
-                  >{m.account_credits_unit()}</span
-                >{/if}</span
-            >
-            {#if !lifetime && offer.expires_days}<span class="lasts"
-                >{m.account_credits_lasts({ days: offer.expires_days })}</span
-              >{/if}
+            <span class="credits">
+              {credits ?? offer.name ?? m.account_topup_title()}{#if credits}<span class="unit">
+                  {m.account_credits_unit()}
+                </span>{/if}
+            </span>
+            {#if !lifetime && offer.expires_days}<span class="lasts">
+                {m.account_credits_lasts({ days: offer.expires_days })}
+              </span>{/if}
           </span>
           <span class="cost">{price(offer) ?? ""}</span>
         </label>
@@ -94,9 +94,9 @@
     <p class="tax">{m.account_prices_before_tax()}</p>
     <footer>
       <Button onclick={() => (open = false)} disabled={buying}>{m.action_cancel()}</Button>
-      <Button type="submit" variant="primary" pending={buying} disabled={!pack || !!busy}
-        >{action}</Button
-      >
+      <Button type="submit" variant="primary" pending={buying} disabled={!pack || !!busy}>
+        {action}
+      </Button>
     </footer>
   </form>
 </AccountDialog>

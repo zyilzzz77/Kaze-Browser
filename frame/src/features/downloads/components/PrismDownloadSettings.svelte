@@ -283,8 +283,10 @@
           size="compact"
           pending={prism.toolsInstalling()}
           disabled={!tools?.yt_dlp.managed && tools?.yt_dlp.available}
-          onclick={() => void prism.updateTool("yt_dlp")}>{m.prism_tool_update()}</Button
+          onclick={() => void prism.updateTool("yt_dlp")}
         >
+          {m.prism_tool_update()}
+        </Button>
       </SettingsRow>
       <SettingsRow
         settingId="downloads.tools.ffmpeg"
@@ -294,8 +296,10 @@
         <Button
           size="compact"
           pending={prism.toolsInstalling()}
-          onclick={() => void prism.updateTool("ffmpeg")}>{m.prism_tool_update()}</Button
+          onclick={() => void prism.updateTool("ffmpeg")}
         >
+          {m.prism_tool_update()}
+        </Button>
       </SettingsRow>
       <SettingsRow
         settingId="downloads.tools.prism"
@@ -320,16 +324,18 @@
             class="notes"
             href={upstream.release_notes_url}
             target="_blank"
-            rel="noreferrer noopener">{m.prism_release_notes()}</a
-          >{/if}
+            rel="noreferrer noopener"
+          >
+            {m.prism_release_notes()}
+          </a>{/if}
       </SettingsRow>
       <SettingsRow settingId="downloads.tools.check" title={m.prism_check_updates()}>
-        {#if prism.toolsFailed()}<span class="failed" role="status"
-            >{m.prism_tool_update_failed()}</span
-          >{/if}
-        <Button size="compact" pending={checking} onclick={() => void checkUpdates()}
-          >{m.prism_check_updates()}</Button
-        >
+        {#if prism.toolsFailed()}<span class="failed" role="status">
+            {m.prism_tool_update_failed()}
+          </span>{/if}
+        <Button size="compact" pending={checking} onclick={() => void checkUpdates()}>
+          {m.prism_check_updates()}
+        </Button>
       </SettingsRow>
     </SettingsGroup>
 
@@ -387,23 +393,25 @@
             placeholder={s.has_fallback_api_key ? "••••••••" : ""}
             bind:value={key}
           />
-          <Button type="submit" size="compact" pending={keyBusy} disabled={!key.trim()}
-            >{m.prism_fallback_key_save()}</Button
-          >
+          <Button type="submit" size="compact" pending={keyBusy} disabled={!key.trim()}>
+            {m.prism_fallback_key_save()}
+          </Button>
           {#if s.has_fallback_api_key}<Button
               size="compact"
               variant="ghost"
               disabled={keyBusy}
-              onclick={() => void removeKey()}>{m.prism_fallback_key_remove()}</Button
-            >{/if}
+              onclick={() => void removeKey()}
+            >
+              {m.prism_fallback_key_remove()}
+            </Button>{/if}
         </form>
-        {#if keySaved}<span class="key-status" data-tone={keySaved} role="status"
-            >{keySaved === "saved"
+        {#if keySaved}<span class="key-status" data-tone={keySaved} role="status">
+            {keySaved === "saved"
               ? m.prism_fallback_key_saved()
               : keySaved === "removed"
                 ? m.prism_fallback_key_removed()
-                : m.prism_fallback_key_failed()}</span
-          >{/if}
+                : m.prism_fallback_key_failed()}
+          </span>{/if}
       </SettingsRow>
     </SettingsGroup>
   </div>

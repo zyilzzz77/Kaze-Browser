@@ -277,19 +277,20 @@
   >
     <header class="head">
       <span class="thumb" aria-hidden="true">
-        <Thumbnail url={thumbnail}
-          >{#snippet fallback()}{#if lookup}<span class="song"
-                ><Icon icon={MusicNote01Icon} size={20} /></span
-              >{/if}{/snippet}</Thumbnail
-        >
+        <Thumbnail url={thumbnail}>
+          {#snippet fallback()}{#if lookup}<span class="song">
+                <Icon icon={MusicNote01Icon} size={20} />
+              </span>{/if}{/snippet}
+        </Thumbnail>
       </span>
       <span class="what">
         <strong class="title" {title}>{title}</strong>
         <span class="meta">
-          <span class="site">{site}</span>{#if duration}<span>{duration}</span
-            >{/if}{#if many && lookup}<span
-              >{m.prism_lookup_count({ count: String(lookup.tracks.length) })}</span
-            >{/if}
+          <span class="site">{site}</span>{#if duration}<span>
+              {duration}
+            </span>{/if}{#if many && lookup}<span>
+              {m.prism_lookup_count({ count: String(lookup.tracks.length) })}
+            </span>{/if}
         </span>
       </span>
       <IconButton
@@ -361,15 +362,17 @@
               })}
           />
           <div class="failure-actions">
-            {#if refusal === "failed"}<Button size="compact" onclick={retry}
-                >{m.prism_probe_retry()}</Button
-              >{/if}
+            {#if refusal === "failed"}<Button size="compact" onclick={retry}>
+                {m.prism_probe_retry()}
+              </Button>{/if}
             {#if fallbackAvailable}<Button
                 size="compact"
                 variant="primary"
                 pending={fallbackBusy}
-                onclick={() => void viaFallback()}>{m.prism_fallback_try()}</Button
-              >{/if}
+                onclick={() => void viaFallback()}
+              >
+                {m.prism_fallback_try()}
+              </Button>{/if}
           </div>
           {#if fallbackRefusal}<p class="status refused">
               {fallbackRefusals[fallbackRefusal]()}
@@ -402,11 +405,11 @@
     </div>
 
     <footer class="foot">
-      <span class="folder" title={folder}
-        >{folder ? m.prism_picker_folder({ folder: shownFolder }) : ""}</span
-      >
-      <span class="go"
-        ><Button
+      <span class="folder" title={folder}>
+        {folder ? m.prism_picker_folder({ folder: shownFolder }) : ""}
+      </span>
+      <span class="go">
+        <Button
           variant="primary"
           pending={busy}
           disabled={refusal === "drm" ||
@@ -414,11 +417,12 @@
             refusal === "invalid_url" ||
             (lookup !== null && !chosen.length)}
           onclick={() => void download()}
-          >{many
+        >
+          {many
             ? m.prism_lookup_download({ count: String(chosen.length) })
-            : m.prism_picker_download()}</Button
-        ></span
-      >
+            : m.prism_picker_download()}
+        </Button>
+      </span>
     </footer>
   </div>
 {/if}

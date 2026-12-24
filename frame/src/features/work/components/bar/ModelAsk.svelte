@@ -40,21 +40,21 @@
 </script>
 
 <div class="ask">
-  <span class="tile ui-shine" aria-hidden="true"
-    >{#if provider === "cloud"}<ZephiumTile size={30} />{:else}<ProviderMark
+  <span class="tile ui-shine" aria-hidden="true">
+    {#if provider === "cloud"}<ZephiumTile size={30} />{:else}<ProviderMark
         {provider}
         size={26}
-      />{/if}</span
-  >
+      />{/if}
+  </span>
   <h3 class="title">{name}</h3>
   <p class="body" data-refused={standing === "refused" ? "" : undefined}>{body}</p>
-  <Button onclick={onact}
-    ><Icon
+  <Button onclick={onact}>
+    <Icon
       icon={standing === "sign_in" ? UserIcon : Key01Icon}
       size={14}
       strokeWidth={1.8}
-    />{action}</Button
-  >
+    />{action}
+  </Button>
 </div>
 
 <style>

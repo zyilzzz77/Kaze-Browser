@@ -74,8 +74,10 @@
           variant="ghost"
           pending={busy === "sign_out"}
           disabled={!!busy && busy !== "sign_out"}
-          onclick={() => void session.signOut()}>{m.account_sign_in_again()}</Button
+          onclick={() => void session.signOut()}
         >
+          {m.account_sign_in_again()}
+        </Button>
       </div>{/if}
     {#if account.notice}<p class="note" data-tone={account.notice.warning ? "warning" : undefined}>
         {account.notice.text}
@@ -85,15 +87,18 @@
     <section class="quiet" aria-labelledby="account-data">
       <h2 id="account-data">{m.account_data_group()}</h2>
       <SettingsRow title={m.account_export_title()} description={m.account_export_desc()}>
-        {#if exported === "saved"}<span class="saved" role="status">{m.account_export_saved()}</span
-          >{/if}
+        {#if exported === "saved"}<span class="saved" role="status">
+            {m.account_export_saved()}
+          </span>{/if}
         <Button
           size="compact"
           variant="ghost"
           pending={busy === "export"}
           disabled={!!busy && busy !== "export"}
-          onclick={() => void exportData()}>{m.account_export()}</Button
+          onclick={() => void exportData()}
         >
+          {m.account_export()}
+        </Button>
       </SettingsRow>
       <SettingsRow title={m.account_sign_out_title()} description={m.account_sign_out_desc()}>
         <Button
@@ -101,8 +106,10 @@
           variant="ghost"
           pending={busy === "sign_out"}
           disabled={!!busy && busy !== "sign_out"}
-          onclick={() => void session.signOut()}>{m.account_sign_out()}</Button
+          onclick={() => void session.signOut()}
         >
+          {m.account_sign_out()}
+        </Button>
       </SettingsRow>
       <AccountDelete />
     </section>

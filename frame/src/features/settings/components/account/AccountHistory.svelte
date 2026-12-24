@@ -277,22 +277,22 @@
                 onclick={() => toggleGroup(id)}
               >
                 <span class="what">
-                  <span class="name" data-quiet={group.task && !titles[group.key] ? "" : undefined}
-                    >{name(group)}</span
-                  >
-                  <span class="meta"
-                    >{[time(group.latest, clock), count(group.calls.length)]
+                  <span class="name" data-quiet={group.task && !titles[group.key] ? "" : undefined}>
+                    {name(group)}
+                  </span>
+                  <span class="meta">
+                    {[time(group.latest, clock), count(group.calls.length)]
                       .filter(Boolean)
-                      .join(" · ")}</span
-                  >
+                      .join(" · ")}
+                  </span>
                 </span>
-                <span class="cost" data-standing={group.unsettled ? "running" : "charged"}
-                  >{total(group)}</span
-                >
+                <span class="cost" data-standing={group.unsettled ? "running" : "charged"}>
+                  {total(group)}
+                </span>
               </button>
               {#if openGroup === id}
-                <Fold
-                  ><ul class="calls" id="calls-{at}-{index}">
+                <Fold>
+                  <ul class="calls" id="calls-{at}-{index}">
                     {#each group.calls as request (request.id)}
                       <li>
                         <button
@@ -302,30 +302,30 @@
                           aria-label={m.account_request_details()}
                           onclick={() => void toggle(request.id)}
                         >
-                          <span class="model"
-                            >{request.model_id ?? "—"}{#if funding(request)}<span class="funding"
-                                >{funding(request)}</span
-                              >{/if}</span
-                          >
+                          <span class="model">
+                            {request.model_id ?? "—"}{#if funding(request)}<span class="funding">
+                                {funding(request)}
+                              </span>{/if}
+                          </span>
                           <span class="when">{time(request.started_at, clock)}</span>
-                          <span class="cost" data-standing={requestStanding(request.state)}
-                            >{cost(request)}</span
-                          >
+                          <span class="cost" data-standing={requestStanding(request.state)}>
+                            {cost(request)}
+                          </span>
                         </button>
-                        {#if open === request.id}<Fold
-                            ><p class="receipt" role="status">
+                        {#if open === request.id}<Fold>
+                            <p class="receipt" role="status">
                               {#if receipt === null}{m.account_usage_loading()}
                               {:else if typeof receipt === "string"}{explainAccountFault(
                                   receipt,
                                   null,
                                 )}
                               {:else}{details(receipt)}{/if}
-                            </p></Fold
-                          >{/if}
+                            </p>
+                          </Fold>{/if}
                       </li>
                     {/each}
-                  </ul></Fold
-                >
+                  </ul>
+                </Fold>
               {/if}
             </li>
           {/each}
@@ -335,9 +335,9 @@
     {/each}
     {#if failure}<p class="quiet" role="alert">{m.account_history_failed()}</p>{/if}
     {#if !exhausted}<div class="more">
-        <Button size="compact" variant="ghost" pending={loading} onclick={() => void load(cursor)}
-          >{m.account_history_more()}</Button
-        >
+        <Button size="compact" variant="ghost" pending={loading} onclick={() => void load(cursor)}>
+          {m.account_history_more()}
+        </Button>
       </div>{/if}
   {/if}
   <p class="footnote">{m.account_history_row_desc()}</p>

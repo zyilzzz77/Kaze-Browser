@@ -47,8 +47,9 @@
       type="button"
       class="toolbar-action"
       onclick={() => openInTab("https://chromewebstore.google.com/")}
-      >{m.webext_open_store()}</button
     >
+      {m.webext_open_store()}
+    </button>
   </header>
 
   <div class="content">
