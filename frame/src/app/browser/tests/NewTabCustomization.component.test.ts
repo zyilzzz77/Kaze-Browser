@@ -129,7 +129,7 @@ async function tab() {
   return screen;
 }
 async function chooseImage(screen: Awaited<ReturnType<typeof settingsScreen>>) {
-  await screen.getByRole("button", { name: "Background", exact: true }).click();
+  await screen.getByRole("combobox", { name: "Background", exact: true }).click();
   await page.getByRole("option", { name: "Your own image", exact: true }).click();
 }
 

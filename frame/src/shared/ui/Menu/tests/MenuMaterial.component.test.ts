@@ -16,7 +16,8 @@ for (const opaque of [true, false]) {
       const screen = await render(Host, { opaque });
       try {
         for (const label of ["Actions", "Choice", "Utilities"]) {
-          await page.getByRole("button", { name: label, exact: true }).click();
+          const role = label === "Choice" ? "combobox" : "button";
+          await page.getByRole(role, { name: label, exact: true }).click();
           const surface = () =>
             document.querySelector<HTMLElement>(
               '.ui-menu[data-state="open"], .ui-menu[data-open="true"]',

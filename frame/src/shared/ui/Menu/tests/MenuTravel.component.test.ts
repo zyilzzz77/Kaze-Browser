@@ -73,7 +73,7 @@ test("a submenu comes from the row beside it", async () => {
 test("a select grows from the row it opens on, without travel", async () => {
   await page.viewport(800, 600);
   await render(Select, { label: "Size", value: "a", options: [{ value: "a", label: "A" }] });
-  await page.getByRole("button", { name: "Size" }).click();
+  await page.getByRole("combobox", { name: "Size" }).click();
   const opening = first(panels()[0]!);
   expect(opening.scale).toBe("0.97");
   expect(opening.translate).toBe("none");
