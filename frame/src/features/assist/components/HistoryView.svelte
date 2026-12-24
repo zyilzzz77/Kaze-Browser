@@ -4,7 +4,7 @@
   import IconButton from "$shared/ui/IconButton";
   import { getLocale } from "$shared/i18n/runtime";
   import type { AssistSession } from "../lib/assist-session.svelte";
-  import { ago } from "../lib/format";
+  import { ago } from "$shared/lib/ago";
   import { ArrowLeft01Icon, Delete02Icon } from "../lib/icons";
 
   let { session, onback }: { session: AssistSession; onback: () => void } = $props();

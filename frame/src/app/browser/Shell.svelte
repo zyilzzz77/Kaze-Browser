@@ -30,8 +30,9 @@
   import { Dock } from "$features/dock";
   import {
     DownloadPulse,
+    DownloadButton,
     DownloadStatus,
-    loadDownloadIndicator,
+    loadRecentDownloads,
     loadPrismChrome,
   } from "$features/downloads";
   import { loadMediaPlayer } from "$features/media";
@@ -877,6 +878,7 @@
         <span class="top-drag-gap" aria-hidden="true"></span>
         <div class="toolbar-right">
           <div class="top-extensions" data-tauri-drag-region="false"><PinnedExtensions /></div>
+          <div class="top-downloads" data-tauri-drag-region="false"><DownloadButton /></div>
           <div class="top-bookmarks" data-tauri-drag-region="false"><BookmarksMenuButton /></div>
           <div class="top-account" data-tauri-drag-region="false">
             {#await loadAccountButton() then { default: AccountButton }}<AccountButton
@@ -951,15 +953,17 @@
       >{#snippet browserBody(compact, sidebarVisible)}
         {#if compact && (inWork || besideRail)}
           {#if !inWork && !(toolPage && !paneled)}<AddressField {compact} /><StoreInstallRail
-            />{/if}
+            /><DownloadButton />{/if}
           {#if paneled && IS_WINDOWS}
             {#if browserPage.currentPage() === "settings"}<ModeTabs compact standalone />{/if}
             <div class="rail-search"><SidebarSearch /></div>
           {:else if paneled}<ModeTabs compact standalone />{/if}
-        {:else if compact}<AddressField {compact} /><StoreInstallRail />
+        {:else if compact}<AddressField {compact} /><StoreInstallRail /><DownloadButton />
         {:else}<div class="sidebar-head">
-            {#if !incognito && preferences.enabled("work")}<ModeTabs />{/if}
-            <span class="sidebar-head-spacer"></span>
+            {#if !incognito && preferences.enabled("work")}<ModeTabs />{:else}<span
+                class="sidebar-head-spacer"
+              ></span>{/if}
+            <DownloadButton compact />
             {#if !incognito}<BookmarksMenuButton compact />{/if}
           </div>{/if}
         <!-- One column in both environments: only what it lists changes, and the
@@ -1148,8 +1152,8 @@
     />{/await}{#await loadScreenshotChrome() then { default: ScreenshotChrome }}<ScreenshotChrome
     />{/await}{/if}
 {#if tabs.profile()?.id}
-  {#await loadDownloadIndicator() then { default: DownloadIndicator }}
-    <DownloadIndicator
+  {#await loadRecentDownloads() then { default: RecentDownloads }}
+    <RecentDownloads
       profile={tabs.profile()!.id}
       onviewall={openDownloads}
       onsettings={openDownloadSettings}
@@ -1161,7 +1165,7 @@
           {/await}
         {/if}
       {/snippet}
-    </DownloadIndicator>
+    </RecentDownloads>
   {/await}
 {/if}
 {#if ClearSiteData}<ClearSiteData />{/if}
@@ -1279,6 +1283,7 @@
     height: 106px;
   }
 
+  .top-downloads,
   .top-bookmarks {
     display: flex;
     flex: none;
@@ -1451,9 +1456,16 @@
 
   /* The native minimum in CSS pixels once Windows text scaling is up: 680
      becomes 544 at 125%. The controls that stay still never overlap. */
-  @media (width < 620px) {
+  @media (width < 660px) {
     .top-modes,
     .top-bookmarks {
+      display: none;
+    }
+  }
+
+  /* Narrower than the window can be made, at any text size. */
+  @media (width < 540px) {
+    .top-downloads {
       display: none;
     }
   }

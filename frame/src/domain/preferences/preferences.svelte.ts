@@ -78,12 +78,8 @@ const defaults = {
   "autofill.save-passwords": "true",
   "autofill.save-cards": "true",
   "autofill.save-forms": "true",
-  "download-indicator.visibility": "activity",
-  "download-indicator.completion": "3",
   "download-indicator.show-percentage": "true",
   "download-indicator.show-speed": "true",
-  "download-indicator.style": "detailed",
-  "download-indicator.position": "top-right",
   "clipboard.enabled": "false",
   "clipboard.record-source": "true",
   "clipboard.expire": "never",
@@ -334,7 +330,7 @@ export function resetAll(): Promise<boolean> {
   return reset(Object.keys(defaults) as PreferenceKey[]);
 }
 
-/** The floating download indicator back to how Zephium ships. */
+/** What the recent downloads show, back to how Zephium ships it. */
 export function resetDownloadIndicator(): Promise<boolean> {
   const keys = Object.keys(defaults) as PreferenceKey[];
   return reset(keys.filter((key) => key.startsWith("download-indicator.")));

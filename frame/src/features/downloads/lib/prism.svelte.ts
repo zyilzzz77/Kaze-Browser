@@ -180,6 +180,15 @@ function applyStart(result: PrismStartResult): boolean {
   return false;
 }
 
+/** Nothing of the Space shown before is left when the next has no list. */
+function forgetSpace() {
+  jobs = {};
+  spaceId = null;
+  spaceProfile = null;
+  spaceName = "";
+  folder = null;
+}
+
 export const prism = {
   jobs: () =>
     Object.values(jobs).toSorted(
@@ -251,6 +260,8 @@ export const prism = {
     try {
       const view = await commands.prismDownloadsList(space);
       failed = view === null;
+      // A private Space has no such list, and shows none of another's.
+      if (view === null) forgetSpace();
       if (view) {
         spaceId = view.space_id;
         spaceProfile = view.storage_profile;
@@ -265,6 +276,7 @@ export const prism = {
       }
     } catch {
       failed = true;
+      forgetSpace();
     } finally {
       loading = false;
     }

@@ -109,6 +109,7 @@ function toolbarRow(container: HTMLElement): Box[] {
     box("reload", q(".top-nav button:nth-of-type(3)")),
     box("address", q(".toolbar-center .address-field")),
     box("extensions", q(".top-extensions")),
+    box("downloads", q(".top-downloads .downloads-menu-trigger")),
     box("bookmarks", q(".top-bookmarks")),
     box("account", q(".toolbar-right .account-anchor")),
     box("caption", q(".caption-reserve")),
@@ -153,6 +154,8 @@ test("top bar controls never overlap one another or the caption buttons at any w
     for (const required of ["space", "back", "forward", "reload", "address", "account"]) {
       expect(names, `${required} at ${width}px`).toContain(required);
     }
+    // Reachable at every width the window itself allows.
+    if (width >= 544) expect(names, `downloads at ${width}px`).toContain("downloads");
     expect(names, `caption reserve at ${width}px`).toContain("caption");
     for (let index = 1; index < row.length; index += 1) {
       const before = row[index - 1]!;
@@ -354,4 +357,36 @@ test("a press on a control or a tab is never taken as a window drag", async () =
       }
     }
   }
+});
+
+test("the download button stands right before the bookmarks, alike, in either layout", async () => {
+  await page.viewport(1280, 720);
+  const screen = await showTopBar("Home");
+  const pair = (within: string) => {
+    const buttons = [...screen.container.querySelectorAll(`${within} button`)];
+    const download = buttons.findIndex((on) => on.classList.contains("downloads-menu-trigger"));
+    expect(buttons[download + 1]?.classList.contains("bookmarks-menu-trigger")).toBe(true);
+    return [buttons[download]!, buttons[download + 1]!] as const;
+  };
+  const alike = ([download, bookmark]: readonly [Element, Element]) => {
+    const [first, second] = [download, bookmark].map((on) => on.getBoundingClientRect());
+    expect([first!.width, first!.height, first!.top]).toEqual([
+      second!.width,
+      second!.height,
+      second!.top,
+    ]);
+    expect(first!.right).toBeLessThanOrEqual(second!.left);
+    expect(second!.left - first!.right).toBeLessThanOrEqual(12);
+    const [one, other] = [download, bookmark].map((on) => getComputedStyle(on));
+    for (const part of ["color", "backgroundColor", "borderRadius", "boxShadow"] as const)
+      expect(one![part], part).toBe(other![part]);
+  };
+  alike(pair(".toolbar-right"));
+
+  emitNativeEvent("uiCommand", "preference.ui.tab-layout=vertical");
+  await expect.poll(() => screen.container.querySelector(".sidebar-head")).not.toBeNull();
+  alike(pair(".sidebar-head"));
+  // Nothing floats over the page or the foot of the column any more.
+  expect(document.querySelector(".download-indicator, .pill")).toBeNull();
+  expect(document.querySelectorAll(".downloads-menu-trigger")).toHaveLength(1);
 });

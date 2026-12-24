@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { ago } from "../lib/format";
+import { ago } from "$shared/lib/ago";
 
 const at = (year: number, month: number, day: number) =>
   new Date(year, month - 1, day, 12).getTime();

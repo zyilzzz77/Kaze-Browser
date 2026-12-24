@@ -1,6 +1,6 @@
 /** Pure formatting helpers for the floating download indicator. */
 
-export type IndicatorMetaState = "starting" | "waiting" | "downloading" | "paused" | "held";
+type IndicatorMetaState = "starting" | "waiting" | "downloading" | "paused" | "held";
 
 const ACTIVE_ENTRY_STATES = new Set(["starting", "waiting", "downloading", "paused", "held"]);
 
