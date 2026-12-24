@@ -144,6 +144,7 @@ pub(crate) fn find(
                     active.find.Start(
                         &options,
                         &FindStartCompletedHandler::create(Box::new(move |result| {
+                            let _scope = crate::platform::imp::CompletionScope::enter();
                             if result.is_err()
                                 && current.get() == generation
                                 && *query.borrow() == expected

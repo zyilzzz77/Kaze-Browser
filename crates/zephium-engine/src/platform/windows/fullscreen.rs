@@ -137,6 +137,7 @@ fn protocol(
 ) -> bool {
     let handler =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, response| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             completion(result.is_ok().then_some(response));
             Ok(())
         }));

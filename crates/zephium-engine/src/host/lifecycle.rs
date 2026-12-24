@@ -47,21 +47,8 @@ impl Drop for TemporaryPage {
             super::dispatch::with_temporary_spare_release(
                 profile,
                 move |host| host.release_temporary_page(profile),
-                |release| {
-                    let timer = crate::platform::imp::schedule_browser_timeout(
-                        std::time::Duration::from_millis(1),
-                        release,
-                    );
-                    let Some(timer) = timer else {
-                        return false;
-                    };
-                    // The one-shot timer owns its callback until it fires.
-                    // Detach the cancellation guard (only numeric IDs); the
-                    // timer removes its slot and kills itself before calling
-                    // release. Shutdown owns the spare if it wins this race.
-                    std::mem::forget(timer);
-                    true
-                },
+                // Shutdown owns the spare if it wins this race.
+                crate::platform::imp::next_turn,
             );
         }
     }

@@ -123,6 +123,7 @@ pub(crate) fn list(profile: &ICoreWebView2Profile7) -> Result<Vec<ICoreWebView2B
     let (tx, rx) = mpsc::channel();
     let handler =
         ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |status, list| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let result = (|| {
                 status?;
                 let list = list.ok_or_else(|| windows::core::Error::from(E_FAIL))?;
@@ -150,6 +151,7 @@ pub(crate) fn enable(item: &ICoreWebView2BrowserExtension, enabled: bool) -> Res
     let (tx, rx) = mpsc::channel();
     let late_item = item.clone();
     let handler = BrowserExtensionEnableCompletedHandler::create(Box::new(move |status| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         if tx.send(status).is_err() && enabled {
             let handler = BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(())));
             // SAFETY: a timed-out enable has no live owner; revoke it on this STA.
@@ -165,6 +167,7 @@ pub(crate) fn enable(item: &ICoreWebView2BrowserExtension, enabled: bool) -> Res
 pub(crate) fn remove(item: &ICoreWebView2BrowserExtension) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     let handler = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |status| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let _ = tx.send(status);
         Ok(())
     }));
@@ -180,6 +183,7 @@ pub(crate) fn add(
     let (tx, rx) = mpsc::channel();
     let handler =
         ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |status, item| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let result =
                 status.and_then(|()| item.ok_or_else(|| windows::core::Error::from(E_FAIL)));
             if let Err(mpsc::SendError(Ok(item))) = tx.send(result) {
@@ -208,6 +212,7 @@ pub(crate) fn cdp(core: &ICoreWebView2, method: &str, parameters: Value) -> Resu
     let (tx, rx) = mpsc::channel();
     let handler =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, result| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let _ = tx.send(status.map(|()| result));
             Ok(())
         }));

@@ -118,9 +118,11 @@ pub(crate) use semantic_screenshot::capture_work_frame;
 pub(crate) use work_presentation::{
     PresentationState, WorkHumanPresentation, WorkObservationPresentation,
 };
+mod callback_turn;
 mod frame_clock;
 mod timeout;
 
+pub(crate) use callback_turn::{in_completion, next_turn, CompletionScope};
 #[cfg(feature = "agentic-browser")]
 pub(crate) use content_filter::install_on_view as install_content_policy_on_view;
 pub(crate) use content_filter::{
@@ -1034,6 +1036,7 @@ fn prune_blank_bootstrap(core: &ICoreWebView2) {
     let reset = core.clone();
     let completion =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, response| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             if result.is_ok() && blank_bootstrap_only(&response) {
                 let reset_done =
                     CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
@@ -2066,6 +2069,7 @@ pub(crate) fn erase_profile_data(
         return;
     };
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         if result.is_err() {
             eprintln!("privacy: WebView2 profile clear failed; deleting the released UDF");
         }
@@ -2373,6 +2377,7 @@ pub fn try_suspend(view: &wry::WebView, done: impl FnOnce(bool) + 'static) -> bo
         return false;
     };
     let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
+        let _scope = CompletionScope::enter();
         done(result.is_ok() && suspended);
         Ok(())
     }));
@@ -2423,6 +2428,7 @@ pub fn history_session(
 ) -> bool {
     let handler =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, response| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             done(
                 result
                     .is_ok()
@@ -2452,6 +2458,7 @@ pub fn go_to_history_entry(view: &wry::WebView, offset: i32, url: &str) -> bool 
     let navigate = core.clone();
     let handler =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, response| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let entry = result
                 .is_ok()
                 .then(|| crate::history_list::parse(&response))

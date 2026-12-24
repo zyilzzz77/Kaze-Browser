@@ -72,6 +72,7 @@ struct Completion {
 }
 impl ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl for Completion_Impl {
     fn Invoke(&self, result: HRESULT, response: &PCWSTR) -> windows_core::Result<()> {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         if self.closed.get() {
             return Ok(());
         }

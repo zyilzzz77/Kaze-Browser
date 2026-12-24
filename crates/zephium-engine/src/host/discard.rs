@@ -275,6 +275,51 @@ fn queue_windows_final(
     report: Result<ScrollPosition, DiscardRefusal>,
     failure: std::sync::Arc<dyn Fn(&'static str) + Send + Sync>,
 ) {
+    let Ok(position) = report else {
+        // A refusal closes nothing and may answer where it is heard.
+        settle_windows_final(state, report, failure);
+        return;
+    };
+    // An approval closes the view, and this is the completion of that view's
+    // own script: WebView2 is still using it. Only the view keeps the check
+    // alive meanwhile, so whatever closes it first also ends this.
+    let waiting = std::sync::Arc::downgrade(&state);
+    let refused = failure.clone();
+    let deferred = approve_later(
+        move || {
+            let Some(state) = waiting.upgrade() else {
+                return;
+            };
+            settle_windows_final(state, Ok(position), failure);
+        },
+        crate::platform::imp::next_turn,
+    );
+    if !deferred {
+        settle_windows_final(state, Err(DiscardRefusal::FinalCheck), refused);
+    }
+}
+
+/// Hands an approved discard to `defer`, never to the stack it is called on.
+/// Whoever shuts the host down before that turn owns the view, so a sealed
+/// host is left alone. False when the turn will never come.
+#[cfg(target_os = "windows")]
+fn approve_later(
+    approve: impl FnOnce() + 'static,
+    defer: impl FnOnce(Box<dyn FnOnce()>) -> bool,
+) -> bool {
+    defer(Box::new(move || {
+        if !super::dispatch::sealed() {
+            approve();
+        }
+    }))
+}
+
+#[cfg(target_os = "windows")]
+fn settle_windows_final(
+    state: std::sync::Arc<WindowsFinalDiscard>,
+    report: Result<ScrollPosition, DiscardRefusal>,
+    failure: std::sync::Arc<dyn Fn(&'static str) + Send + Sync>,
+) {
     if !super::dispatch::with_discard_terminal(state.id, move |host| state.finish(host, report)) {
         super::dispatch::seal_ingress();
         failure("final discard terminal completion was not admitted");
@@ -1964,6 +2009,27 @@ mod tests {
 
     use super::super::scripts::DISCARD_SAFETY_BOOTSTRAP_JS;
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn an_approved_discard_never_runs_where_its_answer_was_heard() {
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let approved = ran.clone();
+        let mut turn = None;
+        assert!(approve_later(
+            move || approved.set(true),
+            |task| {
+                turn = Some(task);
+                true
+            },
+        ));
+        assert!(!ran.get(), "the view is still answering");
+        turn.unwrap()();
+        assert!(ran.get());
+
+        // No later turn: the caller hears so, and nothing was closed.
+        assert!(!approve_later(|| panic!("closed inline"), |_| false));
+    }
 
     #[test]
     fn a_page_owns_its_share_of_every_renderer_it_uses() {

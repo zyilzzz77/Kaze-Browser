@@ -392,6 +392,7 @@ fn start_origin(shared: &Rc<TransferShared>, index: usize) {
     };
     let callback_owner = Rc::clone(shared);
     let handler = GetCookiesCompletedHandler::create(Box::new(move |result, cookies| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let panic_owner = Rc::clone(&callback_owner);
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             on_origin_completed(&callback_owner, index, result, cookies);
@@ -509,6 +510,7 @@ fn list_scope(
     let next_manager = manager.clone();
     let callback_panicked = panicked.clone();
     let handler = GetCookiesCompletedHandler::create(Box::new(move |result, cookies| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let taken = callback_pending
             .try_borrow_mut()
             .ok()
@@ -1083,6 +1085,7 @@ fn begin_cleanup(
     }
     let callback_owner = Rc::clone(shared);
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let panic_owner = Rc::clone(&callback_owner);
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             on_clear_completed(&callback_owner, result);
@@ -1233,6 +1236,7 @@ fn on_clear_completed(shared: &Rc<TransferShared>, result: windows_core::Result<
     }
     let callback_owner = Rc::clone(shared);
     let handler = GetCookiesCompletedHandler::create(Box::new(move |result, cookies| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let panic_owner = Rc::clone(&callback_owner);
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             on_cleanup_verification(&callback_owner, result, cookies);

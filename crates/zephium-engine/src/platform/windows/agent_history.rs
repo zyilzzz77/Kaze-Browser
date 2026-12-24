@@ -370,6 +370,7 @@ struct BoundedCompletion {
 }
 impl ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl for BoundedCompletion_Impl {
     fn Invoke(&self, result: HRESULT, response: &PCWSTR) -> windows_core::Result<()> {
+        let _scope = super::CompletionScope::enter();
         let outcome = if result.is_err() {
             Err(())
         } else {

@@ -239,7 +239,7 @@ fn open_lock(path: &Path) -> io::Result<File> {
 }
 
 fn open_current(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
     use windows::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
     };
@@ -252,6 +252,12 @@ fn open_current(path: &Path) -> io::Result<File> {
         .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED).0)
         .open(path)?;
     validate_open_file(&file, path)?;
+    if file.metadata()?.len() == 0 {
+        // Windows hands a file the creation time of the one that had its name
+        // moments ago. Retention counts from that time, so an empty segment
+        // that kept it would be purged at every start once a week had passed.
+        let _ = file.set_times(std::fs::FileTimes::new().set_created(SystemTime::now()));
+    }
     Ok(file)
 }
 
@@ -369,7 +375,10 @@ fn rotate_paths(directory: &Path, policy: LogPolicy) -> io::Result<()> {
 
 const STDERR_BUFFER_CHUNKS: usize = 32;
 
-fn drain_stderr(mut pipe: File, queue: std::sync::mpsc::SyncSender<Vec<u8>>) {
+/// Reads until every writer of the pipe is gone, whatever becomes of the log.
+/// `eprintln!` panics when its write fails, and a panic ends the browser: a
+/// pipe nobody reads any more would turn a lost log into a crash.
+fn drain_stderr(mut pipe: impl Read, queue: std::sync::mpsc::SyncSender<Vec<u8>>) {
     let mut buffer = [0_u8; 16 * 1024];
     loop {
         let read = match pipe.read(&mut buffer) {
@@ -378,28 +387,66 @@ fn drain_stderr(mut pipe: File, queue: std::sync::mpsc::SyncSender<Vec<u8>>) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         };
-        match queue.try_send(buffer[..read].to_vec()) {
-            Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return,
+        // A full queue or a writer that stopped loses the bytes, no more.
+        let _ = queue.try_send(buffer[..read].to_vec());
+    }
+}
+
+/// Where the broker puts what it read.
+enum Sink {
+    Log(Box<RotatingLog>),
+    /// The stderr this process was started with, and the folder to log in once
+    /// whoever reads that is gone.
+    Inherited(File, PathBuf),
+    Nowhere,
+}
+
+impl Sink {
+    fn log(directory: &Path) -> Self {
+        RotatingLog::open(directory, LOG_POLICY)
+            .map_or(Self::Nowhere, |log| Self::Log(Box::new(log)))
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Log(log) => {
+                if log.write_all_bounded(bytes).is_err() {
+                    // Keep draining the bounded memory queue after a disk or
+                    // path failure. The independent pipe reader never waits on
+                    // filesystem I/O and drops chunks when this is stalled.
+                    *self = Self::Nowhere;
+                }
+            }
+            Self::Inherited(pipe, directory) => {
+                if pipe.write_all(bytes).is_err() {
+                    let mut log = Self::log(directory);
+                    if let Self::Log(_) = log {
+                        log.write(bytes);
+                    }
+                    *self = log;
+                }
+            }
+            Self::Nowhere => {}
+        }
+    }
+
+    fn finish(self) -> bool {
+        match self {
+            Self::Log(log) => log
+                .current
+                .as_ref()
+                .is_some_and(|file| file.sync_all().is_ok()),
+            Self::Inherited(..) => true,
+            Self::Nowhere => false,
         }
     }
 }
 
-fn write_stderr(queue: std::sync::mpsc::Receiver<Vec<u8>>, mut sink: RotatingLog) -> bool {
-    let mut logging_available = true;
+fn write_stderr(queue: std::sync::mpsc::Receiver<Vec<u8>>, mut sink: Sink) -> bool {
     while let Ok(bytes) = queue.recv() {
-        if logging_available && sink.write_all_bounded(&bytes).is_err() {
-            // Continue draining the bounded memory queue after a disk/path
-            // failure. The independent pipe reader never waits on filesystem
-            // I/O and drops chunks when this writer is temporarily stalled.
-            logging_available = false;
-        }
+        sink.write(&bytes);
     }
-    logging_available
-        && sink
-            .current
-            .as_ref()
-            .is_some_and(|file| file.sync_all().is_ok())
+    sink.finish()
 }
 
 type LogDrain = (File, std::sync::mpsc::Receiver<bool>);
@@ -423,29 +470,65 @@ pub fn flush_stderr_until(deadline: std::time::Instant) -> bool {
     done.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) == Ok(true)
 }
 
+enum Inherited {
+    None,
+    Console,
+    Other(File),
+}
+
+/// The stderr this process was started with.
+fn inherited_stderr() -> Inherited {
+    use std::os::windows::io::BorrowedHandle;
+    use windows::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_CHAR};
+    use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+
+    // SAFETY: plain query of this process's own standard handle.
+    let Ok(handle) = (unsafe { GetStdHandle(STD_ERROR_HANDLE) }) else {
+        return Inherited::None;
+    };
+    if handle.is_invalid() || handle.0.is_null() {
+        return Inherited::None;
+    }
+    // SAFETY: a query that fails cleanly for a handle that is not open.
+    if unsafe { GetFileType(handle) } == FILE_TYPE_CHAR {
+        return Inherited::Console;
+    }
+    // SAFETY: the standard handle stays open; it is only borrowed to be copied,
+    // and copying one that is not open fails.
+    match unsafe { BorrowedHandle::borrow_raw(handle.0) }.try_clone_to_owned() {
+        Ok(handle) => Inherited::Other(File::from(handle)),
+        Err(_) => Inherited::None,
+    }
+}
+
 // GUI-subsystem builds have no stderr. Route it through a bounded broker so
 // Windows-only failures remain diagnosable without an indefinitely growing,
 // privacy-sensitive append-only file. Filesystem anomalies disable file
 // logging; they never make the browser follow an attacker-controlled path.
 pub fn redirect_stderr(dir: &Path) {
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
-    use windows::Win32::Foundation::{GetHandleInformation, HANDLE};
-    use windows::Win32::System::Console::{GetStdHandle, SetStdHandle, STD_ERROR_HANDLE};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE};
     use windows::Win32::System::Pipes::CreatePipe;
 
-    let live = unsafe { GetStdHandle(STD_ERROR_HANDLE) }.is_ok_and(|handle| {
-        if handle.is_invalid() || handle.0.is_null() {
-            return false;
-        }
-        let mut flags = 0_u32;
-        unsafe { GetHandleInformation(handle, &mut flags) }.is_ok()
-    });
-    if live {
+    if LOG_DRAIN
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_some()
+    {
         return;
     }
-
-    let Ok(sink) = RotatingLog::open(dir, LOG_POLICY) else {
-        return;
+    let sink = match inherited_stderr() {
+        // A console stays as long as this process does.
+        Inherited::Console => return,
+        // Whoever started this process may stop reading at any time, and
+        // their pipe then fails every write. It is only written to from the
+        // broker, where a failure ends nothing.
+        Inherited::Other(handle) => Sink::Inherited(handle, dir.to_owned()),
+        Inherited::None => match Sink::log(dir) {
+            Sink::Nowhere => return,
+            sink => sink,
+        },
     };
 
     let mut read_handle = HANDLE::default();
@@ -520,7 +603,7 @@ mod log_tests {
     #[test]
     fn shutdown_drains_queued_log_bytes_before_acknowledging() {
         let directory = TestDirectory::new();
-        let sink = RotatingLog::open(&directory.0, policy()).unwrap();
+        let sink = Sink::Log(Box::new(RotatingLog::open(&directory.0, policy()).unwrap()));
         let (send, receive) = std::sync::mpsc::sync_channel(2);
         send.send(b"final shutdown record\n".to_vec()).unwrap();
         drop(send);
@@ -616,5 +699,99 @@ mod log_tests {
         let sink = RotatingLog::open(&directory.0, policy()).expect("open after purge");
         drop(sink);
         assert_eq!(std::fs::metadata(path).expect("new current log").len(), 0);
+    }
+
+    /// A pipe whose reader can be taken away, as a finished parent's is.
+    fn pipe() -> (File, File) {
+        use std::os::windows::io::FromRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::Pipes::CreatePipe;
+        let (mut read, mut write) = (HANDLE::default(), HANDLE::default());
+        unsafe { CreatePipe(&mut read, &mut write, None, 4096) }.unwrap();
+        unsafe {
+            (
+                File::from_raw_handle(read.0),
+                File::from_raw_handle(write.0),
+            )
+        }
+    }
+
+    #[test]
+    fn stderr_keeps_accepting_writes_after_the_log_writer_is_gone() {
+        let (read, mut write) = pipe();
+        let (queue, receiver) = std::sync::mpsc::sync_channel(1);
+        drop(receiver);
+        let reader = std::thread::spawn(move || drain_stderr(read, queue));
+        // Far more than the pipe holds: each write needs a living reader.
+        for _ in 0..64 {
+            write
+                .write_all(&[b'x'; 4096])
+                .expect("a lost log must not fail the browser's own writes");
+        }
+        drop(write);
+        reader.join().unwrap();
+    }
+
+    #[test]
+    fn a_failing_log_is_given_up_without_ending_the_writer() {
+        let directory = TestDirectory::new();
+        let mut log = RotatingLog::open(&directory.0, policy()).unwrap();
+        // As after a rotation that could not open the next segment.
+        log.current = None;
+        let (send, receive) = std::sync::mpsc::sync_channel(4);
+        for _ in 0..3 {
+            send.send(b"after the disk filled up\n".to_vec()).unwrap();
+        }
+        drop(send);
+        assert!(!write_stderr(receive, Sink::Log(Box::new(log))));
+    }
+
+    #[test]
+    fn a_starter_that_stops_reading_hands_over_to_the_log() {
+        let directory = TestDirectory::new();
+        let (read, write) = pipe();
+        drop(read);
+        let (send, receive) = std::sync::mpsc::sync_channel(4);
+        send.send(b"first\n".to_vec()).unwrap();
+        send.send(b"second\n".to_vec()).unwrap();
+        drop(send);
+        assert!(write_stderr(
+            receive,
+            Sink::Inherited(write, directory.0.clone())
+        ));
+        assert_eq!(
+            std::fs::read(directory.0.join(ACTIVE_LOG_NAME)).unwrap(),
+            b"first\nsecond\n"
+        );
+    }
+
+    #[test]
+    fn a_new_segment_does_not_inherit_the_age_of_the_one_before_it() {
+        use std::os::windows::fs::FileTimesExt;
+        let directory = TestDirectory::new();
+        let path = directory.0.join(ACTIVE_LOG_NAME);
+        let old = SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+        std::fs::write(&path, b"expired").unwrap();
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_created(old).set_modified(old))
+            .unwrap();
+
+        let mut sink = RotatingLog::open(&directory.0, policy()).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"",
+            "the expired log is purged"
+        );
+        sink.write_all_bounded(b"kept\n").unwrap();
+        drop(sink);
+        drop(RotatingLog::open(&directory.0, policy()).unwrap());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"kept\n",
+            "the next start keeps what this one wrote"
+        );
     }
 }

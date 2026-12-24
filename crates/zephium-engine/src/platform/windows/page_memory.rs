@@ -65,6 +65,7 @@ pub(crate) fn sample_renderers(
     };
     let handler =
         GetProcessExtendedInfosCompletedHandler::create(Box::new(move |result, infos| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let renderers = match (result, infos) {
                 (Ok(()), Some(infos)) => renderers(&infos),
                 _ => Vec::new(),

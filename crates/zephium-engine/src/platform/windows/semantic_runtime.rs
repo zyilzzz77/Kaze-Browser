@@ -1770,6 +1770,7 @@ struct BoundedCdpCompletion {
 
 impl ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl for BoundedCdpCompletion_Impl {
     fn Invoke(&self, result: HRESULT, response: &PCWSTR) -> windows_core::Result<()> {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let outcome = if result.is_err() {
             Err(NativeCdpFailure::Native)
         } else {

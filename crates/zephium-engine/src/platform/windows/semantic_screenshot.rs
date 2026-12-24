@@ -326,6 +326,7 @@ struct CaptureCompletion {
 
 impl ICoreWebView2CapturePreviewCompletedHandler_Impl for CaptureCompletion_Impl {
     fn Invoke(&self, errorcode: HRESULT) -> windows_core::Result<()> {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let pending = self
             .pending
             .try_borrow_mut()
@@ -725,6 +726,7 @@ fn capture_person_frame_native(
     ))));
     let callback = pending.clone();
     let handler = webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |result| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let Some((completion, _stream, shared, capture_job)) = callback
             .try_borrow_mut()
             .ok()

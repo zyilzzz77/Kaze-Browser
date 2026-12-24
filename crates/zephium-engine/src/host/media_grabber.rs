@@ -692,6 +692,7 @@ fn read_cookies(view: &wry::WebView, url: String, done: PageCookiesDone) {
     let callback = slot.clone();
     let handler =
         webview2_com::GetCookiesCompletedHandler::create(Box::new(move |status, cookies| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             if let Some(done) = callback.borrow_mut().take() {
                 let header = status
                     .ok()

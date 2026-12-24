@@ -1571,6 +1571,9 @@ mod tests {
 #[path = "clipboard_windows_qualification.rs"]
 mod clipboard_qualification;
 #[cfg(test)]
+#[path = "closing_windows_qualification.rs"]
+mod closing_qualification;
+#[cfg(test)]
 #[path = "media_grabber_windows_qualification.rs"]
 mod media_grabber_qualification;
 #[cfg(test)]

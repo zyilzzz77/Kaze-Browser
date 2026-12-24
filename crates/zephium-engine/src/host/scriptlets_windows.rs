@@ -138,6 +138,7 @@ impl EngineHost {
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new({
             let (outcome, late, core) = (outcome.clone(), late.clone(), core.clone());
             move |error, id| {
+                let _scope = crate::platform::imp::CompletionScope::enter();
                 let id = error.ok().map(|()| id);
                 // An add that finished after the view moved on without it is
                 // taken back, so the view never runs a program nothing tracks.
@@ -216,6 +217,7 @@ impl EngineHost {
             let add = self.scriptlets.adds;
             let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
                 move |error, script| {
+                    let _scope = crate::platform::imp::CompletionScope::enter();
                     let script = error.ok().map(|()| script);
                     with_scriptlets(move |host| host.scriptlet_added(profile, id, add, script));
                     Ok(())

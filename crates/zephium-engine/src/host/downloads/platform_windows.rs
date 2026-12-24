@@ -1317,6 +1317,7 @@ fn hand_to_prism(
     let callback_take = take.clone();
     let handler =
         webview2_com::GetCookiesCompletedHandler::create(Box::new(move |status, cookies| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let Some(mut request) = pending.borrow_mut().take() else {
                 return Ok(());
             };

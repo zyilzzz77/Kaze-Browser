@@ -75,6 +75,7 @@ mod windows {
     }
     impl ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl for Reply_Impl {
         fn Invoke(&self, status: HRESULT, response: &PCWSTR) -> windows_core::Result<()> {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let Some(done) = self.done.borrow_mut().take() else {
                 return Ok(());
             };

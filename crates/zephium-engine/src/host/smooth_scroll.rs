@@ -87,6 +87,7 @@ fn update_view(view: &wry::WebView, slot: &SmoothScrollSlot, script: &str) {
     let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new({
         let (slot, core) = (slot.0.clone(), core.clone());
         move |error, id| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             if error.is_ok() {
                 // Additions finish in order, so the one replaced is older.
                 if let Some(old) = slot.replace(Some(id)) {

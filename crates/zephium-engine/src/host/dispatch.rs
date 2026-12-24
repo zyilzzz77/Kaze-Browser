@@ -43,6 +43,9 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
     #[cfg(target_os = "windows")]
     static WINDOWS_CLEANUP_INVARIANT_FAILED: Cell<bool> = const { Cell::new(false) };
+    /// A turn is on its way that drains `PENDING`.
+    #[cfg(target_os = "windows")]
+    static DRAIN_WAITING: Cell<bool> = const { Cell::new(false) };
 }
 
 type HostTask = Box<dyn FnOnce(&mut EngineHost)>;
@@ -644,7 +647,7 @@ pub(super) fn try_open_native_tab(
     if HOST_SEALED.with(Cell::get) || HOST_INSTALLING.with(Cell::get) {
         return wry::NewWindowResponse::Deny;
     }
-    HOST.with(|host| {
+    let response = HOST.with(|host| {
         let Ok(mut slot) = host.try_borrow_mut() else {
             return wry::NewWindowResponse::Deny;
         };
@@ -652,7 +655,17 @@ pub(super) fn try_open_native_tab(
             return wry::NewWindowResponse::Deny;
         };
         host.open_native_tab(source, permit, activity, url, features, clicked)
-    })
+    });
+    drain_after_direct_use();
+    response
+}
+
+/// Building a view pumps messages, and what they asked of the host waits in
+/// the queue. A caller that took the host directly has nobody to drain it, and
+/// is itself inside an event of WebView2's.
+fn drain_after_direct_use() {
+    #[cfg(target_os = "windows")]
+    let _ = drain_in_a_later_turn();
 }
 
 /// Reads one fact of the host from inside a page's callback. None while the
@@ -692,19 +705,21 @@ pub(super) fn try_open_windows_extension_tab(
     if HOST_SEALED.with(Cell::get) || HOST_INSTALLING.with(Cell::get) {
         return wry::NewWindowResponse::Deny;
     }
-    HOST.with(|slot| {
+    let response = HOST.with(|slot| {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             return wry::NewWindowResponse::Deny;
         };
         slot.as_mut().map_or(wry::NewWindowResponse::Deny, |host| {
             host.open_windows_extension_tab(runtime, url, features)
         })
-    })
+    });
+    drain_after_direct_use();
+    response
 }
 
 #[cfg(target_os = "windows")]
 pub(super) fn finish_windows_native_tab(child: zephium_core::ids::ItemId, attached: bool) -> bool {
-    HOST.with(|slot| {
+    let finished = HOST.with(|slot| {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             return false;
         };
@@ -713,7 +728,9 @@ pub(super) fn finish_windows_native_tab(child: zephium_core::ids::ItemId, attach
         };
         host.finish_windows_native_tab(child, attached);
         true
-    })
+    });
+    drain_after_direct_use();
+    finished
 }
 
 #[cfg(test)]
@@ -1366,6 +1383,12 @@ pub(super) fn seal_ingress() {
     HOST_SEALED.with(|sealed| sealed.set(true));
 }
 
+/// Whether shutdown, or a failure as final, already owns the host.
+#[cfg(target_os = "windows")]
+pub(super) fn sealed() -> bool {
+    HOST_SEALED.with(Cell::get)
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn try_with_stage_failure<F>(f: F) -> bool
 where
@@ -1413,8 +1436,11 @@ where
             if let Some(task) = task.take() {
                 task(host);
             }
+            // A retry may close a controller once more.
             #[cfg(target_os = "windows")]
-            host.retry_windows_cleanup_debts(1);
+            if !crate::platform::imp::in_completion() {
+                host.retry_windows_cleanup_debts(1);
+            }
             Access::Executed
         }
         Err(_) => Access::Reentrant,
@@ -1488,6 +1514,35 @@ where
         return false;
     }
 
+    #[cfg(target_os = "windows")]
+    if crate::platform::imp::in_completion() && drain_in_a_later_turn() {
+        return true;
+    }
+    drain_pending()
+}
+
+/// Leaves waiting host work, which may close any view, to a turn that is not
+/// inside a WebView2 completion. False when it has to run now after all.
+#[cfg(target_os = "windows")]
+fn drain_in_a_later_turn() -> bool {
+    // A busy queue is being changed by a caller below, which drains it.
+    if PENDING.with(|pending| pending.try_borrow().is_ok_and(|pending| pending.is_empty()))
+        || DRAIN_WAITING.with(Cell::get)
+    {
+        return true;
+    }
+    let deferred = crate::platform::imp::next_turn(|| {
+        DRAIN_WAITING.with(|waiting| waiting.set(false));
+        // A host in use is in use by someone who drains when done.
+        if HOST.with(|host| host.try_borrow_mut().is_ok()) {
+            drain_pending();
+        }
+    });
+    DRAIN_WAITING.with(|waiting| waiting.set(deferred));
+    deferred
+}
+
+fn drain_pending() -> bool {
     loop {
         let queued = PENDING.with(|pending| {
             pending
@@ -2050,6 +2105,28 @@ mod tests {
         assert_eq!(releases.get(), 2, "each release must run exactly once");
         assert!(PENDING.with(|pending| pending.borrow().is_empty()));
         assert!(turns.borrow().is_empty());
+        make_unavailable_for_test();
+    }
+
+    /// A close that waits for the host must not run inside a completion of
+    /// WebView2's, which still uses the view it would close.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn waiting_work_is_not_drained_inside_a_webview_completion() {
+        let _root = install_empty_host_for_release_test();
+        let closed = std::rc::Rc::new(Cell::new(false));
+        let closing = closed.clone();
+        HOST.with(|host| {
+            let _borrow = host.borrow_mut();
+            assert!(try_with_close(ItemId::from(1), move |_| closing.set(true)));
+        });
+        {
+            let _completion = crate::platform::imp::CompletionScope::enter();
+            assert!(try_with(|_| {}));
+            assert!(!closed.get(), "closed under WebView2's feet");
+        }
+        assert!(try_with(|_| {}));
+        assert!(closed.get(), "the next turn outside closes it");
         make_unavailable_for_test();
     }
 

@@ -36,6 +36,7 @@ pub(crate) fn capture(view: &wry::WebView, done: Completion) {
     let pending = Rc::new(RefCell::new(Some((done, shared, stream.clone()))));
     let callback = pending.clone();
     let handler = webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |result| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         let Some((done, shared, _stream)) = callback.borrow_mut().take() else {
             return Ok(());
         };

@@ -282,6 +282,7 @@ impl EngineHost {
             let callback = slot.clone();
             let handler = webview2_com::GetNonDefaultPermissionSettingsCompletedHandler::create(
                 Box::new(move |status, settings| {
+                    let _scope = crate::platform::imp::CompletionScope::enter();
                     let Some(done) = callback.take() else {
                         return Ok(());
                     };
@@ -373,6 +374,7 @@ impl EngineHost {
             let callback = slot.clone();
             let handler =
                 webview2_com::SetPermissionStateCompletedHandler::create(Box::new(move |status| {
+                    let _scope = crate::platform::imp::CompletionScope::enter();
                     if let Some(done) = callback.take() {
                         done(status.is_ok());
                     }

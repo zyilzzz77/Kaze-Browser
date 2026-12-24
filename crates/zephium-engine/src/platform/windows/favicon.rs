@@ -48,6 +48,7 @@ pub fn install_favicon_observer<K: PartialEq + 'static>(
         let page = page.clone();
         let deliver = deliver.clone();
         let done = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             let Some(png) = result.ok().and(stream).and_then(|stream| read_png(&stream)) else {
                 return Ok(());
             };

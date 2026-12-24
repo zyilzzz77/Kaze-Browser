@@ -307,7 +307,10 @@ impl WorkResourceGuard {
         }))
     }
 
-    pub(crate) fn dispatch_notification(&self, task: impl FnOnce() + Send + 'static) {
+    /// On Windows the dispatcher runs `task` at once when it is already on the
+    /// main thread, which can be inside a WebView2 completion of the very view
+    /// that `task` closes. Such a task waits for the completion to be over.
+    pub(crate) fn dispatch_notification(self: &Arc<Self>, task: impl FnOnce() + Send + 'static) {
         #[cfg(test)]
         if let Some(dispatch) = self.notification_dispatch.lock().unwrap().clone() {
             if !dispatch(Box::new(task)) {
@@ -323,7 +326,17 @@ impl WorkResourceGuard {
                 self.fail();
                 return;
             };
-            if !dispatch(Box::new(task)) {
+            let guard = Arc::downgrade(self);
+            let outside = move || {
+                if !crate::platform::imp::in_completion() {
+                    task();
+                } else if !crate::platform::imp::next_turn(task) {
+                    if let Some(guard) = guard.upgrade() {
+                        guard.fail();
+                    }
+                }
+            };
+            if !dispatch(Box::new(outside)) {
                 self.fail();
             }
         }

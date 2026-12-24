@@ -893,6 +893,7 @@ fn query_cookie_presence(
     let callback_result = result.clone();
     let handler = webview2_com::GetCookiesCompletedHandler::create(Box::new(
         move |status, cookies| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             if callback_result.closed.get() {
                 return Ok(());
             }

@@ -321,6 +321,7 @@ impl AgentOwnedView {
         };
         let handler =
             webview2_com::ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+                let _scope = crate::platform::imp::CompletionScope::enter();
                 let _ = reply.send(result.is_ok());
                 Ok(())
             }));
@@ -406,6 +407,7 @@ impl AgentOwnedView {
         let panic_admission = admission.clone();
         let handler =
             webview2_com::GetCookiesCompletedHandler::create(Box::new(move |result, cookies| {
+                let _scope = crate::platform::imp::CompletionScope::enter();
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     query.set(false);
                     let Some(job) = callback_pending.borrow_mut().take() else {
@@ -1040,6 +1042,7 @@ impl AgentOwnedView {
             .cast::<ICoreWebView2_3>()
             .map_err(|_| AgentOwnedViewConstructionError::Native)?;
         let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
+            let _scope = super::CompletionScope::enter();
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 completion(result.is_ok() && suspended);
             }))

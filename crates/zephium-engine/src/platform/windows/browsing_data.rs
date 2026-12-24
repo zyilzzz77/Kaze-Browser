@@ -77,6 +77,7 @@ pub(crate) fn clear(
         return;
     }
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         done.finish(if result.is_ok() {
             EngineDataReply::Cleared
         } else {
@@ -121,6 +122,7 @@ fn all_cookies(
     then: impl FnOnce(ICoreWebView2CookieList) -> windows_core::Result<()> + 'static,
 ) -> windows_core::Result<()> {
     let handler = GetCookiesCompletedHandler::create(Box::new(move |result, cookies| {
+        let _scope = crate::platform::imp::CompletionScope::enter();
         match (result, cookies) {
             (Ok(()), Some(cookies)) => then(cookies),
             _ => Ok(()),
@@ -276,6 +278,7 @@ fn clear_origins(
     let next = core.clone();
     let handler =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _response| {
+            let _scope = crate::platform::imp::CompletionScope::enter();
             clear_origins(next, origins, partial || result.is_err(), done);
             Ok(())
         }));

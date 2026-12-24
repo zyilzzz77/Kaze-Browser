@@ -140,6 +140,7 @@ pub(crate) fn call(
 ) -> bool {
     let handler =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, response| {
+            let _scope = super::CompletionScope::enter();
             done(
                 status
                     .is_ok()

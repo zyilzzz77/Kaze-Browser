@@ -986,6 +986,7 @@ impl CdpProbeNative {
         let failure_route = permit.route.clone();
         let completion = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
             move |result, response| {
+                let _scope = crate::platform::imp::CompletionScope::enter();
                 if !cdp_completion_succeeded(result, &response) {
                     continuation.fail_closed();
                     if resume_on_failure {
@@ -1060,6 +1061,7 @@ impl CdpProbeNative {
         let lifecycle = self.lifecycle.clone();
         let completion = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
             move |result, response| {
+                let _scope = crate::platform::imp::CompletionScope::enter();
                 if !cdp_reply_succeeded(result, &response) {
                     lifecycle.fail_closed();
                 }
