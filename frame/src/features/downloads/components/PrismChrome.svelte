@@ -15,9 +15,13 @@
   const NOTICE_MS = 4500;
 
   onMount(() => prism.init());
-  // The list and its settings follow the active Space.
+  // The list and its settings follow the active Space. Compared as text: the
+  // tab state is a new one with every title and sound of any tab.
+  let shownSpace = $derived(`${tabs.profile()?.id}/${tabs.activeSpaceId()}`);
+  let before: string | null = null;
   $effect(() => {
-    void tabs.activeSpaceId();
+    if (before !== null && before !== shownSpace) prism.leaveSpace();
+    before = shownSpace;
     void prism.load();
   });
   $effect(() => {

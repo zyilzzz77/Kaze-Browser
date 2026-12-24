@@ -104,6 +104,7 @@ const probe: MediaProbeView = {
       label: "1080p",
       detail: "",
       height: 1080,
+      lines: 1080,
       est_bytes: 52_428_800,
       container: "mp4",
     },

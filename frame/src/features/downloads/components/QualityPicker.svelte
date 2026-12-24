@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Cancel01Icon, MusicNote01Icon, Video01Icon } from "@hugeicons/core-free-icons";
   import type {
     DownloadErrorHelp,
@@ -74,41 +75,72 @@
   let probing = $state(false);
   let busy = $state(false);
   let mode = $state<"video" | "audio">("video");
-  let preset = $state<VideoPreset>("best_mp4_1080p");
+  /** Each side keeps its own choice, so going to Audio and back loses none. */
+  let videoPreset = $state<VideoPreset>("best_mp4_1080p");
+  let audioPreset = $state<VideoPreset>("mp3_320k");
+  let preset = $derived(mode === "audio" ? audioPreset : videoPreset);
   let subtitles = $state(false);
   let useCookies = $state(true);
   let makeDefault = $state(false);
   let probedFor = "";
+  /** The opening the choices below were set for, and whether the person has
+   *  chosen anything since: what they chose is never set again. */
+  let seededFor: typeof target = null;
+  let seededFromSpace = false;
+  let touched = false;
+  let signInChosen = false;
 
-  /** Re-seeds from the Space's preferences each time a new video opens. */
+  /** Nothing read for one video is left for the next. */
+  function forgetProbe() {
+    probedFor = "";
+    probe = null;
+    probing = false;
+    refusal = null;
+    detail = null;
+    error = null;
+    help = null;
+    fallbackAvailable = false;
+    fallbackRefusal = null;
+    timedOut = false;
+  }
+
+  /** Starts from the Space's preferences, once for each video that opens.
+   *  They are a new object with every read of the list, so running again on
+   *  the same video must change nothing. Only preferences that were not there
+   *  yet are still taken, for what was not chosen. */
   $effect(() => {
-    const media = target?.media;
-    if (!media) {
-      probedFor = "";
-      probe = null;
-      refusal = null;
-      detail = null;
-      error = null;
-      help = null;
-      fallbackAvailable = false;
-      fallbackRefusal = null;
-      timedOut = false;
+    const opened = target;
+    const settings = prism.settings();
+    if (!opened) {
+      seededFor = null;
+      forgetProbe();
       return;
     }
-    const settings = prism.settings();
-    const preferred = settings?.default_video_quality ?? "best_mp4_1080p";
-    left = new Set();
-    // Not read back from `mode`: that would seed again on every switch.
-    const audio = isAudioPreset(preferred);
-    mode = target?.lookup || audio ? "audio" : "video";
-    preset = target?.lookup && !audio ? "mp3_320k" : preferred;
-    subtitles = settings?.subtitles ?? false;
+    if (opened !== seededFor) {
+      seededFor = opened;
+      touched = false;
+      signInChosen = false;
+      left = new Set();
+      forgetProbe();
+      // The folder and the preferences as they are now.
+      untrack(() => void prism.load());
+    } else if (seededFromSpace) return;
+    seededFromSpace = settings !== null;
     // YouTube reads public videos best signed out; other sites often need
-    // the Space's sign-in for their posts.
-    useCookies =
-      media.site === "youtube"
-        ? (settings?.youtube_space_cookies ?? false)
-        : (settings?.use_space_cookies_for_media ?? true);
+    // the Space's sign-in for their posts. Until the Space has said so, it is
+    // not used.
+    if (!signInChosen)
+      useCookies =
+        (opened.media.site === "youtube"
+          ? settings?.youtube_space_cookies
+          : settings?.use_space_cookies_for_media) ?? false;
+    if (touched) return;
+    const preferred = settings?.default_video_quality ?? "best_mp4_1080p";
+    const audio = isAudioPreset(preferred);
+    mode = opened.lookup || audio ? "audio" : "video";
+    videoPreset = audio ? "best_mp4_1080p" : preferred;
+    audioPreset = audio ? preferred : "mp3_320k";
+    subtitles = settings?.subtitles ?? false;
     makeDefault = false;
   });
 
@@ -168,6 +200,7 @@
     fallbackRefusal = null;
     try {
       const refused = await prism.tryFallback(current.media.url, current.media.title);
+      if (target !== current) return;
       if (refused === null) prism.closePicker();
       else fallbackRefusal = refused;
     } finally {
@@ -185,7 +218,7 @@
   };
 
   let maxHeight = $derived(
-    probe?.choices.reduce((top, choice) => Math.max(top, choice.height ?? 0), 0) ?? 0,
+    probe?.choices.reduce((top, choice) => Math.max(top, choice.lines ?? 0), 0) ?? 0,
   );
   let presets = $derived(mode === "video" ? VIDEO_PRESETS : AUDIO_PRESETS);
 
@@ -194,10 +227,13 @@
     const height = HEIGHTS[option];
     const choice = height
       ? probe.choices
-          .filter((c) => !c.audio && (c.height ?? 0) <= height)
-          .toSorted((a, b) => (b.height ?? 0) - (a.height ?? 0))[0]
-      : probe.choices.find((c) => c.audio);
-    return choice?.est_bytes ? `~${formatBytes(choice.est_bytes)}` : null;
+          .filter((c) => !c.audio && (c.lines ?? 0) <= height)
+          .toSorted((a, b) => (b.lines ?? 0) - (a.lines ?? 0))[0]
+      : probe.choices.find((c) => c.audio && c.container === (option === "m4a" ? "m4a" : "mp3"));
+    if (!choice?.est_bytes) return null;
+    // The one MP3 that is listed is measured at 320 kbps.
+    const bytes = option === "mp3_192k" ? choice.est_bytes * (192 / 320) : choice.est_bytes;
+    return `~${formatBytes(bytes)}`;
   }
 
   /** A quality above the video's own is offered, but marked as the best there is. */
@@ -205,9 +241,19 @@
     maxHeight > 0 && (HEIGHTS[option] ?? 0) > maxHeight && option !== "best_mp4_1080p";
 
   function switchMode(next: string) {
+    touched = true;
     mode = next === "audio" ? "audio" : "video";
-    if (mode === "audio" && !isAudioPreset(preset)) preset = "mp3_320k";
-    if (mode === "video" && isAudioPreset(preset)) preset = "best_mp4_1080p";
+  }
+
+  function choose(option: VideoPreset) {
+    touched = true;
+    if (isAudioPreset(option)) audioPreset = option;
+    else videoPreset = option;
+  }
+
+  /** Another video may have opened while this one was being started. */
+  function closeIfStill(started: typeof target) {
+    if (target === started) prism.closePicker();
   }
 
   async function download() {
@@ -217,7 +263,7 @@
     try {
       if (current.lookup) {
         if (chosen.length && (await prism.lookUpSongs(chosen, preset, current.lookup)))
-          prism.closePicker();
+          closeIfStill(current);
         return;
       }
       const ok = await prism.downloadMedia({
@@ -230,7 +276,7 @@
         useSpaceCookies: useCookies,
         makeDefault,
       });
-      if (ok) prism.closePicker();
+      if (ok) closeIfStill(current);
     } finally {
       busy = false;
     }
@@ -312,7 +358,10 @@
           tracks={lookup.tracks}
           total={lookup.total}
           {left}
-          onchange={(next) => (left = next)}
+          onchange={(next) => {
+            touched = true;
+            left = next;
+          }}
         />
       {/if}
 
@@ -339,7 +388,13 @@
         {#each presets as option (option)}
           {@const size = sizeOf(option)}
           <label class="choice" data-dim={unavailable(option)}>
-            <input type="radio" name="prism-quality" value={option} bind:group={preset} />
+            <input
+              type="radio"
+              name="prism-quality"
+              value={option}
+              checked={option === preset}
+              onchange={() => choose(option)}
+            />
             <span class="choice-label">{presetLabel(option)}</span>
             {#if size}<span class="choice-size">{size}</span>{/if}
           </label>
@@ -387,19 +442,28 @@
               label={m.prism_picker_subtitles()}
               checked={subtitles}
               disabled={probe !== null && !probe.has_subtitles}
-              onchange={(value) => (subtitles = value)}
+              onchange={(value) => {
+                touched = true;
+                subtitles = value;
+              }}
             />{/if}
           <Checkbox
             label={target.media.site === "youtube"
               ? m.prism_picker_youtube_cookies()
               : m.prism_picker_cookies()}
             checked={useCookies}
-            onchange={(value) => (useCookies = value)}
+            onchange={(value) => {
+              signInChosen = true;
+              useCookies = value;
+            }}
           />
           <Checkbox
             label={m.prism_picker_default()}
             checked={makeDefault}
-            onchange={(value) => (makeDefault = value)}
+            onchange={(value) => {
+              touched = true;
+              makeDefault = value;
+            }}
           />
         </div>{/if}
     </div>

@@ -2504,6 +2504,11 @@ export type MediaChoiceView = {
 	label: string,
 	detail: string,
 	height: number | null,
+	/**
+	 *  What "1080p" counts: the shorter side, so an upright video is measured
+	 *  like one that lies.
+	 */
+	lines: number | null,
 	est_bytes: number | null,
 	container: string,
 };

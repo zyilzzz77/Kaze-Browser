@@ -62,7 +62,13 @@ export class TabProjectionModel {
       const previous = kept.get(tab.id);
       return previous?.projection_revision === tab.projection_revision ? previous : tab;
     });
-    this.#state = { ...candidate, tabs };
+    // So does the profile: what a page of Settings holds for it, a form half
+    // filled in among it, would otherwise start over with every tab opened.
+    const before = this.#state.profile;
+    const after = candidate.profile;
+    const same =
+      before?.id === after?.id && before?.name === after?.name && before?.kind === after?.kind;
+    this.#state = { ...candidate, tabs, profile: same ? before : after };
     return true;
   }
 

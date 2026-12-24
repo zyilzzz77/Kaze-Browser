@@ -244,6 +244,9 @@ pub struct MediaChoiceView {
     pub label: String,
     pub detail: String,
     pub height: Option<u32>,
+    /// What "1080p" counts: the shorter side, so an upright video is measured
+    /// like one that lies.
+    pub lines: Option<u32>,
     pub est_bytes: Option<f64>,
     pub container: String,
 }
@@ -354,6 +357,7 @@ fn choice_view(c: &Choice) -> MediaChoiceView {
         label: c.label.clone(),
         detail: c.sub_label.clone(),
         height: c.height,
+        lines: lines(c),
         est_bytes: c.est_size.map(|s| s as f64),
         container: if audio {
             c.audio_format.map_or("audio", |f| f.ext()).to_string()
@@ -361,6 +365,32 @@ fn choice_view(c: &Choice) -> MediaChoiceView {
             container_name(c.container).to_string()
         },
     }
+}
+
+/// The shorter side of a choice, or its height where only that is known.
+fn lines(choice: &Choice) -> Option<u32> {
+    match (choice.width, choice.height) {
+        (Some(width), Some(height)) if width > 0 => Some(width.min(height)),
+        (_, height) => height,
+    }
+}
+
+/// What a preset saves among `choices`. One MP3 is listed for every bitrate,
+/// at 320 kbps; the preset says which it becomes.
+fn choice_for(choices: &[Choice], preset: VideoPreset) -> Option<Choice> {
+    let mut choice = pick_choice(choices, preset)?.clone();
+    let wanted = match preset {
+        VideoPreset::Mp3_320k => 320,
+        VideoPreset::Mp3_192k => 192,
+        _ => return Some(choice),
+    };
+    if choice.audio_format == Some(AudioFormat::Mp3) {
+        if let (Some(size), Some(listed @ 1..)) = (choice.est_size, choice.audio_bitrate_kbps) {
+            choice.est_size = Some(size.saturating_mul(wanted) / u64::from(listed));
+        }
+        choice.audio_bitrate_kbps = u32::try_from(wanted).ok();
+    }
+    Some(choice)
 }
 
 /// The choice a preset resolves to among `choices`.
@@ -390,9 +420,9 @@ pub fn pick_choice(choices: &[Choice], preset: VideoPreset) -> Option<&Choice> {
     let videos = choices.iter().filter(|c| c.kind == ChoiceKind::Video);
     videos
         .clone()
-        .filter(|c| c.height.is_none_or(|h| h <= limit))
-        .max_by_key(|c| (c.height.unwrap_or(0), c.est_size.unwrap_or(0)))
-        .or_else(|| videos.min_by_key(|c| c.height.unwrap_or(u32::MAX)))
+        .filter(|c| lines(c).is_none_or(|h| h <= limit))
+        .max_by_key(|c| (lines(c).unwrap_or(0), c.est_size.unwrap_or(0)))
+        .or_else(|| videos.min_by_key(|c| lines(c).unwrap_or(u32::MAX)))
 }
 
 fn output_for(choice: &Choice, start: &MediaStart) -> OutputOptions {
@@ -689,7 +719,7 @@ pub(crate) async fn run(
         }
     };
     let choices = service.choices(&info, Container::Mp4);
-    let Some(choice) = pick_choice(&choices, start.preset).cloned() else {
+    let Some(choice) = choice_for(&choices, start.preset) else {
         inner.media_finished(profile, &id, Err(Some(PrismErrorCode::Unsupported.into())));
         return;
     };
@@ -1226,6 +1256,58 @@ mod tests {
             Some("v1440")
         );
         assert!(pick_choice(&[], VideoPreset::BestMp4_1080p).is_none());
+    }
+
+    #[test]
+    fn an_upright_video_is_chosen_by_its_short_side() {
+        let upright = |w: u32, h: u32| Choice {
+            width: Some(w),
+            ..video(h, u64::from(h))
+        };
+        let short = vec![
+            upright(1080, 1920),
+            upright(720, 1280),
+            upright(480, 854),
+            upright(360, 640),
+        ];
+        let pick = |choices: &[Choice], p| pick_choice(choices, p).map(|c| c.id.clone());
+        for (preset, id) in [
+            (VideoPreset::BestMp4_2160p, "v1920"),
+            (VideoPreset::BestMp4_1080p, "v1920"),
+            (VideoPreset::Mp4_720p, "v1280"),
+            (VideoPreset::Mp4_480p, "v854"),
+        ] {
+            assert_eq!(pick(&short, preset).as_deref(), Some(id));
+        }
+        // One that lies is measured as before, a cinema strip among them.
+        let flat = vec![upright(3840, 1600), upright(1920, 1080), upright(1280, 720)];
+        assert_eq!(
+            pick(&flat, VideoPreset::BestMp4_1080p).as_deref(),
+            Some("v1080")
+        );
+        assert_eq!(choice_view(&short[0]).lines, Some(1080));
+        assert_eq!(choice_view(&video(720, 1)).lines, Some(720));
+        assert_eq!(choice_view(&audio(AudioFormat::Mp3, 320)).lines, None);
+    }
+
+    #[test]
+    fn an_mp3_is_saved_at_the_bitrate_its_preset_names() {
+        // What the list really holds: one MP3, at 320.
+        let listed = vec![
+            Choice {
+                est_size: Some(3_200),
+                ..audio(AudioFormat::Mp3, 320)
+            },
+            audio(AudioFormat::M4a, 256),
+        ];
+        let start = |preset| choice_for(&listed, preset).unwrap();
+        let small = start(VideoPreset::Mp3_192k);
+        assert_eq!(small.audio_bitrate_kbps, Some(192));
+        assert_eq!(small.est_size, Some(1_920));
+        let large = start(VideoPreset::Mp3_320k);
+        assert_eq!(large.audio_bitrate_kbps, Some(320));
+        assert_eq!(large.est_size, Some(3_200));
+        assert_eq!(start(VideoPreset::M4a).audio_bitrate_kbps, Some(256));
     }
 
     #[test]

@@ -38,6 +38,9 @@ let savesDone = 0;
 let folder = $state<string | null>(null);
 let loading = $state(false);
 let failed = $state(false);
+/** The newest read of the list. An answer to an older one is another Space's,
+ *  or out of date. */
+let loads = 0;
 
 let tools = $state<ToolsView | null>(null);
 let toolsInstalling = $state(false);
@@ -254,11 +257,21 @@ export const prism = {
     initialized = false;
   },
 
+  /** Another Space is shown from here on. An open picker was for a tab of
+   *  the one before, and what that one allows, its sign-in above all, must
+   *  not be taken for the next one's. */
+  leaveSpace() {
+    this.closePicker();
+    settings = null;
+  },
+
   async load(space: string | null = null) {
     loading = true;
+    const mine = ++loads;
     const savesBefore = savesDone;
     try {
       const view = await commands.prismDownloadsList(space);
+      if (mine !== loads) return;
       failed = view === null;
       // A private Space has no such list, and shows none of another's.
       if (view === null) forgetSpace();
@@ -275,10 +288,11 @@ export const prism = {
         jobs = Object.fromEntries(view.jobs.map((job) => [job.id, job]));
       }
     } catch {
+      if (mine !== loads) return;
       failed = true;
       forgetSpace();
     } finally {
-      loading = false;
+      if (mine === loads) loading = false;
     }
     void this.refreshTools();
   },
@@ -397,6 +411,8 @@ export const prism = {
       use_space_cookies: input.useSpaceCookies,
       make_default: input.makeDefault,
     });
+    // Native saved the new default; the next picker opens with it.
+    if (input.makeDefault) void this.load();
     if (result.kind === "started") {
       notice = {
         message:

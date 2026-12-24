@@ -235,6 +235,7 @@
       failed = false;
       trouble = null;
       void refresh();
+      void prism.load();
       void readHistory();
     });
     void tick().then(() => panel?.focus({ preventScroll: true }));

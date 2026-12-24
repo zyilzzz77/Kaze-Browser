@@ -62,6 +62,19 @@ describe("tab projection admission", () => {
     expect(model.value.active).toBe("b");
   });
 
+  it("keeps the object of a profile that did not change", () => {
+    const model = new TabProjectionModel();
+    model.applySnapshot(snapshot(3, [tab("a", 1)], "a"));
+    const { profile } = model.value;
+    model.applySnapshot(snapshot(4, [tab("a", 1), tab("b", 4)], "b"));
+    expect(model.value.profile).toBe(profile);
+    const renamed = { id: "profile-a", name: "Home", kind: "default" as const };
+    model.applySnapshot({ ...snapshot(5, [], null), profile: renamed });
+    expect(model.value.profile).toBe(renamed);
+    model.applySnapshot({ ...snapshot(6, [], null), profile: null });
+    expect(model.value.profile).toBeNull();
+  });
+
   it("accepts only strictly newer full snapshots", () => {
     const model = new TabProjectionModel();
     const current = snapshot(3, [tab("a", 1)], "a");
