@@ -18,9 +18,10 @@ overrides:
   "devalue@<5.9.3": ^5.9.3
   "minimatch@>=7.0.0 <11.0.10": 11.0.10
   "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
+  "domutils@<4.0.3": 4.1.2
   "ws@>=8.0.0 <8.23.0": 8.23.1
   # Keep the parser peers and build pipeline on the same patched release.
-  postcss: 8.5.28
+  postcss: 8.5.35
 
 patchedDependencies:
   braces@3.0.3: patches/braces@3.0.3.patch

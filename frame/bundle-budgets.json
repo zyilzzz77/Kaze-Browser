@@ -163,7 +163,7 @@
       "css": 19489
     },
     "lazy:features/settings/components/sections/AiPage.svelte": {
-      "js": 78186,
+      "js": 104025,
       "css": 4484
     },
     "lazy:features/settings/components/sections/AppearancePage.svelte": {
@@ -179,7 +179,7 @@
       "css": 2809
     },
     "lazy:features/settings/components/sections/ConnectionsPage.svelte": {
-      "js": 67166,
+      "js": 93707,
       "css": 7404
     },
     "lazy:features/settings/components/sections/DownloadsPage.svelte": {
@@ -351,7 +351,7 @@
       "css": 26429
     },
     "lazy:features/work/components/bar/ModelPicker.svelte": {
-      "js": 175960,
+      "js": 154836,
       "css": 35968
     },
     "lazy:features/work/components/bar/NotePanel.svelte": {
