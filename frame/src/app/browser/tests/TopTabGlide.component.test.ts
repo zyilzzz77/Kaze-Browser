@@ -212,14 +212,15 @@ test("a tab opened or closed mid-flight lands the plate at once", async () => {
   expect(gliding()).toHaveLength(0);
 });
 
-test("a title that resizes the tabs mid-flight moves the landing with them", async () => {
+test("a title arriving mid-flight moves neither the tabs nor the landing", async () => {
   await showTopBar("t0", open(5));
   show("t3", open(5));
   const plate = hold("end");
   const before = row("t3").getBoundingClientRect();
   const title = "A title much longer than it was";
   show("t3", open(5).with(1, tabFixture({ id: "t1", title, projection_revision: revision(2) })));
-  expect(Math.abs(row("t3").getBoundingClientRect().left - before.left)).toBeGreaterThan(2);
+  expect(row("t1").textContent).toContain(title);
+  expectOver(row("t3"), before, 0.1);
   await frame();
   await frame();
   expect(plate.isConnected).toBe(true);

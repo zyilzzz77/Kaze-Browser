@@ -387,8 +387,12 @@
     min-width: 0;
   }
 
+  /* The width is a tab's own and never its title's. The strip is as wide as
+     its tabs, so with only a flex basis it would shrink to their words, and a
+     title, a badge or the pointer on one tab would resize them all. */
   .tab-list-horizontal > :global(li) {
-    flex: 0 1 172px;
+    flex: 0 1 auto;
+    width: 172px;
     min-width: 92px;
     max-width: 188px;
   }

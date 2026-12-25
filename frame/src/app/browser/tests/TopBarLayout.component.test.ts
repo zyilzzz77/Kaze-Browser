@@ -279,6 +279,53 @@ test("New Tab stands right after the last tab until the tabs fill the row", asyn
   expect(add().right).toBeGreaterThan(1280 - 60);
 });
 
+test("no tab changes its width or place with what a title, a badge or the pointer adds", async () => {
+  await page.viewport(1280, 720);
+  const screen = await showTopBar("Home");
+  let projection = 200;
+  const show = async (middle: Partial<ReturnType<typeof tabFixture>>, title: string) => {
+    projection += 1;
+    const own = { projection_revision: revision(projection) };
+    emitNativeEvent("itemsChanged", {
+      projection_revision: revision(projection),
+      profile: { id: "profile", name: "Personal", kind: "default" },
+      spaces: [spaceFixture("space", "Home")],
+      active_space_id: "space",
+      nodes: [],
+      tabs: [
+        tabFixture({ id: "one", title: "127.0.0.1:47831", ...own }),
+        tabFixture({ id: "two", title, ...middle, ...own }),
+        tabFixture({ id: "three", title: "New Tab", ...own }),
+      ],
+      active: "one",
+      split_group: null,
+    });
+    await expect
+      .poll(() => screen.container.querySelectorAll(".top-tabs .tab-label")[1]?.textContent)
+      .toBe(title);
+    await new Promise((done) => setTimeout(done, 450));
+    return [...screen.container.querySelectorAll(".top-tabs .browse-tab, .top-new-tab")].map(
+      (item) => {
+        const { left, width } = item.getBoundingClientRect();
+        return [Math.round(left * 10), Math.round(width * 10)];
+      },
+    );
+  };
+  const rest = await show({}, "SZA - Good Days");
+  expect(rest.slice(0, 3).map(([, width]) => width)).toEqual([1720, 1720, 1720]);
+  expect(await show({}, "A")).toEqual(rest);
+  expect(await show({}, "(1) A title far too long to be shown whole in any tab")).toEqual(rest);
+  expect(await show({ audio: { muted: false, can_mute: true } }, "Loud")).toEqual(rest);
+  expect(
+    await show(
+      { capture: { navigation_id: "000000000000002a", camera: "active", microphone: "none" } },
+      "Call",
+    ),
+  ).toEqual(rest);
+  await userEvent.hover(screen.container.querySelectorAll(".top-tabs .browse-tab")[1]!);
+  expect(await show({}, "Under the pointer")).toEqual(rest);
+});
+
 test("switching back to the left sidebar leaves no top bar behind", async () => {
   await page.viewport(1024, 720);
   const screen = await showTopBar("Home");
