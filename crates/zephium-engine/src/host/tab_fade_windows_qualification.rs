@@ -15,8 +15,9 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetDC, GetPixel, ReleaseDC};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPoint, HWND_BOTTOM,
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
+    GetAncestor, GetClientRect, GetForegroundWindow, IsWindowVisible, SetWindowPos, ShowWindow,
+    WindowFromPoint, GA_ROOT, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 use zephium_core::geometry::Rect;
@@ -156,11 +157,27 @@ fn native_windows_tab_fade_probe() {
         assert!(stage.apply(Some(area), Some(Pane::Leaf(id)), &[id], Some(id)));
     };
     show(a, false);
-    until(|| near(pixel(320.0, 180.0), RED), 10);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !near(pixel(320.0, 180.0), RED) {
+        let at = on_screen(320.0, 180.0);
+        assert!(
+            Instant::now() < deadline,
+            "the first page is not on the screen: {:?} there, {:?} beside it, page shown {}, \
+             pointer finds the window {}",
+            pixel(320.0, 180.0),
+            pixel(50.0, 20.0),
+            unsafe { IsWindowVisible(container(&first)) }.as_bool(),
+            unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) } == window.0,
+        );
+        // A window brought up since may have come over it.
+        stack(window.0, HWND_NOTOPMOST);
+        stack(window.0, HWND_TOPMOST);
+        wait(100);
+    }
     assert_eq!(pixel(50.0, 20.0), pixel(60.0, 20.0));
     assert!(near(pixel(50.0, 20.0), BLUE));
     wait(300);
-    let (front, focus) = unsafe { (GetForegroundWindow(), GetFocus()) };
+    let focus = unsafe { GetFocus() };
 
     // The page's own colour over time, from the switch on.
     let switch = |id: ItemId, channel: fn(Rgb) -> i32, other: fn(Rgb) -> i32| {
@@ -207,7 +224,14 @@ fn native_windows_tab_fade_probe() {
         wait(25);
     }
     wait(260);
-    assert!(near(pixel(320.0, 180.0), LIME));
+    let seen = pixel(320.0, 180.0);
+    let ours = unsafe { GetAncestor(WindowFromPoint(on_screen(320.0, 180.0)), GA_ROOT) };
+    assert!(
+        near(seen, LIME),
+        "{seen:?}, our window in front {}, veil left {}",
+        ours == window.0,
+        tab_fade::is_present(container(&second))
+    );
     assert!(!tab_fade::is_present(container(&second)));
     assert!(tab_fade::is_veiled(container(&first)), "ready out of sight");
 
@@ -231,10 +255,9 @@ fn native_windows_tab_fade_probe() {
         beneath,
         "the pointer still finds the page"
     );
-    assert_eq!(
-        unsafe { (GetForegroundWindow(), GetFocus()) },
-        (front, focus)
-    );
+    // Whoever uses the computer may bring up what they like; not this window.
+    assert_eq!(unsafe { GetFocus() }, focus);
+    assert_ne!(unsafe { GetForegroundWindow() }, window.0);
     // A page that moves on while it is dimmed leaves no dimmed picture behind.
     let still = PageStill::default();
     still.bind(&first);
