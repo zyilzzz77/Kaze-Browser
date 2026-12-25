@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commands } from "$shared/ipc/bindings";
+  import AgentMark from "$shared/ui/AgentMark";
   import Button from "$shared/ui/Button";
   import type { WorkCliRowV1 } from "$shared/ipc/bindings";
   import { serviceKey, serviceMark } from "$domain/connections";
@@ -61,7 +62,10 @@
 
 <div class="cli-row" data-missing={missing}>
   <span class="tile" aria-hidden="true">
-    <Icon icon={serviceMark(serviceKey(id))} size={17} strokeWidth={1.5} />
+    {#if id === "codex" || id === "claude"}<AgentMark
+        name={id === "claude" ? "claude-code" : id}
+        size={20}
+      />{:else}<Icon icon={serviceMark(serviceKey(id))} size={17} strokeWidth={1.5} />{/if}
   </span>
   <div class="copy">
     <h3>{NAME[id]()}</h3>

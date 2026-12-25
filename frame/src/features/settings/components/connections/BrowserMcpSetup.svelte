@@ -3,6 +3,7 @@
   import type { BrowserMcpSetup } from "$shared/ipc/bindings";
   import { browserMcp } from "$domain/browser-mcp";
   import * as m from "$shared/i18n/messages";
+  import AgentMark from "$shared/ui/AgentMark";
   import Badge from "$shared/ui/Badge";
   import Button from "$shared/ui/Button";
   import SegmentedControl from "$shared/ui/SegmentedControl";
@@ -53,6 +54,11 @@
   }
 </script>
 
+{#snippet mark(option: { value: string })}{#if option.value !== "other"}<AgentMark
+      name={option.value === "claude" ? "claude-code" : option.value}
+      size={14}
+    />{/if}{/snippet}
+
 <div class="setup">
   <SettingsRow
     settingId="mcp.setup"
@@ -66,6 +72,7 @@
         size="compact"
         full
         value={agent}
+        {mark}
         options={[
           { value: "claude", label: m.mcp_setup_claude() },
           { value: "codex", label: m.mcp_setup_codex() },

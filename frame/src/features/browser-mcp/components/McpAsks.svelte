@@ -4,6 +4,7 @@
   import { airspaceCut } from "$session/airspace.svelte";
   import * as m from "$shared/i18n/messages";
   import type { BrowserMcpAsk } from "$shared/ipc/bindings";
+  import AgentMark from "$shared/ui/AgentMark";
   import Button from "$shared/ui/Button";
   import McpCode from "./McpCode.svelte";
 
@@ -60,6 +61,7 @@
         aria-describedby={`mcp-ask-${ask.files.length ? "files" : "words"}-${ask.id}`}
       >
         <h2 id={`mcp-ask-${ask.id}`}>
+          <span class="own"><AgentMark name={ask.client} size={18} /></span>
           {#if ask.files.length}
             {uploadTitle(ask)}
           {:else}
@@ -155,6 +157,12 @@
     font-weight: 600;
     line-height: 18px;
     overflow-wrap: anywhere;
+  }
+
+  .own {
+    display: inline-block;
+    margin-inline-end: 6px;
+    vertical-align: -4px;
   }
 
   figure {

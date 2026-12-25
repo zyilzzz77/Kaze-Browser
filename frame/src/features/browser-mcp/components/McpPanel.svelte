@@ -9,6 +9,7 @@
   import { ago } from "$shared/lib/ago";
   import { formatLocale } from "$shared/lib/format-locale";
   import { smoothScroll } from "$shared/lib/smooth-scroll";
+  import AgentMark from "$shared/ui/AgentMark";
   import Badge from "$shared/ui/Badge";
   import Button from "$shared/ui/Button";
   import { deed, ending } from "../lib/actions";
@@ -151,6 +152,7 @@
           {#each clients as client, at (at)}
             <li>
               <span class="name">
+                <span class="own"><AgentMark name={client.name} size={18} /></span>
                 <bdi>{client.name}</bdi>{#if client.version}<small>{client.version}</small>{/if}
               </span>
               {#if client.busy}<Badge dot tone="accent">{m.mcp_panel_working()}</Badge>{:else}<span
@@ -312,6 +314,12 @@
     gap: 6px;
     align-items: baseline;
     min-width: 0;
+  }
+
+  .own {
+    flex: none;
+    align-self: center;
+    margin-inline-end: 2px;
   }
 
   .name bdi {

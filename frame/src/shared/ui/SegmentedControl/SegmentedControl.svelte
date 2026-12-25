@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import Icon from "../Icon/Icon.svelte";
 
   let {
@@ -19,6 +20,7 @@
     full = false,
     iconOnly = false,
     disabled = false,
+    mark,
     onchange,
   }: {
     label: string;
@@ -30,6 +32,8 @@
     /** Glyphs alone; each label stays the segment's accessible name and tooltip. */
     iconOnly?: boolean;
     disabled?: boolean;
+    /** Drawn before each label, in place of an icon. */
+    mark?: Snippet<[SegmentedOption]>;
     onchange?: (value: string) => void;
   } = $props();
 
@@ -110,7 +114,7 @@
       onclick={() => pick(option.value)}
       onkeydown={keydown}
     >
-      {#if option.icon}<Icon icon={option.icon} size={13} />{/if}
+      {@render mark?.(option)}{#if option.icon}<Icon icon={option.icon} size={13} />{/if}
       <span class="text">{option.label}</span>
     </button>
   {/each}
