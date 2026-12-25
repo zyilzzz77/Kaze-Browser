@@ -148,6 +148,50 @@ pub fn refresh_smooth_scroll() {
     let _ = host::try_with(host::EngineHost::refresh_smooth_scroll);
 }
 
+/// Whether a page fades in as its tab is switched to; true when it is a
+/// change, and [`refresh_tab_fade`] is then due. Only Windows fades.
+pub fn set_tab_fade(enabled: bool) -> bool {
+    #[cfg(target_os = "windows")]
+    return platform::windows::tab_fade::enable(enabled);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+        false
+    }
+}
+
+/// Brings hidden pages in line with the current choice and Reduce motion.
+/// Runs on the UI thread.
+pub fn refresh_tab_fade() {
+    #[cfg(target_os = "windows")]
+    platform::windows::tab_fade::refresh();
+}
+
+/// Shows whole, now, any page still fading in, unless `window` is the one in
+/// front: focus moving into a page leaves its window too. Runs on the UI
+/// thread.
+#[cfg(target_os = "windows")]
+pub fn settle_tab_fade(window: isize) {
+    // SAFETY: a plain query.
+    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    if front.0 as isize != window {
+        platform::windows::tab_fade::settle_lifting();
+    }
+}
+
+/// The ground a chosen theme gives pages in each mode, or none for the
+/// default. [`refresh_page_ground`] then repaints what already stands ready.
+#[cfg(target_os = "windows")]
+pub fn set_page_ground(light: Option<[u8; 3]>, dark: Option<[u8; 3]>) {
+    platform::set_page_ground(light, dark);
+}
+
+/// Runs on the UI thread, once the window has its new theme.
+#[cfg(target_os = "windows")]
+pub fn refresh_page_ground() {
+    platform::windows::tab_fade::repaint();
+}
+
 /// A chrome rectangle (logical CSS pixels) that must render above page views,
 /// such as the floating download indicator or its open list.
 #[derive(Clone, Copy, Debug)]
@@ -3712,10 +3756,14 @@ impl Engine for WebviewEngine {
     }
 
     fn hint_stage_motion(&self, window: WindowId, motion: StageMotion) -> NativeDispatch {
-        self.stage_motion
+        let mut hints = self
+            .stage_motion
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(window, motion);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A change of the window's shape says more than a change of tab.
+        if motion != StageMotion::Switch || !hints.contains_key(&window) {
+            hints.insert(window, motion);
+        }
         NativeDispatch::Scheduled
     }
 

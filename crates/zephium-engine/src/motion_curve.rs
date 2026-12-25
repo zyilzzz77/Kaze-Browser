@@ -30,6 +30,15 @@ impl CubicBezier {
         Self { x1, y1, x2, y2 }
     }
 
+    /// The curve's two handles, for a compositor that runs it itself.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn handles(&self) -> ((f32, f32), (f32, f32)) {
+        (
+            (self.x1 as f32, self.y1 as f32),
+            (self.x2 as f32, self.y2 as f32),
+        )
+    }
+
     fn component(s: f64, a: f64, b: f64) -> f64 {
         let inverse = 1.0 - s;
         3.0 * inverse * inverse * s * a + 3.0 * inverse * s * s * b + s * s * s

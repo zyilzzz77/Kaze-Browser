@@ -92,6 +92,13 @@ export const fields = {
     description: m.settings_reduce_motion_desc,
     initial: false,
   },
+  "appearance.tab-fade": {
+    section: "appearance",
+    label: m.settings_tab_fade,
+    description: m.settings_tab_fade_desc,
+    initial: true,
+    windowsOnly: true,
+  },
   "appearance.smooth-scroll": {
     section: "appearance",
     label: m.settings_smooth_scroll,

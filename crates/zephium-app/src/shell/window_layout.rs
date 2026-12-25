@@ -231,6 +231,12 @@ impl Shell {
                     })
             })
         });
+        if let Some(front) = win.active {
+            let before = self.laid_out.replace(Some((win.id, front)));
+            if before.is_some_and(|before| before != (win.id, front)) {
+                let _ = self.engine.hint_stage_motion(win.id, StageMotion::Switch);
+            }
+        }
         let applied = self.engine.set_content(win.id, tree, l.content, active);
         self.reconcile_page_permission_placement();
         applied

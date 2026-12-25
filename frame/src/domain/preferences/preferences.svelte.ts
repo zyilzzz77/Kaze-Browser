@@ -17,6 +17,7 @@ const defaults = {
   "ui.reduce-motion": "false",
   "ui.smooth-scroll": "true",
   "ui.smooth-scroll-intensity": "85",
+  "ui.tab-fade": "true",
   "ui.newtab-greeting": "false",
   "ui.newtab-name": "false",
   "ui.newtab-clock": "true",

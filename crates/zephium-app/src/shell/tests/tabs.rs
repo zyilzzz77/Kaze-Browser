@@ -1357,6 +1357,43 @@ fn closing_a_split_pane_passes_its_successor_as_active_layout_target() {
 }
 
 #[test]
+fn the_stage_hears_of_a_change_of_tab_and_of_nothing_else() {
+    let (mut shell, engine, screen) = setup();
+    let heard = || std::mem::take(&mut *engine.tab_switches.lock().unwrap()).len();
+    shell.handle(Command::Bootstrap);
+    let first = active_id(&screen);
+    shell.handle(Command::Navigate {
+        id: first,
+        input: "https://a.example".into(),
+    });
+    assert_eq!(heard(), 0, "the first page of the window, in its own tab");
+    shell.handle(Command::Open);
+    let second = active_id(&screen);
+    assert_eq!(heard(), 1);
+    shell.handle(Command::Navigate {
+        id: second,
+        input: "https://b.example".into(),
+    });
+    shell.handle(Command::Navigate {
+        id: second,
+        input: "https://c.example".into(),
+    });
+    assert_eq!(heard(), 0, "a tab going somewhere");
+    shell.handle(Command::Activate(second));
+    shell.handle(Command::Reload(second));
+    shell.handle(Command::SetWindowVisible(false));
+    shell.handle(Command::SetWindowVisible(true));
+    shell.handle(Command::SetChromeModal(true));
+    shell.handle(Command::SetChromeModal(false));
+    assert_eq!(heard(), 0, "the same tab again");
+    shell.handle(Command::Activate(first));
+    assert_eq!(heard(), 1);
+    shell.handle(Command::Close(first));
+    assert_eq!(active_id(&screen), second);
+    assert_eq!(heard(), 1, "the tab a closed one leaves in front");
+}
+
+#[test]
 fn tab_layout_preference_switches_every_window_and_keeps_tabs_and_invalid_values_are_rejected() {
     let (mut shell, _engine, screen) = setup();
     shell.handle(Command::Bootstrap);

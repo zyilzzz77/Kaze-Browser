@@ -71,6 +71,30 @@ pub(crate) const PAGE_GROUND_DARK: (u8, u8, u8) = (0x1a, 0x1a, 0x1d);
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) const PAGE_GROUND_LIGHT: (u8, u8, u8) = (0xf1, 0xf1, 0xf3);
 
+/// The ground a chosen theme gives pages, light and dark; the constants above
+/// while it is the default. Packed as `0x01rrggbb`, or 0 for the default.
+#[cfg(target_os = "windows")]
+static THEMED_GROUND: [std::sync::atomic::AtomicU32; 2] =
+    [const { std::sync::atomic::AtomicU32::new(0) }; 2];
+
+#[cfg(target_os = "windows")]
+pub(crate) fn set_page_ground(light: Option<[u8; 3]>, dark: Option<[u8; 3]>) {
+    for (slot, ground) in THEMED_GROUND.iter().zip([light, dark]) {
+        let packed = ground.map_or(0, |[r, g, b]| u32::from_be_bytes([1, r, g, b]));
+        slot.store(packed, std::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn page_ground(dark: bool) -> (u8, u8, u8) {
+    let packed = THEMED_GROUND[usize::from(dark)].load(std::sync::atomic::Ordering::Acquire);
+    match packed.to_be_bytes() {
+        [0, ..] if dark => PAGE_GROUND_DARK,
+        [0, ..] => PAGE_GROUND_LIGHT,
+        [_, r, g, b] => (r, g, b),
+    }
+}
+
 // The codec is the engine's one optional image dependency, which every
 // production build enables.
 #[cfg(all(feature = "agentic-browser", any(target_os = "windows", test)))]

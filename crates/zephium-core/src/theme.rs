@@ -263,6 +263,19 @@ pub fn chrome(
     mix(seeds.fg, seeds.bg, step * spread(contrast))
 }
 
+/// The ground a chosen theme gives pages, `--color-page` in CSS, or nothing
+/// while the theme is the graphite default.
+pub fn page(
+    theme: &str,
+    custom: Option<&str>,
+    contrast: u8,
+    raised_contrast: bool,
+    light: bool,
+) -> Option<Rgb> {
+    let (theme, _) = resolve(theme, custom, contrast, raised_contrast)?;
+    Some(if light { theme.light.bg } else { theme.dark.bg })
+}
+
 /// The rung multiplier, `--seed-k` in CSS: 0.5 at no contrast, 1.5 at full.
 fn spread(contrast: u8) -> f64 {
     0.5 + f64::from(contrast) / 100.0
@@ -430,6 +443,15 @@ mod tests {
         // Derived from Zephium's own seeds it lands where graphite is.
         let derived = chrome("zephium", None, D, true, false);
         assert!(derived[0].abs_diff(31) <= 5, "{derived:?}");
+    }
+
+    #[test]
+    fn pages_stand_on_the_seeds_ground_and_the_default_names_none() {
+        assert_eq!(page("zephium", None, D, false, false), None);
+        assert_eq!(page("custom", Some("not json"), D, false, true), None);
+        let nord = preset("nord").expect("nord");
+        assert_eq!(page("nord", None, D, false, false), Some(nord.dark.bg));
+        assert_eq!(page("nord", None, 0, true, true), Some(nord.light.bg));
     }
 
     #[test]

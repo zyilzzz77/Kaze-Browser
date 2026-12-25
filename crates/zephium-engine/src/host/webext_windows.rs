@@ -1582,6 +1582,9 @@ mod peek_qualification;
 #[cfg(test)]
 #[path = "webext_windows_qualification.rs"]
 mod qualification;
+#[cfg(test)]
+#[path = "tab_fade_windows_qualification.rs"]
+mod tab_fade_qualification;
 
 fn extension_window(view: &super::ObservedView) -> Result<i64, String> {
     if let Some(window) = view.extension_window.get() {

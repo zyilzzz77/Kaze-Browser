@@ -13,6 +13,7 @@ pub const KEYS: &[&str] = &[
     "ui.reduce-motion",
     "ui.smooth-scroll",
     "ui.smooth-scroll-intensity",
+    "ui.tab-fade",
     "ui.newtab-greeting",
     "ui.newtab-name",
     "ui.newtab-clock",
@@ -388,6 +389,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "search.autocomplete"
         | "ui.reduce-motion"
         | "ui.smooth-scroll"
+        | "ui.tab-fade"
         | "ui.newtab-greeting"
         | "ui.newtab-name"
         | "ui.newtab-clock"
@@ -441,6 +443,16 @@ mod tests {
         assert!(value_allowed("ui.tab-layout", "horizontal"));
         for value in ["", "top", "left", "horizontal ", "Vertical", "sidebar"] {
             assert!(!value_allowed("ui.tab-layout", value));
+        }
+    }
+
+    #[test]
+    fn fading_tab_switches_is_a_plain_switch() {
+        assert!(KEYS.contains(&"ui.tab-fade"));
+        assert!(value_allowed("ui.tab-fade", "true"));
+        assert!(value_allowed("ui.tab-fade", "false"));
+        for value in ["", "on", "160", "TRUE"] {
+            assert!(!value_allowed("ui.tab-fade", value));
         }
     }
 

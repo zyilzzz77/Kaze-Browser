@@ -371,6 +371,7 @@ pub(crate) struct FakeEngine {
     fullscreen_exits: Mutex<Vec<ItemId>>,
     layout_regions: Mutex<Vec<Option<Rect>>>,
     layout_actives: Mutex<Vec<Option<ItemId>>>,
+    tab_switches: Mutex<Vec<WindowId>>,
     tab_preview_completions: Mutex<Vec<HeldTabPreview>>,
     site_permission_reply: Mutex<Option<Option<Vec<zephium_core::permissions::SitePermission>>>>,
     data_calls: Mutex<Vec<(Partition, zephium_core::browsing_data::EngineDataCall)>>,
@@ -953,7 +954,12 @@ impl Engine for FakeEngine {
         window: WindowId,
         motion: zephium_core::ports::engine::StageMotion,
     ) -> NativeDispatch {
-        self.log(format!("motion@{window} {motion:?}"));
+        // Every change of tab gives one, which the tests of it ask for.
+        if motion == zephium_core::ports::engine::StageMotion::Switch {
+            self.tab_switches.lock().unwrap().push(window);
+        } else {
+            self.log(format!("motion@{window} {motion:?}"));
+        }
         self.native_admission()
     }
     fn zoom(&self, id: ItemId, scale: f64, request: ZoomRequestId) -> NativeDispatch {

@@ -690,6 +690,8 @@ pub enum StageMotion {
     Slide,
     /// The content was hidden behind a browser page and returns to view.
     Arrive,
+    /// The content is another tab's.
+    Switch,
 }
 
 /// A tab dragged over a pane's edge, shown before it is dropped: the pane's

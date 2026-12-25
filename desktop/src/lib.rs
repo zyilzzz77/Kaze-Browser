@@ -137,6 +137,7 @@ mod startup_recovery;
 mod startup_styles;
 mod swipe;
 mod system_time;
+mod tab_fade;
 mod tab_previews;
 mod tab_switcher;
 #[cfg(all(target_os = "windows", feature = "work-product"))]
@@ -4225,6 +4226,8 @@ fn apply_native_materials(app: &tauri::AppHandle, mode: &str) {
             platform::imp::apply_material(&window, dark);
         }
     }
+    zephium_engine::set_page_ground(material::themed_page(true), material::themed_page(false));
+    let _ = app.run_on_main_thread(zephium_engine::refresh_page_ground);
 }
 
 pub(crate) fn app_setting(key: &str) -> Option<String> {
@@ -7813,6 +7816,9 @@ fn finish_browser_setup(
     let sink_app = handle.clone();
     let terminal_failure_app = handle.clone();
     smooth_scroll::load(|key| APP_STORE.get().and_then(|store| store.app_setting(key)));
+    tab_fade::load(|key| APP_STORE.get().and_then(|store| store.app_setting(key)));
+    #[cfg(target_os = "windows")]
+    zephium_engine::set_page_ground(material::themed_page(true), material::themed_page(false));
     mini::init_peek(
         APP_STORE
             .get()
@@ -8103,6 +8109,7 @@ fn finish_browser_setup(
             {
                 page_assist::preference_changed(key, value);
                 smooth_scroll::preference_changed(&emit_handle, key, value);
+                tab_fade::preference_changed(&emit_handle, key, value);
                 clipboard::preference_changed(key, value);
                 mini::peek_preference_changed(key, value);
                 if material::theme_changed(key, value) {
@@ -8628,6 +8635,10 @@ fn finish_browser_setup(
                     tauri::WindowEvent::Focused(false) => {
                         resize_shell.dispatch(Command::SetWindowFocused(false));
                         voice::window_blurred(resize_window.app_handle());
+                        #[cfg(target_os = "windows")]
+                        if let Ok(hwnd) = resize_window.hwnd() {
+                            zephium_engine::settle_tab_fade(hwnd.0 as isize);
+                        }
                         if resize_window.is_minimized().unwrap_or(false) {
                             resize_shell.dispatch(Command::SetWindowVisible(false));
                             #[cfg(target_os = "windows")]

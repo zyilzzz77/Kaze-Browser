@@ -61,6 +61,9 @@ pub(crate) fn capture(
     let Some((frame, screen)) = placed.then(|| frame(container)).flatten() else {
         return done(None);
     };
+    // The picture is the renderer's own and never holds the fade, but the page
+    // stands still for it.
+    super::tab_fade::settle(container);
     match area {
         ShotArea::Visible => take(
             &core,

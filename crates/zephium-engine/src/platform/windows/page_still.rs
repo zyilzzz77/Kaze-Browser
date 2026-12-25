@@ -102,6 +102,10 @@ impl PageStill {
 /// Pictures the page in `container`, if the person can see it.
 fn take(container: HWND) {
     lift(container);
+    // Still fading in, it would stand there dimmed for as long as it stands.
+    if super::tab_fade::is_present(container) {
+        return;
+    }
     if let Some(still) = picture(container) {
         STILLS.with(|stills| stills.borrow_mut().insert(container.0 as isize, still));
     }

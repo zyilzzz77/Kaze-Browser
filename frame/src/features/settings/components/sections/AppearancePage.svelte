@@ -274,6 +274,23 @@
   </SettingsRow>
   {#if IS_WINDOWS}
     <SettingsRow
+      settingId="appearance.tab-fade"
+      title={m.settings_tab_fade()}
+      description={systemReduces
+        ? m.settings_tab_fade_system()
+        : reduced
+          ? m.settings_tab_fade_reduced()
+          : m.settings_tab_fade_desc()}
+    >
+      <Switch
+        label={m.settings_tab_fade()}
+        labelHidden
+        checked={preferences.value("ui.tab-fade") === "true"}
+        disabled={preferences.saving() || reduced}
+        onchange={(v) => void preferences.set("ui.tab-fade", String(v))}
+      />
+    </SettingsRow>
+    <SettingsRow
       settingId="appearance.smooth-scroll"
       title={m.settings_smooth_scroll()}
       description={systemReduces

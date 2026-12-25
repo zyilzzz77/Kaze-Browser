@@ -185,6 +185,35 @@ test("the mode pictures fit a narrow window", async () => {
 });
 
 test.runIf(IS_WINDOWS)(
+  "fading tab switches is on, is kept when turned off, and gives way to Reduce motion",
+  async () => {
+    await page.viewport(1100, 1200);
+    native.settings = { appearance: "dark" };
+    await preferences.init();
+    const screen = await render(AppearanceStage);
+    const toggle = screen.getByRole("switch", { name: "Fade tab switches" });
+    await expect.element(toggle).toBeChecked();
+    await expect
+      .element(screen.getByText("Smoothly fade pages in when switching tabs."))
+      .toBeVisible();
+    await toggle.click();
+    await expect.poll(() => native.settings["ui.tab-fade"]).toBe("false");
+    await expect.element(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect.poll(() => native.settings["ui.tab-fade"]).toBe("true");
+
+    await screen.getByRole("switch", { name: "Reduce motion" }).click();
+    await expect.poll(() => native.settings["ui.reduce-motion"]).toBe("true");
+    await expect.element(toggle).toBeDisabled();
+    await expect
+      .element(screen.getByText("Reduce motion is on, so pages appear at once."))
+      .toBeVisible();
+    // The choice itself is kept for when motion is back.
+    expect(native.settings["ui.tab-fade"]).toBe("true");
+  },
+);
+
+test.runIf(IS_WINDOWS)(
   "smooth scrolling is a switch and a slider that Reduce motion overrides",
   async () => {
     await page.viewport(1100, 1200);
@@ -223,15 +252,26 @@ test.runIf(IS_WINDOWS)(
     await preferences.init();
     const screen = await render(AppearanceStage);
     const toggle = screen.getByRole("switch", { name: "Smooth scrolling" });
+    const fade = screen.getByRole("switch", { name: "Fade tab switches" });
     await expect.element(toggle).toBeEnabled();
     await motion("reduce");
     try {
       await expect
         .element(
-          screen.getByText("Animation effects are off in Windows settings", { exact: false }),
+          screen.getByText("Animation effects are off in Windows settings, so scrolling", {
+            exact: false,
+          }),
         )
         .toBeVisible();
       await expect.element(toggle).toBeDisabled();
+      await expect
+        .element(
+          screen.getByText(
+            "Animation effects are off in Windows settings, so pages appear at once.",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(fade).toBeDisabled();
     } finally {
       await motion("no-preference");
     }

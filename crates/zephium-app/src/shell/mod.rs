@@ -339,6 +339,8 @@ pub struct Shell {
     browser_return_hidden: bool,
     /// One of the browser's own dialogs is open over the window.
     chrome_modal: bool,
+    /// The tab the last layout was for, so the stage hears of a change of tab.
+    laid_out: std::cell::Cell<Option<(WindowId, ItemId)>>,
     browser_return: Option<browser_pages::PendingBrowserReturn>,
     work_pane: Option<work_pane::WorkPane>,
     work_pane_generation: u32,
@@ -592,6 +594,7 @@ impl Shell {
             browser_return_ready: false,
             browser_return_hidden: false,
             chrome_modal: false,
+            laid_out: std::cell::Cell::new(None),
             browser_return: None,
             work_pane: None,
             work_pane_generation: 0,

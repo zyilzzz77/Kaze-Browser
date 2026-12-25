@@ -198,6 +198,8 @@ struct State {
     /// Motion asked of the next `apply`, and the slide it started.
     pending_motion: Option<StageMotion>,
     slide: Option<Slide>,
+    /// Pages switched to that fade in as soon as they can be seen.
+    fading: HashSet<ItemId>,
     caption_offset: f64,
     caption_moving: bool,
     /// Paint covers by view, each with the token of the handoff that owns it.
@@ -709,6 +711,7 @@ impl Stage {
             on_placement_failure: Rc::new(on_placement_failure),
             pending_motion: None,
             slide: None,
+            fading: HashSet::new(),
             caption_offset,
             caption_moving,
             covers: HashMap::new(),
@@ -760,7 +763,7 @@ impl Stage {
         visible: &[ItemId],
         active: Option<ItemId>,
     ) -> bool {
-        let (hide_now, immediate_swap, cancelled_focus, stale) = {
+        let (hide_now, immediate_swap, cancelled_focus, stale, switched) = {
             let Ok(mut s) = self.state.try_borrow_mut() else {
                 return false;
             };
@@ -782,6 +785,10 @@ impl Stage {
                     .as_ref()
                     .is_some_and(|transition| transition.active())
             });
+            // A page behind one of Zephium's own comes back as a tab does.
+            let switched = matches!(motion, Some(StageMotion::Switch | StageMotion::Arrive))
+                && !s.floating
+                && s.fullscreen.is_none();
             s.slide = match (motion, region) {
                 (Some(StageMotion::Slide), Some(r))
                     if !s.hidden
@@ -871,7 +878,7 @@ impl Stage {
                 None
             };
             s.revision = s.revision.wrapping_add(1);
-            (hide_now, immediate_swap, cancelled_focus, stale)
+            (hide_now, immediate_swap, cancelled_focus, stale, switched)
         };
         for container in stale {
             super::page_still::lift(container);
@@ -879,6 +886,9 @@ impl Stage {
         // Preserve the old no-flash invariant: obsolete panes are hidden in
         // this call; positioning/showing the latest panes is coalesced.
         hide_views(&self.state, &hide_now);
+        if immediate_swap {
+            veil_pages(&self.state, switched);
+        }
         if let Some(handoff) = cancelled_focus {
             handoff.restore_chrome();
         }
@@ -922,6 +932,11 @@ impl Stage {
         }
         let previous = std::mem::replace(&mut state.fullscreen, id);
         state.dirty.extend(previous.into_iter().chain(id));
+        let fading: Vec<HWND> = std::mem::take(&mut state.fading)
+            .iter()
+            .filter_map(|id| state.views.get(id))
+            .map(|view| view.container)
+            .collect();
         state.slide = None;
         state.pending_motion = None;
         let shown = id
@@ -941,6 +956,10 @@ impl Stage {
         if let Some(container) = shown {
             super::page_still::lift(container);
         }
+        for container in fading {
+            super::tab_fade::settle(container);
+        }
+        super::tab_fade::settle_lifting();
         if id.is_some() && previous.is_none() {
             self.state.borrow_mut().fullscreen_restore =
                 super::fullscreen_transition::client_rect(parent);
@@ -1015,7 +1034,11 @@ impl Stage {
         );
         state.dirty.insert(id);
         let beneath = (!state.floating).then_some(state.parent);
+        let fading = state.fading.contains(&id).then_some(state.parent);
         drop(state);
+        if let Some(parent) = fading {
+            super::tab_fade::veil(container, page_ground(parent));
+        }
         // A new page window is made over its siblings, the card included.
         settle_card(&self.state);
         if let Some(parent) = beneath {
@@ -1037,6 +1060,7 @@ impl Stage {
             state.dirty.remove(&id);
             state.visibility_uncertain.remove(&id);
             state.visible.remove(&id);
+            state.fading.remove(&id);
             if state.active == Some(id) {
                 state.active = None;
             }
@@ -1071,6 +1095,7 @@ impl Stage {
                 }
             }
             super::sidebar_card::forget(container);
+            super::tab_fade::settle(container);
             super::page_still::lift(container);
             if floating.is_some() {
                 let _ = unsafe { ShowWindow(container, SW_HIDE) };
@@ -1148,6 +1173,9 @@ impl Stage {
         let grounded = !state.indicator_cuts.ground().is_empty();
         let parent = state.parent;
         drop(state);
+        if key == GROUND_KEY && laid {
+            super::tab_fade::settle_lifting();
+        }
         if key == GROUND_KEY || key == COVER_KEY {
             // The ground is up before the page over it is shown, and stays
             // until that page is gone. A cover is lifted off a page that
@@ -1194,7 +1222,9 @@ impl Stage {
         }) else {
             return false;
         };
-        unsafe { SetWindowLongPtrW(cover, GWLP_USERDATA, page_ground(parent).0 as isize) };
+        let (red, green, blue) = page_ground(parent);
+        let ground = u32::from_le_bytes([red, green, blue, 0]);
+        unsafe { SetWindowLongPtrW(cover, GWLP_USERDATA, ground as isize) };
         let _ = unsafe {
             SetWindowPos(
                 cover,
@@ -1251,6 +1281,7 @@ impl Stage {
             let _ = unsafe { DestroyWindow(cover) };
             if let Some(container) = container {
                 super::page_still::lift(container);
+                fade_in(&self.state, id, container);
             }
         }
     }
@@ -1670,13 +1701,88 @@ fn dark_theme(parent: HWND) -> bool {
     read.is_err() || dark.as_bool()
 }
 
-fn page_ground(parent: HWND) -> COLORREF {
-    let (red, green, blue) = if dark_theme(parent) {
-        crate::platform::PAGE_GROUND_DARK
-    } else {
-        crate::platform::PAGE_GROUND_LIGHT
+pub(super) fn page_ground(window: HWND) -> (u8, u8, u8) {
+    crate::platform::page_ground(dark_theme(window))
+}
+
+/// Readies the pages of a new layout for their fade. A page of another tab is
+/// veiled while it is out of sight; the ones a switch brings are to fade in
+/// when they can be seen, and any other comes into view as it is.
+fn veil_pages(state: &Rc<RefCell<State>>, switched: bool) {
+    let allowed = super::tab_fade::allowed();
+    let (parent, veiled, bare) = {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return;
+        };
+        if state.floating {
+            return;
+        }
+        let shown: HashSet<ItemId> = state
+            .views
+            .iter()
+            .filter(|(_, view)| view.applied.get().window_visible == Some(true))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut fading = super::tab_fade::coming(switched && allowed, &shown, &state.visible);
+        // Waiting for its first paint, a page keeps its fade through the
+        // layouts that come before it.
+        if allowed {
+            fading.extend(state.fading.intersection(&state.visible).copied());
+        }
+        let (mut veiled, mut bare) = (Vec::new(), Vec::new());
+        for (id, view) in &state.views {
+            let ready = super::tab_fade::is_veiled(view.container);
+            let elsewhere = state.tree.as_ref().is_none_or(|tree| !tree.contains(*id));
+            if fading.contains(id) {
+                // About to be shown with no veil on it yet, it would be seen
+                // whole and then dimmed.
+                if !ready && state.ready.contains(id) {
+                    fading.remove(id);
+                    bare.push(view.container);
+                } else {
+                    veiled.push(view.container);
+                }
+            } else if elsewhere {
+                if allowed {
+                    veiled.push(view.container);
+                }
+            } else if ready || !shown.contains(id) {
+                bare.push(view.container);
+            }
+        }
+        state.fading = fading;
+        (state.parent, veiled, bare)
     };
-    COLORREF(u32::from(red) | (u32::from(green) << 8) | (u32::from(blue) << 16))
+    for container in bare {
+        super::tab_fade::settle(container);
+    }
+    let ground = page_ground(parent);
+    for container in veiled {
+        super::tab_fade::veil(container, ground);
+    }
+}
+
+/// A page is in view with nothing over it: it fades in if it was switched to,
+/// and no veil is left on it if it was not.
+fn fade_in(state: &Rc<RefCell<State>>, id: ItemId, container: HWND) {
+    let due = match state.try_borrow_mut() {
+        Ok(mut state) => {
+            let seen = !state.covers.contains_key(&id)
+                && state.views.get(&id).is_some_and(|view| {
+                    view.container == container && view.applied.get().window_visible == Some(true)
+                });
+            if !seen {
+                return;
+            }
+            state.fading.remove(&id)
+        }
+        Err(_) => false,
+    };
+    if due {
+        super::tab_fade::lift(container);
+    } else if super::tab_fade::is_veiled(container) {
+        super::tab_fade::settle(container);
+    }
 }
 
 /// WebView2 may restack its own child when it becomes visible; keep the cover
@@ -2785,6 +2891,12 @@ fn apply_native_placement(state: &Rc<RefCell<State>>, placement: &NativePlacemen
     let Some((x, y, width, height)) = placement.rect else {
         return;
     };
+    if applied.window_visible == Some(true)
+        && (placement.delta.container_rect || placement.delta.notify_parent_position)
+    {
+        // Moved or resized in sight: the page is shown as it is.
+        super::tab_fade::settle(placement.container);
+    }
     if placement.delta.container_rect {
         super::page_still::lift(placement.container);
         if unsafe {
@@ -2958,6 +3070,9 @@ fn apply_native_placement(state: &Rc<RefCell<State>>, placement: &NativePlacemen
         failed |= !geometry_ready;
     }
     finish_native_placement(state, placement, applied, failed);
+    if applied.window_visible == Some(true) && placement_is_current(state, placement) {
+        fade_in(state, placement.id, placement.container);
+    }
 }
 
 fn conceal_superseded_placement(

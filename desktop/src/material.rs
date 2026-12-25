@@ -112,10 +112,10 @@ pub fn theme_changed(key: &str, value: &str) -> bool {
     true
 }
 
-/// The theme's chrome rung, which is the window's ground when it is solid,
-/// or nothing while the theme is the graphite default.
+/// The theme in force: its id, its own seeds, its contrast and whether
+/// contrast is raised.
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
-pub fn themed_ground(light: bool) -> Option<[u8; 3]> {
+fn theme_in_force() -> (String, Option<String>, u8, bool) {
     let theme = THEME.lock().unwrap_or_else(|e| e.into_inner());
     // A themed space paints its own ground while it is active.
     let space = crate::spaces::theme();
@@ -139,8 +139,23 @@ pub fn themed_ground(light: bool) -> Option<[u8; 3]> {
     let contrast = theme
         .contrast
         .unwrap_or_else(|| crate::app_setting("ui.contrast").as_deref() == Some("true"));
+    (id, custom, level, contrast)
+}
+
+/// The theme's chrome rung, which is the window's ground when it is solid,
+/// or nothing while the theme is the graphite default.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+pub fn themed_ground(light: bool) -> Option<[u8; 3]> {
+    let (id, custom, level, contrast) = theme_in_force();
     (!zephium_core::theme::is_default(&id, custom.as_deref(), level, contrast))
         .then(|| zephium_core::theme::chrome(&id, custom.as_deref(), level, contrast, light))
+}
+
+/// The ground the theme gives pages, or nothing while it is the default.
+#[cfg(target_os = "windows")]
+pub fn themed_page(light: bool) -> Option<[u8; 3]> {
+    let (id, custom, level, contrast) = theme_in_force();
+    zephium_core::theme::page(&id, custom.as_deref(), level, contrast, light)
 }
 
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
