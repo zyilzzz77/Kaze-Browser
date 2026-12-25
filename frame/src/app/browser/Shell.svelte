@@ -902,7 +902,8 @@
           {#if IS_WINDOWS}<span class="caption-reserve" aria-hidden="true"></span>{/if}
         </div>
       </header>
-      <div class="top-tabs" data-tauri-drag-region="deep">
+      <!-- The room past the last tab is still the strip's to drop on. -->
+      <div class="top-tabs" data-tauri-drag-region="deep" data-tabs-drop>
         {#if topPinned.length > 0}
           <div class="top-pins" aria-label={m.pinned_tabs()}>
             {#each topPinned as tab (tab.id)}
@@ -934,7 +935,6 @@
         {/if}
         <div
           class="top-tabs-scroll"
-          data-tabs-drop
           data-glide-host="x"
           data-glide-scroller="x"
           onwheel={wheelTabs}
@@ -1570,13 +1570,23 @@
     background: var(--color-border-strong);
   }
 
-  /* The plate in flight is laid out in here, so it scrolls with the tabs. */
+  /* What the tabs leave of the row moves the window. */
+  .top-tabs > .top-drag-gap {
+    flex: 1 0 24px;
+  }
+
+  /* As wide as its tabs, so New Tab stands right after the last one, until
+     they fill the row. The fade at the end falls past the last tab, and New
+     Tab stands back over that room.
+     The plate in flight is laid out in here, so it scrolls with the tabs. */
   .top-tabs-scroll {
     position: relative;
     display: flex;
-    flex: 1;
+    flex: 0 1 auto;
     align-items: center;
     min-width: 0;
+    margin-inline-end: -10px;
+    padding-inline-end: 10px;
     overflow: auto hidden;
     scrollbar-width: none;
     mask-image: linear-gradient(

@@ -234,6 +234,51 @@ test("the top bar has one New Tab button, on the tab strip, and one address fiel
   expect(document.querySelectorAll("[data-zephium-address]")).toHaveLength(1);
 });
 
+test("New Tab stands right after the last tab until the tabs fill the row", async () => {
+  await page.viewport(1280, 720);
+  const screen = await showTopBar("Home");
+  const add = () => screen.container.querySelector(".top-new-tab")!.getBoundingClientRect();
+  const strip = () => screen.container.querySelector(".top-tabs-scroll")!;
+  let projection = 72;
+  const open = async (count: number, title: string) => {
+    const list = Array.from({ length: count }, (_, index) =>
+      tabFixture({ id: `n${index}`, title }),
+    );
+    emitNativeEvent("itemsChanged", {
+      projection_revision: revision((projection += 1)),
+      profile: { id: "profile", name: "Personal", kind: "default" },
+      spaces: [spaceFixture("space", "Home")],
+      active_space_id: "space",
+      nodes: [],
+      tabs: list,
+      active: list[0]!.id,
+      split_group: null,
+    });
+    await expect
+      .poll(() => screen.container.querySelectorAll(".top-tabs .browse-tab").length)
+      .toBe(count);
+    await new Promise((done) => setTimeout(done, 450));
+    return [...screen.container.querySelectorAll(".top-tabs .browse-tab")].map((tab) =>
+      tab.getBoundingClientRect(),
+    );
+  };
+  for (const [count, title] of [
+    [1, "A"],
+    [2, "A title far too long to be shown whole in any tab"],
+    [4, "News"],
+  ] as const) {
+    const rows = await open(count, title);
+    const gap = add().left - rows.at(-1)!.right;
+    expect(gap, `${count} tabs`).toBeGreaterThanOrEqual(2);
+    expect(gap, `${count} tabs`).toBeLessThanOrEqual(10);
+    for (const row of rows) expect(row.width).toBeGreaterThanOrEqual(92);
+  }
+  await open(40, "News");
+  expect(strip().scrollWidth).toBeGreaterThan(strip().clientWidth);
+  expect(add().right).toBeLessThanOrEqual(1280 - 24);
+  expect(add().right).toBeGreaterThan(1280 - 60);
+});
+
 test("switching back to the left sidebar leaves no top bar behind", async () => {
   await page.viewport(1024, 720);
   const screen = await showTopBar("Home");
@@ -326,11 +371,15 @@ test("both rows keep a place to move the window by at any width", async () => {
 test("the empty tab strip beside the last tab moves and maximizes the window", async () => {
   await page.viewport(1280, 720);
   const screen = await showTopBar("Home");
-  const scroll = screen.container.querySelector(".top-tabs-scroll")!.getBoundingClientRect();
-  const [x, y] = [scroll.right - 60, scroll.top + scroll.height / 2];
-  expect(document.elementFromPoint(x, y)?.className).toContain("top-tabs-scroll");
-  expect(pressAt(x, y)).toBe(DRAG);
-  expect(pressAt(x, y, 2)).toBe(TOGGLE_MAXIMIZE);
+  const add = screen.container.querySelector(".top-new-tab")!.getBoundingClientRect();
+  const strip = screen.container.querySelector(".top-tabs")!.getBoundingClientRect();
+  for (const x of [add.right + 20, (add.right + strip.right) / 2, strip.right - 20]) {
+    const y = strip.top + strip.height / 2;
+    expect(pressAt(x, y)).toBe(DRAG);
+    expect(pressAt(x, y, 2)).toBe(TOGGLE_MAXIMIZE);
+    // A tab dragged past the last one still lands in the strip.
+    expect(document.elementFromPoint(x, y)?.closest("[data-tabs-drop]")).not.toBeNull();
+  }
 });
 
 test("a press on a control or a tab is never taken as a window drag", async () => {
