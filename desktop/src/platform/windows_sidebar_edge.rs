@@ -27,6 +27,9 @@ struct Edge {
     near: bool,
     over: bool,
     last: Option<f64>,
+    /// The chrome has been told once. It may take the pointer to be on the
+    /// column from before it was hidden, so the first reading always goes out.
+    told: bool,
 }
 
 thread_local! {
@@ -56,6 +59,7 @@ pub fn watch(window: &WebviewWindow, on: bool) {
                 near: false,
                 over: false,
                 last: None,
+                told: false,
             });
         }
     });
@@ -97,7 +101,8 @@ fn moved(_: HWND) {
                     (false, false)
                 }
             };
-            if near != edge.near || over != edge.over {
+            if !edge.told || near != edge.near || over != edge.over {
+                edge.told = true;
                 edge.near = near;
                 edge.over = over;
                 changes.push((edge.window.clone(), near, over));

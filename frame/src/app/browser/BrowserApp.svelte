@@ -196,7 +196,7 @@
     // them, so this listener must exist before tabs asks native to bootstrap.
     const faviconsReady = favicons.init();
     const tabsReady = tabs.init();
-    const sidebarReady = sidebar.init();
+    const sidebarReady = sidebar.init("hidden");
     const uiEventsReady = ui.init();
     void keymap.init();
     // An embedder (a test) may have provided its own port already.

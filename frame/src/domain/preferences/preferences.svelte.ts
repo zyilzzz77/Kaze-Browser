@@ -11,7 +11,8 @@ const defaults = {
   "search.engine": "duckduckgo",
   "search.custom-url": "",
   "search.suggestions": "true",
-  "sidebar.mode": "default",
+  // Out of the way until the pointer asks for it; its own button pins it.
+  "sidebar.mode": "hidden",
   "ui.accent": "graphite",
   "ui.material": "auto",
   "ui.reduce-motion": "false",

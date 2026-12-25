@@ -341,9 +341,9 @@ export function toggleMode() {
 /**
  * Adopts the persisted mode and expanded width. The width is published afterwards so native
  * layout matches the restored shape on the first paint rather than after the
- * first interaction.
+ * first interaction. `unset` is the shape of a column nobody has chosen one for.
  */
-export async function init(): Promise<void> {
+export async function init(unset: SidebarMode = "default"): Promise<void> {
   installResizeListener();
   try {
     const [stored, width] = await Promise.all([
@@ -360,8 +360,9 @@ export async function init(): Promise<void> {
       expandedWidth = restored;
       persistedWidth = restored;
     }
-    if (stored === "compact" || stored === "hidden") {
-      mode = chosen(stored);
+    const wanted = stored ?? unset;
+    if (wanted === "compact" || wanted === "hidden") {
+      mode = chosen(wanted);
       desiredMode = mode;
     }
   } catch {

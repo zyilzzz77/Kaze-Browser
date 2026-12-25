@@ -170,6 +170,10 @@ pub const HIDDEN_SHADOW_REACH: f64 = 64.0;
 /// bottom, and the padding it keeps inside its own edge.
 pub const HIDDEN_CARD_INSET: f64 = 8.0;
 
+/// What is left of the gutter at the window's left once the sidebar is
+/// hidden: a hairline, so the page runs on to the edge it comes out from.
+pub const HIDDEN_PAGE_GUTTER: f64 = 2.0;
+
 /// How far from the window's left the card ends, given the width of the
 /// chrome a hidden sidebar keeps beneath the page: the column and its
 /// gutter, the shadow's reach, and the card's padding beyond the column.
@@ -247,7 +251,7 @@ fn sidebar(win: Size, m: Metrics, content_present: bool) -> Layout {
     }
 
     // Hidden, the column keeps its width beneath the page, so it can come
-    // over it without laying out again, and the page starts at the gutter.
+    // over it without laying out again, and the page starts by the window's edge.
     let chrome_width = if m.sidebar_hidden {
         (p + m.sidebar_width + HIDDEN_SHADOW_REACH).min(win.width)
     } else {
@@ -255,7 +259,7 @@ fn sidebar(win: Size, m: Metrics, content_present: bool) -> Layout {
     };
     let chrome = Rect::new(0.0, 0.0, chrome_width, win.height);
     let content_x = if m.sidebar_hidden {
-        p
+        p.min(HIDDEN_PAGE_GUTTER)
     } else {
         p + m.sidebar_width + m.gap
     };
@@ -532,7 +536,7 @@ mod tests {
             ..M
         };
         let l = compute(Size::new(1200.0, 800.0), Mode::Sidebar, m, true);
-        assert_eq!(l.content, Some(Rect::new(8.0, 8.0, 1184.0, 784.0)));
+        assert_eq!(l.content, Some(Rect::new(2.0, 8.0, 1190.0, 784.0)));
         assert_eq!(
             l.chrome,
             Rect::new(0.0, 0.0, 248.0 + HIDDEN_SHADOW_REACH, 800.0)

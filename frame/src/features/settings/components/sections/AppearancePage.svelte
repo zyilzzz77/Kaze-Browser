@@ -185,13 +185,11 @@
     <Select
       label={m.settings_sidebar()}
       labelHidden
-      value={preferences.value("sidebar.mode")}
+      value={preferences.value("sidebar.mode") === "default" ? "default" : "hidden"}
       disabled={preferences.saving()}
       options={[
         { value: "default", label: m.settings_expanded() },
-        IS_WINDOWS
-          ? { value: "compact", label: m.settings_compact() }
-          : { value: "hidden", label: m.settings_hidden() },
+        { value: "hidden", label: m.settings_hidden() },
       ]}
       onchange={(v) => void preferences.set("sidebar.mode", v)}
     />

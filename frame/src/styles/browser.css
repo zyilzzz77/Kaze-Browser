@@ -1051,3 +1051,9 @@
 .shell:has(> .browser-sidebar:is([data-hidden], [data-leaving])) .internal-stage {
   padding-inline-start: 0;
 }
+
+/* What is left of the gutter is a hairline, as native leaves a page beside a
+   hidden column (HIDDEN_PAGE_GUTTER in zephium-core's layout). */
+.shell[data-layout="sidebar"]:has(> .browser-sidebar:is([data-hidden], [data-leaving])) {
+  padding-inline-start: 2px;
+}

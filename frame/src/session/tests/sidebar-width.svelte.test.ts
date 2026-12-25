@@ -256,3 +256,15 @@ test("a settled hidden resize schedules no idle work", async () => {
   expect(frame).not.toHaveBeenCalled();
   expect(host.width).toHaveBeenCalledTimes(calls);
 });
+
+test.each([
+  [null, "hidden"],
+  ["default", "default"],
+  ["hidden", "hidden"],
+])("a stored shape of %s starts the browser's column %s", async (stored, mode) => {
+  if (stored !== null) host.stored.set("sidebar.mode", stored);
+  const sidebar = await import("../sidebar-mode.svelte");
+  await sidebar.init("hidden");
+  expect(sidebar.sidebarMode()).toBe(mode);
+  expect(host.set).not.toHaveBeenCalled();
+});

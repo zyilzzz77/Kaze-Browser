@@ -2,9 +2,9 @@
 //! a hidden sidebar waits. Each platform reads the pointer its own way and
 //! asks the same question of it.
 
-/// Within this of the window's left edge the pointer is at it: the gutter
+/// Within this of the window's left edge the pointer is at it: the hairline
 /// before the page and a hair of the page's own edge.
-const REACH: f64 = 10.0;
+const REACH: f64 = 6.0;
 /// Further in, a pointer moving fast enough to cross the edge within the
 /// next couple of moves is taken as already there, so the column is on its
 /// way before the pointer lands.
@@ -39,7 +39,9 @@ mod tests {
     #[test]
     fn the_edge_is_reached_or_about_to_be() {
         assert!(at_edge(0.0, 0.0, false));
-        assert!(at_edge(10.0, 3.0, false));
+        assert!(at_edge(6.0, 3.0, false));
+        // The page's own controls beside the edge stay the page's.
+        assert!(!at_edge(10.0, 3.0, false));
         assert!(!at_edge(30.0, 0.0, false));
         // Fast toward the edge: there within two moves.
         assert!(at_edge(40.0, -24.0, false));
@@ -48,7 +50,7 @@ mod tests {
         assert!(!at_edge(40.0, 24.0, false));
         // Once there, resting just inside keeps it; further in lets it go,
         // so coming back to the edge is seen again.
-        assert!(at_edge(16.0, 0.0, true));
+        assert!(at_edge(13.0, 0.0, true));
         assert!(!at_edge(30.0, 0.0, true));
         assert!(at_edge(4.0, 0.0, false));
     }

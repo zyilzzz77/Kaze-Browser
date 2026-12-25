@@ -402,6 +402,10 @@
       if (!(event instanceof CustomEvent) || typeof event.detail?.near !== "boolean") return;
       atEdge = event.detail.near;
       overCard = event.detail.over === true;
+      // Native follows the pointer everywhere; the column hears of it only by
+      // events, and a move straight onto a page's own view can leave out the
+      // one that says it left. Kept, that would hold the card out for good.
+      if (IS_WINDOWS && !atEdge && !overCard) pointerIn = false;
       if (!away) return;
       if (!IS_WINDOWS) {
         // Other platforms dispatch the edge already intent-filtered.
