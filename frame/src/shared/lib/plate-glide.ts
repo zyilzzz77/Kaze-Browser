@@ -179,12 +179,12 @@ export function playTo(origin: Origin | null, target: HTMLElement | null) {
   // tile the old one lets go where it is and the new one lights in place:
   // stretching one into the other would read as a distortion, not a move.
   // Tabs in a strip share its room, so one opening or closing resizes them all
-  // a little: the plate grows into that, too slightly to bend its corners.
+  // a little: the plate grows into that, too slightly to bend its corners. A
+  // split there is far narrower than a tab, and is reached by width instead.
   const across = inStrip(host);
   const widen = across ? origin.rect.width / to.width : 1;
-  const sameWidth = across
-    ? Math.abs(widen - 1) <= 0.25
-    : Math.abs(origin.rect.width - to.width) < 2;
+  const reshaped = Math.abs(widen - 1) > 0.25;
+  const sameWidth = across || Math.abs(origin.rect.width - to.width) < 2;
   const sameShape = sameWidth && Math.abs(origin.rect.height - to.height) < 2;
   if (!sameShape) {
     const fading = document.createElement("div");
@@ -244,7 +244,9 @@ export function playTo(origin: Origin | null, target: HTMLElement | null) {
   const start = `translate(${dx}px, ${dy}px)`;
   if (across) plate.style.transformOrigin = "0 0";
   const travel = plate.animate(
-    [{ transform: across ? `${start} scaleX(${widen})` : start }, { transform: "none" }],
+    reshaped
+      ? [{ transform: start, width: `${origin.rect.width}px` }, { transform: "none" }]
+      : [{ transform: across ? `${start} scaleX(${widen})` : start }, { transform: "none" }],
     { duration: time, easing: easing("snap") },
   );
   // Drawn out along its path while it moves and whole again as it lands,

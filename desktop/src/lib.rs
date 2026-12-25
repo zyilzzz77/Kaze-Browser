@@ -10773,6 +10773,17 @@ mod tests {
         assert!(list.contains("{#each displayUnits as unit, index (unit.key)}"));
         assert!(list.contains("<SplitGroupRow"));
         assert!(split_group.contains("<TabRow"));
+        // The top bar's split pill draws no rows, so it owns its panes' own.
+        let split_pill = crate::frame_sources::SRC_FEATURES_SIDEBAR_TABS_SPLITPILL_SVELTE;
+        assert!(list.contains("<SplitPill"));
+        for binding in [
+            "data-zephium-tab-id={tab.id}",
+            r#"data-zephium-tab-url={tab.url ?? ""}"#,
+            "data-zephium-projection-revision={tab.projection_revision}",
+            r#"<span data-zephium-tab-label class="sr-only">{tab.title}</span>"#,
+        ] {
+            assert_eq!(split_pill.matches(binding).count(), 1, "pill: {binding}");
+        }
         for sentinel in [
             "data-zephium-tab-id",
             "data-zephium-tab-url",
