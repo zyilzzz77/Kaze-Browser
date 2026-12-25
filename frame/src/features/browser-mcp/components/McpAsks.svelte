@@ -4,7 +4,6 @@
   import { airspaceCut } from "$session/airspace.svelte";
   import * as m from "$shared/i18n/messages";
   import type { BrowserMcpAsk } from "$shared/ipc/bindings";
-  import AgentMark from "$shared/ui/AgentMark";
   import Button from "$shared/ui/Button";
   import McpCode from "./McpCode.svelte";
 
@@ -12,7 +11,9 @@
    *  says who asks and where, quotes the request, and takes only an answer.
    *  Whatever is asked is done in the page; there is nothing here to type in,
    *  and the keyboard is never taken from where the person is typing. Files to
-   *  upload are told in Zephium's own words, with none of the agent's. While an
+   *  upload are told in Zephium's own words, with none of the agent's. No mark
+   *  stands here: an agent set up by hand names itself, and a known one's logo
+   *  would vouch for whoever took its name. While an
    *  app signs in, its code stands here alone. */
   let asks = $derived(browserMcp.asks());
   let signingIn = $derived(browserMcp.signingIn());
@@ -61,7 +62,6 @@
         aria-describedby={`mcp-ask-${ask.files.length ? "files" : "words"}-${ask.id}`}
       >
         <h2 id={`mcp-ask-${ask.id}`}>
-          <span class="own"><AgentMark name={ask.client} size={18} /></span>
           {#if ask.files.length}
             {uploadTitle(ask)}
           {:else}
@@ -157,12 +157,6 @@
     font-weight: 600;
     line-height: 18px;
     overflow-wrap: anywhere;
-  }
-
-  .own {
-    display: inline-block;
-    margin-inline-end: 6px;
-    vertical-align: -4px;
   }
 
   figure {
