@@ -264,9 +264,38 @@ impl Shell {
         if let Some(active) = leaving.active {
             self.items.set_lifecycle(active, Lifecycle::Inactive);
         }
-        match entering.active {
+        // Its tab may have closed while the window showed the other side.
+        match entering
+            .active
+            .filter(|id| self.item_in_scope(*id, entering.profile, entering.space))
+        {
             Some(active) => self.focus_tab(active),
-            None => Vec::new(),
+            None => self.take_over(entering.profile, entering.space, None),
+        }
+    }
+
+    /// Closes a tab of the regular scope behind the private window, handing
+    /// that scope's front place on as closing it in view would.
+    pub(super) fn close_behind_private(&mut self, id: ItemId) {
+        let front = self
+            .private
+            .as_ref()
+            .filter(|session| session.shown && session.other.active == Some(id))
+            .map(|session| (session.other.profile, session.other.space));
+        let at = front.and_then(|(profile, space)| {
+            self.successor_pool(profile, space)
+                .iter()
+                .position(|tab| *tab == id)
+        });
+        self.close_in_any_space(id);
+        let next = front.and_then(|(profile, space)| self.successor(profile, space, at));
+        if let Some(session) = self.private.as_mut().filter(|session| session.shown) {
+            if front.is_some() {
+                session.other.active = next;
+            }
+            if let Some(tree) = session.other.splits.take() {
+                session.other.splits = tree.remove(id);
+            }
         }
     }
 
@@ -295,9 +324,18 @@ impl Shell {
                 win.active = None;
                 win.splits = session.other.splits.clone();
             }
-            if let Some(active) = session.other.active {
-                effects.extend(self.focus_tab(active));
-            }
+            let (profile, space) = (session.other.profile, session.other.space);
+            // Its tab may have closed while the window showed private tabs.
+            effects.extend(
+                match session
+                    .other
+                    .active
+                    .filter(|id| self.item_in_scope(*id, profile, space))
+                {
+                    Some(active) => self.focus_tab(active),
+                    None => self.take_over(profile, space, None),
+                },
+            );
         }
         self.cancel_page_permission_for_profile(session.profile);
         self.apply_profile_tombstone(session.profile);

@@ -740,6 +740,7 @@ impl Shell {
         }
     }
     pub(super) fn on_view_creation_failed(&mut self, id: ItemId) {
+        self.note_page_settled(id);
         self.record_view_retirement(id);
         crate::diagnostic!("view-create: native failure or presentation retirement");
         self.zoom.pending.remove(&id);
@@ -832,6 +833,7 @@ impl Shell {
             .retain(|id, _| self.items.tab(*id).is_some_and(TabState::has_view));
         self.last_visits
             .retain(|id, _| self.items.tab(*id).is_some());
+        self.prune_outside_agent();
         self.residency.discard_protected_until.retain(|id, until| {
             self.items.tab(*id).is_some() && *until > std::time::Instant::now()
         });
@@ -1132,7 +1134,7 @@ impl Shell {
             Some(DiscardRefusal::OpenerActive)
         } else if self.site_kept_awake(id, false) {
             Some(DiscardRefusal::KeptAwake)
-        } else if self.keeps_running(id) {
+        } else if self.keeps_running(id) || self.outside_agent_uses(id) {
             Some(DiscardRefusal::Running)
         } else {
             None
@@ -1448,6 +1450,7 @@ impl Shell {
         self.residency
             .resident_since
             .insert(id, std::time::Instant::now());
+        self.outside_agent.view_created(id);
     }
 
     fn minimized_active_page(&self, id: ItemId) -> bool {
@@ -1473,6 +1476,7 @@ impl Shell {
         self.residency.sleeping
             && !self.site_kept_awake(id, self.residency.dormant_sent.contains(&id))
             && !self.keeps_running(id)
+            && !self.outside_agent_uses(id)
             && !shown.contains(&id)
             && !self.minimized_active_page(id)
             && !self.residency.discard_probes.contains_key(&id)
@@ -1551,6 +1555,7 @@ impl Shell {
     fn retire_crashed_view(&mut self, id: ItemId, shown: bool) {
         // Renderer death is physical retirement proof and supersedes an
         // unfinished discard. Its old terminal callback may never arrive.
+        self.note_page_settled(id);
         self.clear_discard_after_retirement(id);
         self.record_view_retirement(id);
         self.zoom.pending.remove(&id);

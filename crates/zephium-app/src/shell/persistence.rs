@@ -90,6 +90,6 @@ impl Shell {
             splits,
             &self.recently_closed,
         );
-        self.store.save_session(state);
+        self.store.save_session(self.without_errands(state));
     }
 }

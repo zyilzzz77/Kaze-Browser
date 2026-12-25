@@ -858,6 +858,46 @@ export const commands = {
 	clipboardDelete: (id: string) => __TAURI_INVOKE<boolean>("clipboard_delete", { id }),
 	/**  Forgets every entry, or every one without a pin. */
 	clipboardClear: (pinnedToo: boolean) => __TAURI_INVOKE<boolean>("clipboard_clear", { pinnedToo }),
+	browserMcpStatus: () => __TAURI_INVOKE<BrowserMcpStatus>("browser_mcp_status"),
+	/**  The address and the program an agent is set up with. */
+	browserMcpSetup: () => __TAURI_INVOKE<{
+	url: string,
+	/**  The full path of this program, which `--mcp-stdio` turns into a bridge. */
+	program: string,
+} | null>("browser_mcp_setup"),
+	/**  The token itself, for the person to see or to put in a setup command. */
+	browserMcpToken: () => __TAURI_INVOKE<string | null>("browser_mcp_token"),
+	/**  Replaces the token, which signs out every app that was set up by hand. */
+	browserMcpNewToken: () => __TAURI_INVOKE<boolean>("browser_mcp_new_token"),
+	/**
+	 *  Copies a setup command, which may hold the token, and has every clipboard
+	 *  history leave it out.
+	 */
+	browserMcpCopy: (text: string) => __TAURI_INVOKE<boolean>("browser_mcp_copy", { text }),
+	/**  Ends every agent's session. One that still has its token can return. */
+	browserMcpDisconnect: () => __TAURI_INVOKE<boolean>("browser_mcp_disconnect"),
+	/**  The person did what an agent asked for, or will not. */
+	browserMcpAnswer: (id: string, done: boolean) => __TAURI_INVOKE<boolean>("browser_mcp_answer", { id, done }),
+	/**
+	 *  The apps this computer may have, whether they are here, and whether they
+	 *  are connected. Reads their settings, starts none of them.
+	 */
+	browserMcpApps: () => __TAURI_INVOKE<BrowserMcpApp[]>("browser_mcp_apps"),
+	/**
+	 *  Lets an app in and puts Zephium into its settings. Changes no preference:
+	 *  the server stays off while it is off.
+	 */
+	browserMcpConnect: (app: string) => __TAURI_INVOKE<BrowserMcpAppDone>("browser_mcp_connect", { app }),
+	/**
+	 *  Shuts an app out at once and takes Zephium out of its settings. `id` is an
+	 *  app's, or that of one that signed in by address.
+	 */
+	browserMcpRevoke: (id: string) => __TAURI_INVOKE<BrowserMcpAppDone>("browser_mcp_revoke", { id }),
+	/**
+	 *  Lets one app sign in by address within five minutes, or ends that. False
+	 *  when the server is not listening.
+	 */
+	browserMcpPair: (open: boolean) => __TAURI_INVOKE<boolean>("browser_mcp_pair", { open }),
 	/**
 	 *  Tells the shell which tab the Quality Picker is open for, or none. That
 	 *  tab stays loaded: starting the download reads its Space's cookies through
@@ -988,6 +1028,7 @@ export const events = {
 	autofillSuggestionsChanged: makeEvent<AutofillSuggestionsChanged>("autofill-suggestions-changed"),
 	blockerStatusChanged: makeEvent<BlockerStatusChanged>("blocker-status-changed"),
 	browserCredentialCapabilityChanged: makeEvent<BrowserCredentialCapabilityChanged>("browser-credential-capability-changed"),
+	browserMcpChanged: makeEvent<BrowserMcpChanged>("browser-mcp-changed"),
 	clipboardChanged: makeEvent<ClipboardChanged>("clipboard-changed"),
 	downloadsChanged: makeEvent<DownloadsChanged>("downloads-changed"),
 	extensionActionFailed: makeEvent<ExtensionActionFailed>("extension-action-failed"),
@@ -1683,6 +1724,174 @@ export type BrowserCredentialCapabilityView = {
 	system_password_autofill: boolean,
 	passkey_authorization: BrowserPasskeyAuthorizationView,
 	can_request_passkey_authorization: boolean,
+};
+
+/**  One thing an agent did. */
+export type BrowserMcpAction = {
+	/**  The tool's name, such as `browser_click`. */
+	tool: string,
+	client: string,
+	/**  The host it worked on, when it is known. */
+	site: string | null,
+	/**  Unix seconds. */
+	at: number,
+	duration_ms: number,
+	outcome: BrowserMcpOutcome,
+};
+
+/**  An app on this computer that can be connected with one click. */
+export type BrowserMcpApp = {
+	id: string,
+	name: string,
+	/**  What its own settings say. */
+	state: BrowserMcpAppState,
+	/**  Zephium lets it in, whatever its settings say. */
+	has_access: boolean,
+	/**  The settings file that is or would be changed, as the person reads it. */
+	file: string,
+	after: BrowserMcpAppAfter,
+	/**  Unix seconds. */
+	last_used: number | null,
+};
+
+/**  What the person has to do before the app sees a change. */
+export type BrowserMcpAppAfter = "nothing" | "new_session" | "restart" |
+/**  Trust the server in the app's own list. */
+"trust";
+
+export type BrowserMcpAppDone = {
+	done: boolean,
+	/**
+	 *  Also beside `done`: the app is out, but its settings still name
+	 *  Zephium.
+	 */
+	problem: BrowserMcpAppProblem | null,
+	/**  Where the settings from before are. */
+	backup: string | null,
+};
+
+export type BrowserMcpAppProblem = "not_installed" | "unreadable" |
+/**  The app wrote its settings at the same moment. */
+"changed_meanwhile" | "not_written" |
+/**  The app's own command did not work. */
+"command_failed" |
+/**  Thirty-two apps are connected already. */
+"too_many" | "unavailable";
+
+export type BrowserMcpAppState = "not_installed" | "ready" | "connected" |
+/**  Connected, but it starts a Zephium that is somewhere else. */
+"old_path" |
+/**  The person has an entry named `zephium` there that is not ours. */
+"manual" |
+/**  Its settings cannot be read, or not changed safely. */
+"unreadable";
+
+/**  Something an agent needs the person to do, or to allow. */
+export type BrowserMcpAsk = {
+	id: string,
+	client: string,
+	site: string | null,
+	/**  The agent's own words, as plain text. Empty when there are `files`. */
+	message: string,
+	/**  Files the site gets when the person agrees. */
+	files: BrowserMcpFile[],
+};
+
+/**
+ *  The server, its agents or their requests changed; whoever shows them asks
+ *  again.
+ */
+export type BrowserMcpChanged = Record<string, never>;
+
+export type BrowserMcpClient = {
+	/**
+	 *  The name Zephium knows the app by, or, of one set up by hand, the name
+	 *  it gave itself.
+	 */
+	name: string,
+	version: string | null,
+	/**  It has a call running now. */
+	busy: boolean,
+	/**  Unix seconds. */
+	last_seen: number,
+};
+
+/**  A file an agent wants to put into a page. */
+export type BrowserMcpFile = {
+	name: string,
+	folder: string,
+};
+
+/**  An app that signed in by address. */
+export type BrowserMcpGrant = {
+	id: string,
+	/**  What the app calls itself. */
+	name: string,
+	/**  Unix seconds. */
+	created: number,
+	/**  Unix seconds. */
+	last_used: number | null,
+};
+
+export type BrowserMcpOutcome = "running" | "done" | "refused" | "cancelled";
+
+export type BrowserMcpPairing = {
+	step: BrowserMcpPairingStep,
+	/**  When this step ends by itself, in Unix seconds. */
+	until: number,
+	/**  What the app calls itself, while it asks. */
+	name: string | null,
+	/**  Where it waits for the answer, such as `127.0.0.1:51004`. */
+	returns_to: string | null,
+	/**  Six digits, for the person's eyes only. */
+	code: string | null,
+	tries_left: number | null,
+};
+
+export type BrowserMcpPairingStep =
+/**  For an app to open its page, or to fetch its token after the code. */
+"waiting" |
+/**  The person has to type the code on the app's page. */
+"asking" | "connected" |
+/**  Two apps asked at once, and nobody can tell which is the right one. */
+"two_apps" | "too_many_tries" | "timed_out" |
+/**  The app did not finish, or could not be kept. */
+"not_kept";
+
+export type BrowserMcpProblem =
+/**  Another program has the port. */
+"port_in_use" |
+/**
+ *  The token was sealed for another Windows account or is damaged; a new
+ *  one repairs it.
+ */
+"token_unreadable" | "unavailable";
+
+/**  What a setup command is made of, apart from the token. */
+export type BrowserMcpSetup = {
+	url: string,
+	/**  The full path of this program, which `--mcp-stdio` turns into a bridge. */
+	program: string,
+};
+
+export type BrowserMcpState = "off" | "starting" | "listening" | "failed";
+
+export type BrowserMcpStatus = {
+	/**  False where outside agents are not supported. */
+	available: boolean,
+	state: BrowserMcpState,
+	/**  Why `state` is `failed`. */
+	problem: BrowserMcpProblem | null,
+	port: number,
+	clients: BrowserMcpClient[],
+	/**  Newest first, at most ten. */
+	actions: BrowserMcpAction[],
+	/**  Empty while an app signs in, so that nobody mixes the two up. */
+	asks: BrowserMcpAsk[],
+	/**  The apps that signed in by address. */
+	grants: BrowserMcpGrant[],
+	/**  An app signing in by address, or how the last one ended. */
+	pairing: BrowserMcpPairing | null,
 };
 
 export type BrowserPasskeyAuthorizationView = "authorized" | "denied" | "not_determined" | "entitlement_required" | "unknown" | "unavailable" | "unsupported";

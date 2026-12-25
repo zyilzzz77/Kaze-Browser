@@ -69,6 +69,11 @@ export function handleNativeSection(id: string) {
     select("mcp", target);
     return;
   }
+  // The connected agents' list opens the switch that lets them in.
+  if (id === "settings.section.mcp.server") {
+    select("mcp", "mcp.enabled");
+    return;
+  }
   // The Downloads page's speed limit opens at the setting it shows.
   if (id === "settings.section.downloads.speed") {
     select("downloads", "downloads.prism.speed");

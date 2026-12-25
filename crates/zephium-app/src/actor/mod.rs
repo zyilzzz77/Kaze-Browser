@@ -1130,6 +1130,33 @@ impl Handle {
         reply.await.flatten()
     }
 
+    /// Asks for one act on the tabs an outside agent may reach. The shell
+    /// decides anew each time what that is; dropping the future gives up the
+    /// answer, not an act already begun.
+    pub fn agent_tabs(
+        &self,
+        space: crate::AgentSpace,
+        act: crate::AgentTabAct,
+    ) -> impl std::future::Future<Output = crate::AgentTabAnswer> + Send + 'static {
+        let (replier, reply) = crate::reply::channel();
+        let full = matches!(
+            self.queue.try_push(Command::AgentTabs {
+                space,
+                act,
+                done: crate::AgentTabCompletion::new(move |answer| replier.send(answer)),
+            }),
+            Err(TryPushError::Full(_))
+        );
+        async move {
+            // A refused command drops its completion, which resolves the reply.
+            reply.await.unwrap_or(Err(if full {
+                crate::AgentTabRefusal::Busy
+            } else {
+                crate::AgentTabRefusal::Unavailable
+            }))
+        }
+    }
+
     /// Admits desktop-read bytes as a Media resource of the focused profile.
     pub fn import_media(
         &self,

@@ -49,6 +49,8 @@ mod lifecycle;
 mod media;
 pub(crate) mod media_grabber;
 mod navigation;
+#[cfg(target_os = "windows")]
+mod page_agent;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod page_open;
 mod page_ops;

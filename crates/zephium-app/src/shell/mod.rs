@@ -33,6 +33,7 @@ pub use mini::{
     MINI_WINDOW_MIN_SIZE, MINI_WINDOW_SIZE,
 };
 mod operations;
+mod outside_agent;
 mod page_permissions;
 mod page_requests;
 mod page_source;
@@ -282,6 +283,8 @@ pub struct Shell {
     audio_quiet: std::collections::HashSet<ItemId>,
     /// What each watched tab's media is doing, for the sidebar's player.
     media: zephium_core::media::MediaPlayers,
+    /// What outside agents are using, and how far each page has come.
+    outside_agent: outside_agent::OutsideAgentState,
     divider: Option<GrabbedDivider>,
     private: Option<private::PrivateSession>,
     /// When the window last stopped showing private tabs.
@@ -566,6 +569,7 @@ impl Shell {
             zoom: ZoomState::default(),
             audio_quiet: std::collections::HashSet::new(),
             media: zephium_core::media::MediaPlayers::default(),
+            outside_agent: Default::default(),
             divider: None,
             private: None,
             private_left: None,
@@ -1513,6 +1517,7 @@ impl Shell {
                 focus,
                 done,
             } => done.finish(self.open_page_tab(profile, space, after, &url, focus)),
+            Command::AgentTabs { space, act, done } => self.on_agent_tabs(space, act, done),
             Command::FaviconPoll { id, attempt } => self.poll_favicon(id, attempt),
             Command::PresentationFallback {
                 id,

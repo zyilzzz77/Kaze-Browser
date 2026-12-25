@@ -86,21 +86,8 @@ pub fn finalize_privileged_environment_observers(
 /// as the app data directory: a launch that stops before setup (a refused
 /// runtime, a failed build) would otherwise leave nothing to read.
 pub fn open_startup_log(identifier: &str) {
-    use std::os::windows::ffi::OsStringExt;
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{
-        FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
-    };
-
-    // SAFETY: the returned string is CoTaskMem-owned, read before it is freed.
-    let roaming = unsafe {
-        let Ok(folder) = SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, None)
-        else {
-            return;
-        };
-        let path = std::path::PathBuf::from(std::ffi::OsString::from_wide(folder.as_wide()));
-        CoTaskMemFree(Some(folder.0.cast()));
-        path
+    let Some(roaming) = roaming_data() else {
+        return;
     };
     let directory = roaming.join(identifier);
     if std::fs::create_dir_all(&directory).is_err() {
@@ -108,6 +95,24 @@ pub fn open_startup_log(identifier: &str) {
     }
     redirect_stderr(&directory);
     crate::diagnostics::install(directory);
+}
+
+/// The person's roaming application data, where Tauri puts an application's
+/// own directory as well.
+pub fn roaming_data() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+    };
+
+    // SAFETY: the returned string is CoTaskMem-owned, read before it is freed.
+    unsafe {
+        let folder = SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, None).ok()?;
+        let path = std::path::PathBuf::from(std::ffi::OsString::from_wide(folder.as_wide()));
+        CoTaskMemFree(Some(folder.0.cast()));
+        Some(path)
+    }
 }
 
 /// Query the runtime selected by WebView2 before Tauri creates any controller.

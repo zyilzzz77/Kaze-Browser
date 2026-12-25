@@ -127,6 +127,12 @@ pub const PEEK_CLOSE_COMMAND: &str = "peek.close";
 #[cfg(target_os = "windows")]
 pub use host::clipboard::PageProcess;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod page_agent;
+pub use page_agent::{
+    agent_may_see, AgentButton, AgentMedia, AgentNetwork, AgentScroll, AgentTarget,
+    PageAgentFailure, PageAgentOp, PageAgentReply, PageAgentTicket,
+};
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod page_shot;
 pub use page_shot::{PageShot, ShotArea, MAX_SHOT_BYTES, MAX_SHOT_SIDE};
 
@@ -2317,6 +2323,32 @@ impl WebviewEngine {
         let _ = self.run(move || {
             let _ = host::try_with(move |host| host.page_shot(tab, area, Box::new(done)));
         });
+    }
+
+    /// Carries out an outside agent's request in page `tab` of the Space that
+    /// keeps its data in `storage_profile`. `done` hears exactly once, from
+    /// whatever thread ends the request, within its own time limit; dropping
+    /// the ticket ends it before its next step. A private page is refused,
+    /// and so is every page off Windows.
+    pub fn page_agent(
+        &self,
+        tab: ItemId,
+        storage_profile: ProfileId,
+        op: PageAgentOp,
+        done: impl FnOnce(Result<PageAgentReply, PageAgentFailure>) + Send + 'static,
+    ) -> PageAgentTicket {
+        let (ticket, watch) = PageAgentTicket::new();
+        let answer = page_agent::Answer::new(done);
+        #[cfg(target_os = "windows")]
+        self.answer_on_host(answer, drop, move |host, answer| {
+            host.page_agent(tab, storage_profile, op, watch, answer);
+        });
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (tab, storage_profile, op, watch);
+            answer.give(Err(PageAgentFailure::Unavailable));
+        }
+        ticket
     }
 
     /// Pastes the clipboard into page `tab`, where its caret is.

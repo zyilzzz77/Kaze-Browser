@@ -44,8 +44,13 @@ fn admitted(arguments: impl IntoIterator<Item = String>) -> Vec<String> {
 /// A second launch reached this running instance with `arguments`. Without a
 /// link it only asks for the browser, so the main window comes forward now.
 /// With one, the window that shows the link comes forward once it opened:
-/// the main window for a tab, a mini window on its own.
+/// the main window for a tab, a mini window on its own. A launch in the
+/// background came for an agent, which has what it needs: a running browser.
 pub(crate) fn second_launch(app: &tauri::AppHandle, arguments: impl IntoIterator<Item = String>) {
+    let arguments: Vec<String> = arguments.into_iter().collect();
+    if background_launch::is_alone(&arguments) {
+        return;
+    }
     let urls = admitted(arguments);
     if urls.is_empty() {
         bring_forward(app);
@@ -111,6 +116,8 @@ pub(crate) fn adopt(app: &tauri::AppHandle) {
 
 pub(crate) fn bring_forward(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
+        #[cfg(target_os = "windows")]
+        background_launch::bring_up(&window);
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -135,6 +142,21 @@ mod tests {
         ] {
             assert!(admitted(arguments(values)).is_empty(), "{values:?}");
         }
+    }
+
+    #[test]
+    fn a_background_launch_leaves_the_running_window_alone() {
+        let second = include_str!("external_links.rs")
+            .split("fn second_launch(")
+            .nth(1)
+            .and_then(|body| body.split("\n}").next())
+            .unwrap();
+        let checked = second.find("background_launch::is_alone(").unwrap();
+        assert!(checked < second.find("bring_forward(app)").unwrap());
+        assert!(!background_launch::is_alone(arguments(&[
+            "--background",
+            "https://example.com/"
+        ])));
     }
 
     #[test]

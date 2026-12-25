@@ -1486,6 +1486,99 @@ exception must be removed. The allowlist is accepted debt tied to the GTK4/WebKi
 and upstream-dependency release gates, not a declaration that those dependencies are
 safe.
 
+### Browser MCP server
+
+Windows only, and off until the person switches it on. Coding agents on the same
+computer may then act in the tabs of one Space with the person's logins. That is the
+feature; these controls keep it to the agents and tabs the person chose.
+
+- **Who gets in.** The listener binds 127.0.0.1 alone, exclusively. Before it reads
+  anything it finds the process at the other end in the system's list of connections and
+  hangs up unless that process runs as the person's own Windows account; one it cannot
+  tell is refused. This compares accounts and not programs. A request needs an
+  exact `Host`, a bearer token compared in constant time, and no `Origin` header, so a
+  web page cannot use it, by DNS rebinding either. No CORS header is ever sent. Bodies,
+  connections, sessions, running calls and waits are bounded.
+- **The tokens.** Every connected app has a token of its own, 32 random bytes, and every
+  session belongs to the token that opened it; to any other app that session does not
+  exist. Taking an app off the list ends its sessions, running calls and requests at
+  once. The tokens of apps on this computer, and the shared one for apps set up by hand,
+  are sealed by DPAPI for the Windows user in `browser-mcp/connection.json`, which exists
+  only once the server was switched on or an app was connected. Of an app that signed in
+  by address only the token's SHA-256 is kept. Only the shared token ever goes to the
+  main window, when the person reveals or copies it. No token goes into a log, an error,
+  a preference, another app's settings or a clipboard history.
+- **The bridge and the port.** Before the bridge sends a token, the server has to prove on
+  the same connection that it knows it, with an HMAC over a fresh number and the port. So
+  a program of another Windows user that took the port while Zephium was closed is sent
+  nothing.
+- **Signing in by address.** The server answers an app that has no token with the part of
+  OAuth it needs: a code flow with S256, open to one app for five minutes after the person
+  asked for it. The page answers only a visit the person's browser says was opened
+  directly, runs no script, and never shows the code. The code has six digits and five
+  tries, counted before they are compared. Two apps at once end the sign-in. The app may
+  return only to `http` on `127.0.0.1` or `localhost`.
+- **Zephium's own port is no page.** While the server listens, agents can neither open
+  nor read any address that leads to it, so none can take part in a sign-in.
+- **What it reaches.** The shell resolves the Space on every call: the regular Space in
+  front, or the pinned one. Private tabs, other Spaces, previews, the Work pane's page,
+  extension pages and the browser's own pages are answered as tabs that do not exist, and
+  no answer says that a private window is open. While private tabs are shown an agent
+  cannot change what is on screen. The engine checks again, before each step, that the
+  page is regular, is the storage profile the shell named, and is an ordinary web page.
+- **What it cannot do.** Agents change no setting; `setting_set` answers the main window
+  alone. JavaScript in the page's own world needs its own switch, read again for every
+  call. Copy and paste keys are refused. Values of password, one-time code and card
+  fields are never read out.
+- **Network requests.** A second switch, off by default, and even then only for
+  `localhost`, `127.0.0.1` and hosts the person listed, each for itself alone. Both are read
+  again for every call. The record is held to the site it began on, is bounded in time and
+  size, and leaves out cookies, sign-in headers and values that look like secrets. That
+  is a filter and no proof: what a listed site sends can still be personal.
+- **Files.** Nothing is uploaded without the person's yes to those very files, that site and
+  that field, given in the main window. Only ordinary files on a local drive are taken, by
+  the path that remains when links are followed. They are looked at again after the yes, and
+  the engine refuses them on any other site.
+- **Dialogs.** An agent answers only a dialog of the page that an agent's own act opened.
+- **What the person sees.** Connected agents, the last actions with the site's host, and
+  each request to the person, whose text is shown as the agent's own plain words. The
+  list is kept in memory and holds no arguments, page text or paths.
+- **Page text is data.** It is passed on under a line that says it is untrusted, whose
+  title and address the page cannot break out of. This does not make an agent immune to
+  what a page tells it.
+
+Writing into another app's settings touches one entry, keeps every other byte, keeps the
+file's access list and a copy of the old file, and refuses what it cannot read back. The
+copy holds whatever that file held, other servers' keys included, and stays.
+
+An agent that finds Zephium closed may start it, unless the person turned that off. The
+bridge asks Explorer to do it, so the browser gets neither the agent's environment nor its
+rights. It starts no other program and passes on nothing the agent said.
+
+What this does not do:
+
+- A program that runs as the same Windows user can ask DPAPI for the tokens, as it can read
+  the profile, and can change the entry in an app's settings. The lists keep out web pages,
+  extensions and other Windows accounts, and let the person cut off one app at a time.
+- There is no TLS on the loopback address, so the rule of the MCP specification that sign-in
+  uses HTTPS is not met. Tokens do not expire, against its advice; the person ends them.
+- An app connected by address does not ask the server for the proof the bridge asks for. It
+  sends its token to whatever holds the port, also while Zephium is closed. A program of
+  another Windows account cannot use such a token, since the server does not answer it. An
+  app that can be connected on this computer should be all the same.
+- The sign-in page has a fixed address. A program of another Windows account that held the
+  port while Zephium was closed, and that the person's browser visited then, can leave a
+  page or a service worker there. It can show something else in place of Zephium's page and
+  spoil a sign-in, or learn a code that was typed. It gets no access that way, because a
+  sign-in is finished by a connection of its own, which is refused. The name shown beside
+  the code proves nothing either.
+- The account is that of the process the system names for the connection. A process number
+  that Windows gave to a new program after the first one ended is not told apart.
+- What an app that signed in by address calls itself is its own claim. The name of an app
+  connected on this computer is Zephium's, and says which entry was used, not who used it.
+
+Every `browser_mcp_*` command answers the main window alone.
+
 ## Inherited engine properties and non-guarantees
 
 Same-Origin Policy, CORS, CSP enforcement, cookie semantics, certificate validation,

@@ -155,3 +155,7 @@ pub use api::{
     NoteCompletion, NotesAttachment, PageSource, ResourceCompletion, SourceCompletion,
     SpaceCommand, TabAction, TabCompletion, TimeCompletion, ZoomCompletion,
 };
+pub use api::{
+    AgentSpace, AgentTab, AgentTabAct, AgentTabAnswer, AgentTabCompletion, AgentTabRefusal,
+    AgentTabReply, AgentTabState, AgentTabs,
+};

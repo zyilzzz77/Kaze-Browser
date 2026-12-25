@@ -1,8 +1,9 @@
 use tauri::WebviewWindow;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowPlacement, GetWindowRect, IsZoomed, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
-    WINDOWPLACEMENT,
+    GetWindowPlacement, GetWindowRect, IsZoomed, SetWindowPlacement, SetWindowPos, ShowWindow,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, SW_SHOWMINNOACTIVE, WINDOWPLACEMENT,
+    WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED,
 };
 
 use super::{Monitor, Placement, WindowFrame, WindowMonitor, WindowRect};
@@ -120,6 +121,38 @@ pub(super) fn apply(
     // Arriving on a display of another DPI rescales the window during the first
     // call. The second then sets the exact saved size, and otherwise does nothing.
     place().and_then(|()| place()).map_err(|e| e.to_string())
+}
+
+/// Minimized and not activated. Windows itself remembers the frame, and that
+/// it was `maximized`, for when the person restores it.
+pub(super) fn show_minimized(window: &WebviewWindow, maximized: bool) -> Result<(), String> {
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let mut placement = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the HWND was just acquired from Tauri, is used only here, and may
+    // be used from any thread. The buffer of both calls is an initialized
+    // WINDOWPLACEMENT whose length is its exact size; neither keeps it.
+    unsafe {
+        GetWindowPlacement(hwnd, &mut placement).map_err(|error| error.to_string())?;
+        placement.showCmd = SW_SHOWMINNOACTIVE.0 as u32;
+        placement.flags = if maximized {
+            WPF_RESTORETOMAXIMIZED
+        } else {
+            WINDOWPLACEMENT_FLAGS(0)
+        };
+        SetWindowPlacement(hwnd, &placement).map_err(|error| error.to_string())
+    }
+}
+
+pub(super) fn restore(window: &WebviewWindow) {
+    if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: the HWND was just acquired from Tauri and may be used from
+        // any thread; the call takes no buffer. What it returns is only
+        // whether the window was visible before.
+        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+    }
 }
 
 pub(super) fn capture(window: &WebviewWindow) -> Option<WindowFrame> {

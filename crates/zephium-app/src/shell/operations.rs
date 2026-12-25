@@ -730,6 +730,12 @@ impl Shell {
                 }
             }
         }
+        self.navigate_tab(id, input)
+    }
+
+    /// Takes a web tab whose scope the caller has checked to an address
+    /// already classified, whether or not its space is on screen.
+    pub(super) fn navigate_tab(&mut self, id: ItemId, input: String) -> OperationDisposition {
         if let Some(context) = self
             .search
             .context
@@ -773,6 +779,11 @@ impl Shell {
         if !self.item_in_focused_scope(id) {
             return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
         }
+        self.reload_tab(id, ignoring_cache)
+    }
+
+    /// Reloads a tab whose scope the caller has checked.
+    pub(super) fn reload_tab(&mut self, id: ItemId, ignoring_cache: bool) -> OperationDisposition {
         if self.recreate_after_inflight_discard(id) {
             if let Some(PendingDiscardProbe::Closing {
                 reload_on_refusal,
@@ -810,6 +821,11 @@ impl Shell {
         if !self.item_in_focused_scope(id) {
             return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
         }
+        self.step_history(id, forward)
+    }
+
+    /// Goes back or forward in a tab whose scope the caller has checked.
+    pub(super) fn step_history(&mut self, id: ItemId, forward: bool) -> OperationDisposition {
         let Some(tab) = self.items.tab(id) else {
             return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
         };
@@ -933,6 +949,7 @@ impl Shell {
             return mutation_result(native);
         }
         self.touch(other);
+        self.outside_agent.seen(other);
         if let Some(win) = self.windows.focused_mut() {
             win.splits = Some(next);
         }

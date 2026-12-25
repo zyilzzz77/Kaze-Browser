@@ -80,6 +80,22 @@ impl Shell {
             crate::diagnostic!("engine: ignored native event for quarantined profile");
             return;
         }
+        match &event {
+            EngineEvent::PresentationPending {
+                id,
+                navigation,
+                url,
+            } => self.note_page_shown(*id, *navigation, url, true),
+            EngineEvent::PresentationReady {
+                id,
+                navigation,
+                url,
+            } => self.note_page_shown(*id, *navigation, url, false),
+            EngineEvent::NavigationFailed { id, .. }
+            | EngineEvent::NavigationFailureReported { id, .. }
+            | EngineEvent::NavigationBlocked { id, .. } => self.note_page_settled(*id),
+            _ => {}
+        }
         // Native navigation/teardown independently revokes its retained
         // completion. Close the browser-owned surface in the same actor turn
         // so stale consent never follows a document, renderer, or profile.

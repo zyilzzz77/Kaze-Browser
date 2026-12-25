@@ -1577,6 +1577,9 @@ mod closing_qualification;
 #[path = "media_grabber_windows_qualification.rs"]
 mod media_grabber_qualification;
 #[cfg(test)]
+#[path = "page_agent_windows_qualification.rs"]
+mod page_agent_qualification;
+#[cfg(test)]
 #[path = "peek_windows_qualification.rs"]
 mod peek_qualification;
 #[cfg(test)]

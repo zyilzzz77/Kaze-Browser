@@ -17,6 +17,7 @@ use zephium_core::ports::store::Store;
 use zephium_core::ports::store::{
     PagePermissionCatalogLoadOutcome, PagePermissionCatalogMutationOutcome,
 };
+use zephium_core::search::SearchAge;
 use zephium_core::split::Axis;
 use zephium_ipc::{BlockerStatusView, Projection, TabView};
 
@@ -65,6 +66,148 @@ pub struct WindowPage {
     pub storage_profile: ProfileId,
     pub url: String,
     pub title: String,
+}
+
+/// The space an outside agent may work in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentSpace {
+    /// The regular space the window shows, or the one behind private tabs.
+    Active,
+    /// Only this one, while it is a space of the profile in front.
+    Pinned(SpaceId),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentTab {
+    pub id: ItemId,
+    pub title: String,
+    /// The committed address, without any user name or password in it; none
+    /// for a New Tab.
+    pub url: Option<String>,
+    /// The tab its space has in front, whether or not that is on screen.
+    pub active: bool,
+    pub loading: bool,
+    /// The page was let go to save memory and loads again when used.
+    pub discarded: bool,
+}
+
+/// Which page a tab holds stays out of anything printed.
+impl fmt::Debug for AgentTab {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AgentTab")
+            .field("id", &self.id)
+            .field("blank", &self.url.is_none())
+            .field("active", &self.active)
+            .field("loading", &self.loading)
+            .field("discarded", &self.discarded)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentTabs {
+    pub space: SpaceId,
+    pub space_name: String,
+    /// In sidebar order: Essentials, pinned, then open tabs.
+    pub tabs: Vec<AgentTab>,
+}
+
+/// What an outside agent asks of the tabs in its space.
+#[derive(Clone, PartialEq, Eq)]
+pub enum AgentTabAct {
+    List,
+    Open {
+        url: String,
+        focus: bool,
+    },
+    /// Opens a new tab behind the others with what the person's search engine
+    /// finds. Words the browser never sends to one, such as a file's path,
+    /// and an engine that is not set up, are `Blocked`. An engine without a
+    /// parameter for the age of its results finds those of every age.
+    Search {
+        query: String,
+        since: Option<SearchAge>,
+    },
+    /// Opens an address behind the others only to read it: unless the person
+    /// looks at the tab, it leaves nothing in Recently Closed.
+    Visit(String),
+    Focus(ItemId),
+    Close(ItemId),
+    Navigate(ItemId, String),
+    Back(ItemId),
+    Forward(ItemId),
+    Reload(ItemId),
+    /// Has the page loaded and awake without showing it.
+    Ready(ItemId),
+}
+
+/// The addresses an agent opens and what it searches for stay out of anything printed.
+impl fmt::Debug for AgentTabAct {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, id) = match self {
+            Self::List => ("List", None),
+            Self::Open { .. } => ("Open", None),
+            Self::Search { .. } => ("Search", None),
+            Self::Visit(_) => ("Visit", None),
+            Self::Focus(id) => ("Focus", Some(id)),
+            Self::Close(id) => ("Close", Some(id)),
+            Self::Navigate(id, _) => ("Navigate", Some(id)),
+            Self::Back(id) => ("Back", Some(id)),
+            Self::Forward(id) => ("Forward", Some(id)),
+            Self::Reload(id) => ("Reload", Some(id)),
+            Self::Ready(id) => ("Ready", Some(id)),
+        };
+        match id {
+            Some(id) => write!(formatter, "{name}({id})"),
+            None => formatter.write_str(name),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentTabReply {
+    /// The space's tabs: the answer to a list, and to a close.
+    Tabs(AgentTabs),
+    Tab(AgentTabState),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentTabState {
+    pub tab: AgentTab,
+    /// The storage identity the tab's native page belongs to.
+    pub storage_profile: ProfileId,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    /// The page exists in the engine now.
+    pub live: bool,
+    /// The last page asked for did not load.
+    pub failed: bool,
+    /// Rises each time the tab shows another page or address, and each time
+    /// a load ends without one, its page gone included. A load asked for has
+    /// ended once this passed the value it was answered with and the tab is
+    /// not loading, or once the tab is neither live nor loading.
+    pub settled: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentTabRefusal {
+    /// The pinned space is gone, private, or another profile's.
+    NoSpace,
+    /// No such tab in this space, whatever it may be elsewhere.
+    NotFound,
+    /// Not an ordinary web page.
+    Blocked,
+    /// Private tabs are on screen and stay there.
+    PrivateShown,
+    /// A space keeps its last New Tab.
+    LastTab,
+    /// Too many pages are open, or this one is just being let go.
+    Busy,
+    /// Nothing to go back or forward to, or to reload.
+    NoHistory,
+    /// The browser is starting or closing, or the engine refused.
+    Unavailable,
 }
 
 /// Unique application-owned lifecycle authority for the agent browser.
@@ -949,6 +1092,13 @@ pub enum Command {
         focus: bool,
         done: TabCompletion,
     },
+    /// One request from an outside agent about the tabs of its space. The
+    /// shell decides on every one what the agent may reach.
+    AgentTabs {
+        space: AgentSpace,
+        act: AgentTabAct,
+        done: AgentTabCompletion,
+    },
     /// Hands the shell the anonymous origin prober, once, after startup.
     AttachFaviconProber(FaviconProberAttachment),
     /// Hands the shell the port anonymous readers learn the app's proxy
@@ -1197,6 +1347,31 @@ impl TabCompletion {
 impl fmt::Debug for TabCompletion {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("TabCompletion")
+    }
+}
+
+pub type AgentTabAnswer = Result<AgentTabReply, AgentTabRefusal>;
+
+#[derive(Clone)]
+pub struct AgentTabCompletion(Completion<AgentTabAnswer>);
+impl AgentTabCompletion {
+    pub fn new(done: impl FnOnce(AgentTabAnswer) + Send + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Some(Box::new(done)))))
+    }
+    pub fn finish(self, answer: AgentTabAnswer) {
+        let done = self
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(done) = done {
+            done(answer);
+        }
+    }
+}
+impl fmt::Debug for AgentTabCompletion {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AgentTabCompletion")
     }
 }
 

@@ -36,6 +36,8 @@
     loadPrismChrome,
   } from "$features/downloads";
   import { loadMediaPlayer } from "$features/media";
+  import { browserMcp } from "$domain/browser-mcp";
+  import { loadMcpAsks, loadMcpPanel, McpButton, mcpMenu } from "$features/browser-mcp";
   import { mediaPlayer } from "$domain/media-player";
   import { UpdateNotice } from "$features/updates";
   import { EssentialsRail } from "$features/essentials";
@@ -145,6 +147,10 @@
   }
   function openDownloadSettings() {
     handleNativeSection("settings.section.downloads");
+    void browserPage.open("settings");
+  }
+  function openMcpSettings() {
+    handleNativeSection("settings.section.mcp.server");
     void browserPage.open("settings");
   }
   function openSearchSettings() {
@@ -891,6 +897,9 @@
         <span class="top-drag-gap" aria-hidden="true"></span>
         <div class="toolbar-right">
           <div class="top-extensions" data-tauri-drag-region="false"><PinnedExtensions /></div>
+          {#if browserMcp.clients().length > 0}<div class="top-mcp" data-tauri-drag-region="false">
+              <McpButton />
+            </div>{/if}
           <div class="top-downloads" data-tauri-drag-region="false"><DownloadButton /></div>
           <div class="top-bookmarks" data-tauri-drag-region="false"><BookmarksMenuButton /></div>
           <div class="top-account" data-tauri-drag-region="false">
@@ -966,16 +975,21 @@
       {#snippet browserBody(compact, sidebarVisible)}
         {#if compact && (inWork || besideRail)}
           {#if !inWork && !(toolPage && !paneled)}<AddressField {compact} /><StoreInstallRail
-            /><DownloadButton />{/if}
+            /><DownloadButton /><McpButton />{/if}
           {#if paneled && IS_WINDOWS}
             {#if browserPage.currentPage() === "settings"}<ModeTabs compact standalone />{/if}
             <div class="rail-search"><SidebarSearch /></div>
           {:else if paneled}<ModeTabs compact standalone />{/if}
-        {:else if compact}<AddressField {compact} /><StoreInstallRail /><DownloadButton />
-        {:else}<div class="sidebar-head">
+        {:else if compact}<AddressField {compact} /><StoreInstallRail /><DownloadButton /><McpButton
+          />
+        {:else}<div
+            class="sidebar-head"
+            data-tight={(browserMcp.clients().length > 0 && sidebarWidth() < 270) || undefined}
+          >
             {#if !incognito && preferences.enabled("work")}<ModeTabs />{:else}<span
                 class="sidebar-head-spacer"
               ></span>{/if}
+            <McpButton compact />
             <DownloadButton compact />
             {#if !incognito}<BookmarksMenuButton compact />{/if}
           </div>{/if}
@@ -1184,6 +1198,11 @@
     </RecentDownloads>
   {/await}
 {/if}
+{#if mcpMenu.open}{#await loadMcpPanel() then { default: McpPanel }}<McpPanel
+      onsettings={openMcpSettings}
+    />{/await}{/if}
+{#if browserMcp.signingIn() || browserMcp.asks().length > 0}{#await loadMcpAsks() then { default: McpAsks }}<McpAsks
+    />{/await}{/if}
 {#if ClearSiteData}<ClearSiteData />{/if}
 
 <style>
@@ -1299,6 +1318,7 @@
     height: 106px;
   }
 
+  .top-mcp,
   .top-downloads,
   .top-bookmarks {
     display: flex;
@@ -1308,6 +1328,16 @@
 
   .sidebar-head-spacer {
     flex: 1;
+  }
+
+  /* With an agent's button in the row, the switch gives up its glyphs before
+     its words. */
+  .sidebar-head[data-tight] :global(.segment) {
+    padding-inline: 4px;
+  }
+
+  .sidebar-head[data-tight] :global(.segment svg) {
+    display: none;
   }
 
   /* One flex row, never a grid of fixed tracks: a track that may shrink to
@@ -1475,6 +1505,20 @@
   @media (width < 660px) {
     .top-modes,
     .top-bookmarks {
+      display: none;
+    }
+  }
+
+  /* An agent's button comes on top of what the row already holds. It must stay
+     in sight, so the bookmarks and then the mode switch make room for it. */
+  @media (width < 760px) {
+    .toolbar-right:has(.top-mcp) .top-bookmarks {
+      display: none;
+    }
+  }
+
+  @media (width < 680px) {
+    .top-toolbar:has(.top-mcp) .top-modes {
       display: none;
     }
   }

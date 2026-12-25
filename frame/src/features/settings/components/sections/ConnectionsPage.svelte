@@ -3,9 +3,12 @@
   import type { WorkServerDraftV1 } from "$shared/ipc/bindings";
   import { tabs } from "$domain/tabs";
   import { ConnectionsSession } from "$domain/connections";
+  import { preferences } from "$domain/preferences";
+  import { IS_WINDOWS } from "$shared/platform";
   import Button from "$shared/ui/Button";
   import Fold from "$shared/ui/Fold";
   import Icon from "$shared/ui/Icon";
+  import LazyView from "$shared/ui/LazyView";
   import SettingsGroup from "$shared/ui/SettingsGroup";
   import Plug01Icon from "@hugeicons/core-free-icons/Plug01Icon";
   import { PRESETS } from "../../lib/connections";
@@ -13,6 +16,8 @@
   import CliRow from "../connections/CliRow.svelte";
   import ServerEditor from "../connections/ServerEditor.svelte";
   import ServerRow from "../connections/ServerRow.svelte";
+
+  const loadBrowserMcpServer = () => import("../connections/BrowserMcpServer.svelte");
 
   const profile = $derived(tabs.profile());
   let session = $state.raw<ConnectionsSession | null>(null);
@@ -33,6 +38,8 @@
   const taken = $derived(servers.map((row) => row.server.id));
 
   const requested = $derived(highlighted());
+  /** A row of the browser's own server is found by itself, further up. */
+  const requestedService = $derived(requested?.startsWith("connection.") ? requested : null);
   const match = $derived.by(() => {
     if (!requested?.startsWith("connection.")) return;
     const key = requested.slice("connection.".length);
@@ -61,10 +68,25 @@
   }
 </script>
 
-{#if !profile || profile.kind === "incognito"}
-  <p class="connections-note" data-setting={requested}>{m.work_regular_profile()}</p>
+<!-- Outside what follows the profile's session, so nothing that reloads there
+     takes a half-typed port with it. -->
+{#if IS_WINDOWS}<LazyView
+    loader={loadBrowserMcpServer}
+    loadingLabel={m.surface_loading()}
+    failureLabel={m.surface_render_failed()}
+    retryLabel={m.surface_retry()}
+  >
+    {#snippet children(View)}<View />{/snippet}
+  </LazyView>{/if}
+
+{#if !preferences.aiEnabled()}
+  <!-- Without AI this page is here for the browser's own server alone. -->
+{:else if !profile || profile.kind === "incognito"}
+  <p class="connections-note" data-alone data-setting={requestedService}>
+    {m.work_regular_profile()}
+  </p>
 {:else if session?.unavailable}
-  <p class="connections-note" role="alert" data-setting={requested}>
+  <p class="connections-note" data-alone role="alert" data-setting={requestedService}>
     {m.connections_unavailable()}
   </p>
 {:else}
@@ -79,12 +101,12 @@
     {#if session}{#each servers as row (row.server.id)}<ServerRow
           {session}
           {row}
-          setting={row === match ? requested : null}
+          setting={row === match ? requestedService : null}
           {taken}
         />{/each}{/if}
     <div
       class="server-add"
-      data-setting={session?.servers && !match ? requested : null}
+      data-setting={session?.servers && !match ? requestedService : null}
       data-open={adding}
     >
       <div class="head">
@@ -137,7 +159,7 @@
     color: var(--color-danger);
   }
 
-  .connections-note:first-child {
+  .connections-note[data-alone] {
     margin: 0 16px;
     color: var(--color-muted);
   }

@@ -68,11 +68,13 @@ pub use work::{
 mod about;
 mod account;
 mod autofill;
+mod background_launch;
 #[cfg(feature = "adblock-qa")]
 mod blocker_bench;
 mod blocker_service;
 mod browser_credentials;
 mod browser_import;
+mod browser_mcp;
 mod clipboard;
 mod content_fullscreen;
 mod data_export;
@@ -650,6 +652,11 @@ impl UiStartupGate {
             }
             #[cfg(feature = "adblock-qa")]
             blocker_bench::window_shown();
+            // One that starts minimized is mapped when it is first restored.
+            #[cfg(target_os = "windows")]
+            if background_launch::is_waiting() {
+                return;
+            }
             on_main_window_mapped(window);
             #[cfg(feature = "work-development-traces")]
             startup_styles::after_show(window, &self.expected());
@@ -844,7 +851,7 @@ fn show_initialized_main_window(window: &WebviewWindow) -> Result<(), String> {
     {
         #[cfg(target_os = "windows")]
         {
-            window_frame::show(window)
+            background_launch::reveal(window).unwrap_or_else(|| window_frame::show(window))
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -1116,6 +1123,7 @@ impl ShutdownCoordinator {
         // Running Prism downloads stop at a checkpoint and resume next time.
         prism_downloads::shutdown();
         clipboard::shutdown();
+        browser_mcp::shutdown();
     }
 
     fn try_startup_admission(&self, admit: impl FnOnce() -> bool) -> bool {
@@ -2307,6 +2315,17 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             clipboard::clipboard_pin,
             clipboard::clipboard_delete,
             clipboard::clipboard_clear,
+            browser_mcp::commands::browser_mcp_status,
+            browser_mcp::commands::browser_mcp_setup,
+            browser_mcp::commands::browser_mcp_token,
+            browser_mcp::commands::browser_mcp_new_token,
+            browser_mcp::commands::browser_mcp_copy,
+            browser_mcp::commands::browser_mcp_disconnect,
+            browser_mcp::commands::browser_mcp_answer,
+            browser_mcp::commands::browser_mcp_apps,
+            browser_mcp::commands::browser_mcp_connect,
+            browser_mcp::commands::browser_mcp_revoke,
+            browser_mcp::commands::browser_mcp_pair,
             prism_downloads::prism_picker_tab,
             prism_downloads::prism_downloads_list,
             prism_downloads::prism_download_start,
@@ -2358,6 +2377,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             autofill::AutofillPromptChanged,
             autofill::AutofillSuggestionsChanged,
             clipboard::ClipboardChanged,
+            browser_mcp::BrowserMcpChanged,
             prism_downloads::PrismJobChanged,
             prism_downloads::PrismToolsChanged,
             prism_downloads::PrismMediaDetected,
@@ -7597,6 +7617,10 @@ fn finish_browser_setup(
     // in this window, and the browser replaces it there once it is
     // finished. The browser bundle carries none of it.
     let onboarding = onboarding_first(store.as_ref());
+    #[cfg(target_os = "windows")]
+    if onboarding {
+        background_launch::show_normally();
+    }
     let browser_url = privileged_app_url(app, &main_config.url)?;
     let app_url = if onboarding {
         onboarding_url(app)?
@@ -8111,6 +8135,7 @@ fn finish_browser_setup(
                 smooth_scroll::preference_changed(&emit_handle, key, value);
                 tab_fade::preference_changed(&emit_handle, key, value);
                 clipboard::preference_changed(key, value);
+                browser_mcp::preference_changed(key, value);
                 mini::peek_preference_changed(key, value);
                 if material::theme_changed(key, value) {
                     reinstall_native_materials(&emit_handle);
@@ -8164,6 +8189,8 @@ fn finish_browser_setup(
                 panel::raise(&main);
                 #[cfg(not(target_os = "macos"))]
                 {
+                    #[cfg(target_os = "windows")]
+                    background_launch::bring_up(&main);
                     let _ = main.unminimize();
                     let _ = main.show();
                     let _ = main.set_focus();
@@ -8483,6 +8510,9 @@ fn finish_browser_setup(
         engine.notify_runtime_restart_required();
     }
 
+    // Agents are let in only now that the shell answers.
+    browser_mcp::init(app, &shell, &engine, &store, &data_dir);
+
     let initial = platform::imp::content_size(&window).unwrap_or_else(|| inner_logical(&window));
     shell.dispatch(Command::SetWindowSize(initial));
     shell.dispatch(Command::SetWindowFocused(
@@ -8520,6 +8550,8 @@ fn finish_browser_setup(
                         if minimized {
                             return;
                         }
+                        #[cfg(target_os = "windows")]
+                        background_launch::restored(&resize_window);
                         let size = platform::imp::content_size(&resize_window)
                             .unwrap_or_else(|| inner_logical(&resize_window));
                         resize_shell.dispatch(Command::SetWindowSize(size));
@@ -8894,6 +8926,17 @@ fn finish_browser_setup(
     Ok(())
 }
 
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Runs this process as the bridge between an agent and the Zephium that is
+/// running, when it was started as one, and returns its exit code. Comes
+/// before [`run`], so that nothing of the browser starts in it.
+pub fn run_bridge() -> Option<i32> {
+    browser_mcp::run_stdio(|| context().config().identifier.clone())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if cfg!(all(unix, not(target_os = "macos"))) {
@@ -8906,7 +8949,12 @@ pub fn run() {
     blocker_bench::refuse_bad_arguments();
     install_async_runtime();
     APP_STARTED.get_or_init(std::time::Instant::now);
-    let context = tauri::generate_context!();
+    let context = context();
+    // Before the log, which the running Zephium writes to.
+    #[cfg(target_os = "windows")]
+    if !background_launch::admit(&context.config().identifier) {
+        std::process::exit(0);
+    }
     focus_alerts::claim_identity(&context.config().identifier);
     #[cfg(target_os = "windows")]
     default_browser::windows::claim(

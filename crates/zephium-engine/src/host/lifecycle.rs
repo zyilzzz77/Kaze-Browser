@@ -224,6 +224,7 @@ impl EngineHost {
         {
             self.discarded_scrolls.remove(&id);
             self.prepared_scrolls.remove(&id);
+            crate::platform::imp::page_agent::forget(id);
         }
         #[cfg(target_os = "macos")]
         {

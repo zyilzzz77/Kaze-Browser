@@ -65,6 +65,7 @@ impl Shell {
                 && tab.capture.is_none()
         }) && !self.residency.discard_protected_until.contains_key(&id)
             && !self.residency.discard_probes.contains_key(&id)
+            && !self.outside_agent_uses(id)
     }
 
     fn archive_tab(&mut self, id: ItemId, now: u64) {

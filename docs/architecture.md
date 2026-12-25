@@ -47,6 +47,7 @@ These groups locate work; they do not define a dependency graph.
 | Sidebar assistance and voice | `zephium-page-assist`, `zephium-voice`, desktop adapters |
 | Search map | `zephium-map` (pure logic, depends only on `zephium-core`), `zephium-public-fetch` (anonymous public reads and the public-address guard), `zephium-map-driver` (runs one search session over a results source and the anonymous reader, and projects it for the interface) |
 | External protocol integration | `zephium-mcp` |
+| Outside agents in live tabs | `zephium-browser-mcp`, `zephium-app/src/shell/outside_agent.rs`, `zephium-engine/src/page_agent.rs`, `desktop/src/browser_mcp/`; see [Browser MCP server](browser-mcp.md) |
 | Development and qualification | `xtask`, `scripts/`, `zephium-terra-macos-probe` |
 
 Read manifests and module headers before moving behavior across boundaries.
@@ -193,6 +194,15 @@ ownership. Page callbacks do not gain general filesystem or application access.
 Keep page-derived networking tied to the exact native profile/context.
 App-owned transport services, such as update acquisition, have separate origin
 and package policies; they are not a general page fetch API.
+
+The browser MCP server is a loopback listener that agents on the same computer
+connect to while the person has it switched on. It knows nothing of tabs: the
+shell decides on every call which Space and tabs an agent may reach, and the
+engine acts on a page only for the storage identity the shell named. The same
+program started with `--mcp-stdio` is only a bridge to that listener and leaves
+before the single-instance check, the log and any window. When an agent needs a
+Zephium that is closed, the bridge has Explorer start it with `--background`, which
+is an ordinary start whose window stays minimized until the person brings it up.
 
 Native changes need real host evidence for focus, callbacks, teardown, storage,
 and hostile-page behavior as applicable. Compilation and pure tests establish

@@ -97,12 +97,71 @@ pub const KEYS: &[&str] = &[
     "peek.external",
     "peek.remember",
     "peek.frame",
+    "mcp.enabled",
+    "mcp.port",
+    "mcp.space",
+    "mcp.allow-js",
+    "mcp.auto-start",
+    "mcp.devtools",
+    "mcp.devtools-sites",
 ];
 
 /// SmartScreen ships on. Only an explicit persisted false disables the
 /// Windows controller requirement; malformed or missing settings keep it on.
 pub fn smartscreen_required(value: Option<&str>) -> bool {
     value != Some("false")
+}
+
+/// The port outside agents connect to until the person picks another one.
+pub const MCP_PORT: u16 = 47831;
+
+/// A port the server may use, written the one way the browser writes it.
+/// Those below 1024 belong to the system's own services.
+pub fn mcp_port(value: &str) -> Option<u16> {
+    value
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port >= 1024 && value == port.to_string())
+}
+
+/// Sites whose network requests agents may see, beside this computer's own.
+pub const MAX_DEVTOOLS_SITES: usize = 50;
+
+/// A host as an address has it: lower case, no port and no wildcard. It stands
+/// for itself alone, not for the names under it.
+fn devtools_site(line: &str) -> bool {
+    line.len() <= 253
+        && !line.contains('*')
+        && url::Url::parse(&format!("https://{line}/")).is_ok_and(|url| {
+            url.host_str() == Some(line)
+                && url.port().is_none()
+                && url.username().is_empty()
+                && crate::navigation::outside_agent_may_see(&url)
+        })
+}
+
+/// One site on each line, each once.
+fn devtools_sites_allowed(value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    let mut known = std::collections::HashSet::new();
+    value
+        .split('\n')
+        .all(|line| devtools_site(line) && known.insert(line) && known.len() <= MAX_DEVTOOLS_SITES)
+}
+
+/// Whether agents may see the network requests of the page at `url`, with the
+/// stored list of `sites`. A list that is not well formed allows none.
+pub fn devtools_may_see(sites: &str, url: &url::Url) -> bool {
+    let Some(host) = url
+        .host_str()
+        .filter(|_| crate::navigation::outside_agent_may_see(url))
+    else {
+        return false;
+    };
+    matches!(host, "localhost" | "127.0.0.1")
+        || (devtools_sites_allowed(sites) && sites.split('\n').any(|site| site == host))
 }
 
 /// How strongly wheel scrolling is eased until the person chooses, in percent.
@@ -372,6 +431,13 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         // Which links open in a preview by themselves.
         "peek.trigger" => matches!(value, "smart" | "external" | "menu" | "off"),
         // Where the person put a preview, or nothing.
+        "mcp.port" => mcp_port(value).is_some(),
+        // The one Space outside agents may use: the one in front, or by id.
+        "mcp.space" => {
+            value == "active"
+                || crate::ids::SpaceId::parse(value).is_some_and(|id| value == id.to_string())
+        }
+        "mcp.devtools-sites" => devtools_sites_allowed(value),
         "peek.frame" => value.is_empty() || crate::layout::PeekFrame::parse(value).is_some(),
         "download-indicator.visibility" => matches!(value, "activity" | "always" | "off"),
         "download-indicator.completion" => matches!(value, "2" | "3" | "5" | "10" | "manual"),
@@ -426,6 +492,10 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "peek.logins"
         | "peek.external"
         | "peek.remember"
+        | "mcp.enabled"
+        | "mcp.allow-js"
+        | "mcp.auto-start"
+        | "mcp.devtools"
         | "focus.breaks" => {
             matches!(value, "true" | "false")
         }
@@ -472,6 +542,98 @@ mod tests {
             assert_eq!(smooth_scroll_intensity(Some(value)), 85);
         }
         assert_eq!(smooth_scroll_intensity(None), 85);
+    }
+
+    #[test]
+    fn outside_agents_get_a_plain_switch_one_port_and_one_space() {
+        for key in ["mcp.enabled", "mcp.port", "mcp.space"] {
+            assert!(KEYS.contains(&key));
+        }
+        for key in [
+            "mcp.enabled",
+            "mcp.allow-js",
+            "mcp.auto-start",
+            "mcp.devtools",
+        ] {
+            assert!(KEYS.contains(&key));
+            assert!(value_allowed(key, "true") && value_allowed(key, "false"));
+            for value in ["", "1", "TRUE", "on"] {
+                assert!(!value_allowed(key, value), "{key} {value}");
+            }
+        }
+        for value in ["1024", "47831", "65535"] {
+            assert!(value_allowed("mcp.port", value));
+            assert_eq!(mcp_port(value).unwrap().to_string(), value);
+        }
+        for value in [
+            "", "0", "80", "1023", "65536", "047831", "+47831", " 47831", "47831 ", "1e4",
+        ] {
+            assert!(!value_allowed("mcp.port", value), "{value:?}");
+        }
+        assert!(value_allowed("mcp.port", &MCP_PORT.to_string()));
+        let space = crate::ids::SpaceId::generate().to_string();
+        assert!(value_allowed("mcp.space", "active"));
+        assert!(value_allowed("mcp.space", &space));
+        for value in ["", "Active", "all", &space.to_lowercase(), &space[1..]] {
+            assert!(!value_allowed("mcp.space", value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn network_requests_are_seen_on_this_computer_and_on_listed_sites_alone() {
+        let key = "mcp.devtools-sites";
+        assert!(KEYS.contains(&key));
+        let sites = "staging.example.com\n192.168.1.5\n[fd00::1]\nxn--bcher-kva.example";
+        for value in ["", "intranet", sites] {
+            assert!(value_allowed(key, value), "{value:?}");
+        }
+        for value in [
+            "\n",
+            "a.example\n",
+            "a.example\na.example",
+            "a.example\r\nb.example",
+            "A.example",
+            " a.example",
+            "https://a.example",
+            "a.example/path",
+            "a.example:8080",
+            "a.example:443",
+            "me@a.example",
+            "*.example.com",
+            "*",
+            "tauri.localhost",
+            "b\u{fc}cher.example",
+        ] {
+            assert!(!value_allowed(key, value), "{value:?}");
+        }
+        let many = |count: usize| {
+            let sites: Vec<String> = (0..count).map(|n| format!("s{n}.example")).collect();
+            value_allowed(key, &sites.join("\n"))
+        };
+        assert!(many(MAX_DEVTOOLS_SITES) && !many(MAX_DEVTOOLS_SITES + 1));
+
+        let seen = |sites: &str, url: &str| devtools_may_see(sites, &url::Url::parse(url).unwrap());
+        for url in [
+            "http://localhost:5173/a",
+            "http://127.0.0.1:3000/",
+            "https://staging.example.com/a?b=c",
+            "http://staging.example.com:8080/",
+        ] {
+            assert!(seen(sites, url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "https://www.staging.example.com/",
+            "https://staging.example.com.evil.example/",
+            "http://localhost.evil.example/",
+            "http://tauri.localhost/",
+            "file:///C:/a",
+        ] {
+            assert!(!seen(sites, url), "{url}");
+        }
+        assert!(!seen("", "https://staging.example.com/"));
+        // A list changed by hand allows nothing until it is right again.
+        assert!(!seen("a.example\n*", "https://a.example/"));
     }
 
     #[test]

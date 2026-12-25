@@ -410,7 +410,7 @@ fn plain_path(directory: &str) -> PathBuf {
 }
 
 /// `destination` from an async command, off its thread.
-async fn destination_of(profile: ProfileId) -> Option<PathBuf> {
+pub(crate) async fn destination_of(profile: ProfileId) -> Option<PathBuf> {
     tauri::async_runtime::spawn_blocking(move || destination(profile))
         .await
         .ok()

@@ -97,7 +97,10 @@ const check = (id: string, outcome: WorkServerCheckV1["outcome"]): WorkServerChe
 });
 
 vi.mock("$domain/tabs", () => ({
-  tabs: { profile: () => ({ id: "00000000000000000000000001", kind: "regular" }) },
+  tabs: {
+    profile: () => ({ id: "00000000000000000000000001", kind: "default" }),
+    spaces: () => [],
+  },
 }));
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");

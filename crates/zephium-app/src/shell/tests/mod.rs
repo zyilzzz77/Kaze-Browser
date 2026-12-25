@@ -2786,6 +2786,7 @@ mod navigation_tests;
 mod notes;
 mod onboarding;
 mod operations;
+mod outside_agent;
 mod page_permissions;
 mod page_source;
 mod peek;

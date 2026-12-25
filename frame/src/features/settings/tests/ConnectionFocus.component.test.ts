@@ -15,12 +15,14 @@ function list(servers: WorkServerRowV1[] = []): WorkConnectionsResponseV1 {
 }
 
 vi.mock("$domain/tabs", () => ({
-  tabs: { profile: () => ({ id: profile, kind: "regular" }) },
+  tabs: { profile: () => ({ id: profile, kind: "default" }), spaces: () => [] },
 }));
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   const { accountFixture } = await import("$shared/testing/account");
+  const { mcpApp } = await import("$shared/testing/browser-mcp");
   return mockBindings({
+    browserMcpApps: async () => [mcpApp()],
     workConnections: vi.fn(async () => list()),
     accountGet: async () => ({ account: accountFixture(), fault: null, retry_after: null }),
   });

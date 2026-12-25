@@ -2,6 +2,7 @@ import "$styles/global.css";
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "vitest-browser-svelte";
 import { page } from "vitest/browser";
+import { IS_WINDOWS } from "$shared/platform";
 import { preferences } from "$domain/preferences";
 import * as settings from "../lib/settings-state.svelte";
 import SettingsLookStage from "./SettingsLookStage.svelte";
@@ -66,7 +67,15 @@ test("turning AI off in Features asks first, and Settings keeps only the Work pa
   await page.getByRole("button", { name: "Turn Off" }).click();
   await expect.element(toggle).toHaveAttribute("aria-checked", "false");
   expect(native.writes).toEqual([["ai.enabled", "false"]]);
-  for (const name of ["Models", "Skills", "Memory", "Site access", "Connections"])
+  // Connections stays on Windows: other apps use the browser through it.
+  const left = [
+    "Models",
+    "Skills",
+    "Memory",
+    "Site access",
+    ...(IS_WINDOWS ? [] : ["Connections"]),
+  ];
+  for (const name of left)
     await expect.element(nav().getByRole("button", { name, exact: true })).not.toBeInTheDocument();
   await expect.element(nav().getByRole("button", { name: "Work", exact: true })).toBeVisible();
   await expect

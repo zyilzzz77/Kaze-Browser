@@ -66,6 +66,25 @@ impl SearchEngine {
         navigation::is_allowed(&url).then_some(url)
     }
 
+    /// Has `search`, an address of this engine's, find only what is newer than
+    /// `age`. False for an engine that documents no such parameter.
+    pub fn limit_age(self, search: &mut Url, age: SearchAge) -> bool {
+        let key = match self {
+            // As its own advanced search page writes it.
+            Self::Google => "as_qdr",
+            Self::DuckDuckGo => "df",
+            Self::Bing | Self::Brave | Self::Custom => return false,
+        };
+        let age = match age {
+            SearchAge::Day => "d",
+            SearchAge::Week => "w",
+            SearchAge::Month => "m",
+            SearchAge::Year => "y",
+        };
+        search.query_pairs_mut().append_pair(key, age);
+        true
+    }
+
     /// The engine's own suggestion endpoint, which answers in the OpenSearch
     /// JSON form browsers read (`["query", ["suggestion", ...]]`). A custom
     /// engine names none.
@@ -121,6 +140,15 @@ impl SearchEngine {
             navigation::classify(input)
         }
     }
+}
+
+/// How old a result may be at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchAge {
+    Day,
+    Week,
+    Month,
+    Year,
 }
 
 pub fn valid_template(template: &str) -> bool {

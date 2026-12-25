@@ -1,4 +1,7 @@
-use url::Url;
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicU16, Ordering};
+
+use url::{Host, Url};
 
 const SEARCH_BASE: &str = "https://duckduckgo.com/";
 /// Bounded page-navigation budget shared by native adapters. Long identity
@@ -274,6 +277,60 @@ pub fn is_allowed(url: &Url) -> bool {
         && url.host_str().is_some_and(|host| !is_reserved_host(host))
 }
 
+/// Whether an outside agent, such as a coding tool on this computer, may read
+/// or drive the page at `url`: an ordinary web page, a developer's own
+/// `localhost` included, and never one of the hosts the browser serves itself.
+/// Wider than [`is_allowed`] only in that an address holding a user name is
+/// still a page; it must not be shown with one.
+pub fn outside_agent_may_see(url: &Url) -> bool {
+    agent_may_see(url, OWN_SERVER_PORT.load(Ordering::Acquire))
+}
+
+/// Where the browser's own server for outside agents listens, or 0.
+static OWN_SERVER_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// Keeps outside agents away from the browser's own server on this computer:
+/// an app signs in there with a code meant for the person alone. 0 for none.
+pub fn set_own_server_port(port: u16) {
+    OWN_SERVER_PORT.store(port, Ordering::Release);
+}
+
+fn agent_may_see(url: &Url, own_port: u16) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|host| !is_internal_host(host))
+        && (own_port == 0
+            || url.port_or_known_default() != Some(own_port)
+            || !is_this_computer(url))
+}
+
+/// Every address that leads to a server on 127.0.0.1. The parser has already
+/// brought numbers such as `0x7f.1` into their usual form.
+fn is_this_computer(url: &Url) -> bool {
+    let is_local = |ip: Ipv4Addr| ip.is_loopback() || ip.is_unspecified();
+    match url.host() {
+        Some(Host::Ipv4(ip)) => is_local(ip),
+        Some(Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(is_local)
+        }
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
+/// The pseudo-hosts native schemes answer on, such as `zephium-media.localhost`
+/// on Windows. A new scheme of the browser's own needs no entry here.
+fn is_internal_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    is_reserved_host(&host)
+        || host.strip_suffix(".localhost").is_some_and(|name| {
+            name.split('.')
+                .any(|label| label.starts_with("zephium") || matches!(label, "tauri" | "ipc"))
+        })
+}
+
 /// Gate for page-initiated navigations (the engine hands us a resolved URL).
 pub fn is_allowed_str(url: &str) -> bool {
     Url::parse(url).map(|u| is_allowed(&u)).unwrap_or(false)
@@ -544,6 +601,86 @@ fn looks_like_host(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{app_link_outcome, AppLinkOutcome};
+
+    #[test]
+    fn an_outside_agent_sees_web_pages_and_never_the_browsers_own_hosts() {
+        for seen in [
+            "https://example.com/",
+            "http://localhost:5173/app",
+            "http://127.0.0.1:8080/",
+            "http://app.localhost/",
+            "https://zephium.example/",
+            "https://tauri.localhost.example/",
+            "https://person@example.com/",
+        ] {
+            assert!(outside_agent_may_see(&Url::parse(seen).unwrap()), "{seen}");
+        }
+        for hidden in [
+            "about:blank",
+            "file:///C:/secret.txt",
+            "data:text/html,x",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html",
+            "http://tauri.localhost/index.html",
+            "https://TAURI.localhost./",
+            "http://ipc.localhost/",
+            "http://asset.localhost/",
+            "http://zephium-media.localhost/a",
+            "http://zephium-preview.localhost:8080/",
+            "http://zephium-onboarding.localhost/onboarding.html",
+            "http://zephium-later.localhost/",
+            "http://a.zephium-media.localhost/",
+        ] {
+            assert!(
+                !outside_agent_may_see(&Url::parse(hidden).unwrap()),
+                "{hidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_outside_agent_never_sees_the_browsers_own_server() {
+        let own = 47831;
+        let sees = |address: &str, own| agent_may_see(&Url::parse(address).unwrap(), own);
+        for host in [
+            "127.0.0.1",
+            "127.1.2.3",
+            "0.0.0.0",
+            "0",
+            "127.1",
+            "0x7f.0.0.1",
+            "2130706433",
+            "localhost",
+            "LOCALHOST.",
+            "a.localhost",
+            "a.b.LocalHost.",
+            "[::1]",
+            "[::]",
+            "[::ffff:127.0.0.1]",
+            "[::ffff:7f00:1]",
+            "[::ffff:0.0.0.0]",
+            "person:secret@127.0.0.1",
+        ] {
+            for scheme in ["http", "https"] {
+                let address = format!("{scheme}://{host}:{own}/authorize?client_id=a");
+                assert!(!sees(&address, own), "{address}");
+                // The port of a developer's own server, and no server at all.
+                assert!(sees(&address, own + 1), "{address}");
+                assert!(sees(&address, 0), "{address}");
+            }
+        }
+        for other in [
+            "http://127.0.0.1:19223/",
+            "http://localhost/",
+            "http://192.168.1.2:47831/",
+            "http://example.com:47831/",
+            "http://localhost.example.com:47831/",
+            "http://[2001:db8::1]:47831/",
+        ] {
+            assert!(sees(other, own), "{other}");
+        }
+        // Also where the address does not name the port.
+        assert!(!sees("https://localhost/", 443));
+    }
 
     #[test]
     fn bare_file_names_and_abbreviated_numeric_hosts_search_without_network_navigation() {

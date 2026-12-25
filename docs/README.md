@@ -45,6 +45,7 @@ controls product intent.
   [evidence](work.md#results-and-evidence),
   [review](work.md#confirmation-and-human-decisions).
 - [Evidence tooling](../eval/agentic-browsing/README.md): committed qualification manifests and the probes that produce them.
+- [Browser MCP server](browser-mcp.md): letting the person's own coding agents work in live tabs, and its limits.
 
 ## Extensions
 

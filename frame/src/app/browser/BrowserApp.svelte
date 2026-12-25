@@ -9,7 +9,7 @@
   import * as sidebar from "$session/sidebar-mode.svelte";
   import { Dividers } from "$features/split";
   import { commands } from "$shared/ipc/bindings";
-  import { IS_MAC } from "$shared/platform";
+  import { IS_MAC, IS_WINDOWS } from "$shared/platform";
   import { blocker } from "$domain/blocker";
   import { extensions } from "$domain/extensions";
   import { favicons } from "$domain/favicons";
@@ -18,6 +18,7 @@
   import { pagePermissions } from "$domain/permissions";
   import { runtime } from "$domain/runtime";
   import { mediaPlayer } from "$domain/media-player";
+  import { browserMcp } from "$domain/browser-mcp";
   import { updates } from "$domain/updates";
   import { focus } from "$domain/time";
   import { tabs } from "$domain/tabs";
@@ -98,6 +99,12 @@
     });
   });
 
+  // Nothing is asked of the browser's MCP server until it is on.
+  $effect(() => {
+    const on = preferences.value("mcp.enabled") === "true";
+    if (IS_WINDOWS) untrack(() => browserMcp.follow(on));
+  });
+
   // A prompt in the sidebar leaves the page and chrome usable; only the
   // sheet, shown without that column, holds the window.
   let pagePermissionSheet = $derived(
@@ -174,6 +181,7 @@
     const runtimeReady = runtime.init();
     // Native offers the player with the same bootstrap that supplies tabs.
     void mediaPlayer.init();
+    if (IS_WINDOWS) void browserMcp.init();
     void focus.init();
     void updates.init();
     void updateNotices.init();
@@ -244,6 +252,7 @@
       blocker.dispose();
       runtime.dispose();
       mediaPlayer.dispose();
+      browserMcp.dispose();
       updates.dispose();
       updateNotices.dispose();
       focus.dispose();

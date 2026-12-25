@@ -167,7 +167,9 @@ const allSections = [
     id: "mcp",
     group: "work",
     title: m.section_mcp,
-    description: m.section_mcp_description,
+    // Without AI only the browser's own server is left on it.
+    description: () =>
+      preferences.aiEnabled() ? m.section_mcp_description() : m.section_mcp_server_description(),
     icon: Plug01Icon,
   },
   {
@@ -218,7 +220,9 @@ const featureSections: Partial<Record<SettingsSection, () => boolean>> = {
   skills: preferences.aiEnabled,
   memory: preferences.aiEnabled,
   sites: preferences.aiEnabled,
-  mcp: preferences.aiEnabled,
+  // The browser's own server needs no AI here, and has to be in reach to be
+  // turned on and to shut an app out.
+  mcp: () => IS_WINDOWS || preferences.aiEnabled(),
 };
 export const shownSections = () =>
   sections.filter((section) => featureSections[section.id]?.() ?? true);

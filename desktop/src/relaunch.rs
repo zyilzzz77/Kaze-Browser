@@ -52,7 +52,8 @@ pub(crate) fn finish_after_cleanup(app: &tauri::AppHandle, cleanup_succeeded: bo
         let env = app.env();
         if let Err(error) = tauri::process::current_binary(&env).and_then(|path| {
             std::process::Command::new(path)
-                .args(env.args_os.iter().skip(1))
+                // Whatever this start was, the person is here now.
+                .args(kept_arguments(&env.args_os))
                 .spawn()
         }) {
             write_diagnostic(format_args!(
@@ -60,6 +61,16 @@ pub(crate) fn finish_after_cleanup(app: &tauri::AppHandle, cleanup_succeeded: bo
             ));
         }
     }
+}
+
+/// This start's own arguments without the program's name, and without the one
+/// that would keep the window out of sight.
+#[cfg(any(target_os = "windows", test))]
+fn kept_arguments(arguments: &[std::ffi::OsString]) -> impl Iterator<Item = &std::ffi::OsString> {
+    arguments
+        .iter()
+        .skip(1)
+        .filter(|argument| *argument != background_launch::FLAG)
 }
 
 fn closed_cleanly(app: &tauri::AppHandle) -> bool {
@@ -79,6 +90,19 @@ mod tests {
         AFTER_EXIT.store(true, Ordering::Release);
         exit_refused();
         assert!(!AFTER_EXIT.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_restart_is_never_in_the_background() {
+        let kept = |arguments: &[&str]| {
+            let arguments: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
+            kept_arguments(&arguments).cloned().collect::<Vec<_>>()
+        };
+        assert!(kept(&["zephium.exe", "--background"]).is_empty());
+        assert_eq!(
+            kept(&["--background", "https://example.com/"]),
+            ["https://example.com/"]
+        );
     }
 
     #[test]

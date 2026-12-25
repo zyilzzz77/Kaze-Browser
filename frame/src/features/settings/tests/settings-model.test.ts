@@ -107,36 +107,53 @@ it("finds the page zoom options", async () => {
   }
 });
 
-it("takes each feature's pages out of navigation and search while its switch is off", async () => {
-  const off = new Set<string>();
-  vi.resetModules();
-  vi.doMock("$domain/preferences", async (actual) => {
-    const real = (await actual()) as typeof import("$domain/preferences");
-    return {
-      preferences: {
-        ...real.preferences,
-        aiEnabled: () => !off.has("ai"),
-        enabled: (feature: string) => !off.has(feature),
-      },
-    };
-  });
-  const { shownSections, searchSettings, searchSections } = await import("../lib/settings-model");
-  const shown = () => shownSections().map((section) => section.id);
-  expect(shown()).toEqual(expect.arrayContaining(["work", "ai", "focus", "features"]));
-  off.add("ai");
-  const gone = new Set(["ai", "skills", "memory", "sites", "mcp"]);
-  expect(shown().filter((id) => gone.has(id))).toEqual([]);
-  expect(shown()).toContain("work");
-  for (const query of ["models", "skills", "memory", "site access", "MCP", "API key", "dictation"])
-    expect(searchSettings(query).some((result) => gone.has(result.section))).toBe(false);
-  expect(searchSections("models").some((section) => gone.has(section.id))).toBe(false);
-  off.add("work");
-  off.add("time");
-  expect(shown()).not.toContain("work");
-  expect(shown()).not.toContain("focus");
-  expect(searchSettings("AI").map((result) => result.target)).toContain("ai.enabled");
-  vi.doUnmock("$domain/preferences");
-});
+it.each([false, true])(
+  "takes each feature's pages out of navigation and search while its switch is off (Windows: %s)",
+  async (windows) => {
+    const off = new Set<string>();
+    vi.resetModules();
+    vi.doMock("$shared/platform", () => ({ IS_WINDOWS: windows, IS_MAC: !windows }));
+    vi.doMock("$domain/preferences", async (actual) => {
+      const real = (await actual()) as typeof import("$domain/preferences");
+      return {
+        preferences: {
+          ...real.preferences,
+          aiEnabled: () => !off.has("ai"),
+          enabled: (feature: string) => !off.has(feature),
+        },
+      };
+    });
+    const { shownSections, searchSettings, searchSections } = await import("../lib/settings-model");
+    const shown = () => shownSections().map((section) => section.id);
+    expect(shown()).toEqual(expect.arrayContaining(["work", "ai", "focus", "features"]));
+    off.add("ai");
+    const gone = new Set(["ai", "skills", "memory", "sites"]);
+    // On Windows the browser's own server is on it, which needs no AI.
+    if (!windows) gone.add("mcp");
+    expect(shown().filter((id) => gone.has(id))).toEqual([]);
+    expect(shown()).toContain("work");
+    expect(shown().includes("mcp")).toBe(windows);
+    for (const query of [
+      "models",
+      "skills",
+      "memory",
+      "site access",
+      "MCP",
+      "API key",
+      "dictation",
+    ])
+      expect(searchSettings(query).some((result) => gone.has(result.section))).toBe(false);
+    expect(searchSections("models").some((section) => gone.has(section.id))).toBe(false);
+    off.add("work");
+    off.add("time");
+    expect(shown()).not.toContain("work");
+    expect(shown()).not.toContain("focus");
+    expect(searchSettings("AI").map((result) => result.target)).toContain("ai.enabled");
+    vi.doUnmock("$domain/preferences");
+    vi.doUnmock("$shared/platform");
+    vi.resetModules();
+  },
+);
 
 it("offers SmartScreen search results only on Windows", async () => {
   for (const windows of [false, true]) {

@@ -43,6 +43,7 @@ mod audio;
 pub use audio::{install_audio_observer, AudioObserver};
 mod automatic_pip;
 pub(crate) mod link_presses;
+pub(crate) mod page_agent;
 mod page_script;
 pub(crate) mod page_shot;
 pub(crate) mod player_notes;

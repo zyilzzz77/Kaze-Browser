@@ -99,6 +99,9 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         };
     }
+    if let Some(code) = zephium_desktop_lib::run_bridge() {
+        std::process::exit(code);
+    }
     zephium_desktop_lib::run();
     std::process::ExitCode::SUCCESS
 }

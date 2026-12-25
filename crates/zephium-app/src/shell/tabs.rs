@@ -218,7 +218,7 @@ impl TabPreferences {
     }
 }
 
-struct KeptSlot {
+pub(super) struct KeptSlot {
     placement: Placement,
     url: url::Url,
     title: String,
@@ -300,6 +300,7 @@ impl Shell {
             opener.activate_when_presentable = false;
         }
         self.end_content_fullscreen_unless(id);
+        self.outside_agent.seen(id);
         let Some(win) = self.windows.focused_mut() else {
             return Vec::new();
         };
@@ -441,7 +442,7 @@ impl Shell {
     }
 
     /// Where an Essential sits, so closing it can leave it there unloaded.
-    fn kept_slot(&self, id: ItemId) -> Option<KeptSlot> {
+    pub(super) fn kept_slot(&self, id: ItemId) -> Option<KeptSlot> {
         let item = self.items.get(id)?;
         let tab = item.tab()?;
         if item.parent.is_some()
@@ -462,7 +463,7 @@ impl Shell {
 
     /// A new id, not the closed one: the closed view's native teardown may
     /// still be in flight, and an id is never reused across views.
-    fn restore_kept_slot(&mut self, kept: KeptSlot) {
+    pub(super) fn restore_kept_slot(&mut self, kept: KeptSlot) {
         for _ in 0..8 {
             let id = ItemId::generate();
             if self
@@ -693,12 +694,15 @@ impl Shell {
 
     /// What a closed tab leaves in Recently Closed. None for what is never
     /// reopened from there: a private tab, an Essential, a page without an
-    /// address.
+    /// address, or one an agent opened for itself that nobody looked at.
     pub(super) fn closed_record(
         &self,
         id: ItemId,
         now: Option<u64>,
     ) -> Option<zephium_core::session::PersistedClosedTab> {
+        if self.outside_agent.is_unseen_errand(id) {
+            return None;
+        }
         let item = self.items.get(id)?;
         let Placement::Space { space, section } = item.placement else {
             return None;

@@ -802,6 +802,29 @@ mod tests {
 
     #[test]
     #[ignore = "borrows the desktop's clipboard"]
+    fn a_secret_text_is_marked_for_every_history_to_leave_out() {
+        let _borrowed = Borrowed::take();
+        assert!(crate::clipboard::put_secret_text("zph_mcp_test"));
+        let clipboard = Open::new(None).ok().unwrap();
+        assert!(excluded(&clipboard));
+        for (name, value) in [
+            (
+                w!("ExcludeClipboardContentFromMonitorProcessing"),
+                &[1_u8][..],
+            ),
+            (w!("CanIncludeInClipboardHistory"), &[0; 4]),
+            (w!("CanUploadToCloudClipboard"), &[0; 4]),
+        ] {
+            let mark = clipboard.bytes(registered(name), 64).ok().unwrap();
+            assert!(mark.starts_with(value));
+        }
+        let kept = clipboard.bytes(CF_UNICODETEXT, 1_024).ok().unwrap();
+        assert_eq!(text_of(&kept).ok().as_deref(), Some("zph_mcp_test"));
+        assert!(available(own_mark()));
+    }
+
+    #[test]
+    #[ignore = "borrows the desktop's clipboard"]
     fn native_windows_clipboard_is_heard_judged_and_written() {
         let _borrowed = Borrowed::take();
         let (heard, changes) = mpsc::channel();

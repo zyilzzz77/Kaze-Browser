@@ -204,6 +204,18 @@ pub(crate) fn shutdown() {
     }
 }
 
+/// Copies a text no clipboard history may keep, this one and Windows' own
+/// included, such as one that holds an access token.
+pub(crate) fn put_secret_text(text: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    return windows::write(&windows::Content::Text(text), true).is_ok();
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = text;
+        false
+    }
+}
+
 /// `clipboard/<file>` of the media protocol, from the main chrome only.
 pub(crate) fn serve(file: &str) -> Option<Vec<u8>> {
     SERVICE.get()?.history.picture(file)

@@ -427,6 +427,46 @@ pub(crate) fn show(window: &WebviewWindow) -> Result<(), String> {
     window.show().map_err(|error| error.to_string())
 }
 
+/// Shows the window as a button in the taskbar only, without taking the focus
+/// from whatever the person is doing. Its frame, and whether it was maximized,
+/// wait for [`show_restored`].
+#[cfg(target_os = "windows")]
+pub(crate) fn show_minimized(window: &WebviewWindow) -> Result<(), String> {
+    let maximized = window.try_state::<FrameOwner>().is_some_and(|owner| {
+        owner
+            .maximize_on_reveal
+            .load(std::sync::atomic::Ordering::Acquire)
+    });
+    native::show_minimized(window, maximized)
+}
+
+/// Brings a window from the taskbar back past the windowing library, which
+/// would hide one that it never showed itself.
+#[cfg(target_os = "windows")]
+pub(crate) fn restore_native(window: &WebviewWindow) {
+    native::restore(window);
+}
+
+/// [`show`] for a window that Windows has just restored. It is on screen
+/// already, and maximizing it first, as [`show`] does, would hide it again.
+#[cfg(target_os = "windows")]
+pub(crate) fn show_restored(window: &WebviewWindow) -> Result<(), String> {
+    let maximize = window.try_state::<FrameOwner>().is_some_and(|owner| {
+        owner
+            .maximize_on_reveal
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+    });
+    window.show().map_err(|error| error.to_string())?;
+    if maximize {
+        if let Err(error) = window.maximize() {
+            crate::write_diagnostic(format_args!(
+                "window: maximization unavailable; keeping normal frame: {error}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
