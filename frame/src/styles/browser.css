@@ -1053,7 +1053,8 @@
 }
 
 /* What is left of the gutter is a hairline, as native leaves a page beside a
-   hidden column (HIDDEN_PAGE_GUTTER in zephium-core's layout). */
+   hidden column (HIDDEN_PAGE_GUTTER in zephium-core's layout). The card a hidden column comes
+   out as begins there too. */
 .shell[data-layout="sidebar"]:has(> .browser-sidebar:is([data-hidden], [data-leaving])) {
-  padding-inline-start: 2px;
+  padding-inline-start: var(--hidden-page-gutter);
 }

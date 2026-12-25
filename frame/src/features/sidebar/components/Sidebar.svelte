@@ -757,10 +757,11 @@
   .browser-sidebar[data-hidden] {
     position: absolute;
     inset-block: 8px;
-    inset-inline-start: 8px;
+    inset-inline-start: var(--hidden-page-gutter);
     z-index: 30;
 
-    /* The window's own gutter stands round the column when it is in view;
+    /* It begins where the page beneath it does, or the page would show beside
+       it. The window's own gutter stands round the column when it is in view;
        out over the page, the card keeps that room inside its edge. */
     box-sizing: content-box;
     padding-inline: 8px;

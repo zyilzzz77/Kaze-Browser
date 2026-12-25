@@ -1,3 +1,5 @@
+import "$styles/global.css";
+import "$styles/browser.css";
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render } from "vitest-browser-svelte";
 import * as sidebar from "$session/sidebar-mode.svelte";
@@ -59,4 +61,12 @@ test("what holds the card still holds it, and it goes when that lets go", async 
   release();
   await vi.advanceTimersByTimeAsync(2000);
   expect(aside.dataset.peek).toBeUndefined();
+});
+
+test("the card begins at the page's own edge, with its other insets kept", async () => {
+  const aside = await cardOut();
+  const style = getComputedStyle(aside);
+  expect(style.left).toBe("2px");
+  expect([style.top, style.bottom]).toEqual(["8px", "8px"]);
+  expect([style.paddingLeft, style.paddingRight]).toEqual(["8px", "8px"]);
 });

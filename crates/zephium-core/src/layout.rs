@@ -26,11 +26,14 @@ pub struct Metrics {
     pub bookmarks_bar: bool,
 }
 
+/// The gutter the window keeps round the column and the page.
+pub const WINDOW_GUTTER: f64 = 8.0;
+
 impl Default for Metrics {
     fn default() -> Self {
         Self {
             sidebar_width: 240.0,
-            padding: 8.0,
+            padding: WINDOW_GUTTER,
             gap: 6.0,
             caption: 0.0,
             sidebar_hidden: false,
@@ -166,29 +169,42 @@ pub fn top_bar_url_rect(window: Size, m: Metrics) -> Rect {
 /// it casts over the page while it is shown is not cut off.
 pub const HIDDEN_SHADOW_REACH: f64 = 64.0;
 
-/// The gap a hidden sidebar's card keeps from the window's left, top and
-/// bottom, and the padding it keeps inside its own edge.
+/// The gap a hidden sidebar's card keeps from the window's top and bottom,
+/// and the padding it keeps inside its own edge.
 pub const HIDDEN_CARD_INSET: f64 = 8.0;
 
 /// What is left of the gutter at the window's left once the sidebar is
 /// hidden: a hairline, so the page runs on to the edge it comes out from.
 pub const HIDDEN_PAGE_GUTTER: f64 = 2.0;
 
+/// Where a hidden sidebar's card begins: exactly where the page beneath does,
+/// or the page would show in the strip between the window's edge and the card.
+pub const HIDDEN_CARD_INLINE_START: f64 = HIDDEN_PAGE_GUTTER;
+
+/// Where the card round a column of `sidebar_width` ends. What asks whether
+/// the pointer is on the card asks this, so it is never taken as wider than
+/// it is drawn.
+pub fn hidden_card_end(sidebar_width: f64) -> f64 {
+    HIDDEN_CARD_INLINE_START + sidebar_width + 2.0 * HIDDEN_CARD_INSET
+}
+
 /// How far from the window's left the card ends, given the width of the
 /// chrome a hidden sidebar keeps beneath the page: the column and its
 /// gutter, the shadow's reach, and the card's padding beyond the column.
 pub fn hidden_card_edge(chrome_width: f64) -> f64 {
-    (chrome_width - HIDDEN_SHADOW_REACH + 2.0 * HIDDEN_CARD_INSET).max(0.0)
+    let column = chrome_width - WINDOW_GUTTER - HIDDEN_SHADOW_REACH;
+    hidden_card_end(column).max(0.0)
 }
 
 /// Where a hidden sidebar's card stands while it is over the page: the column
-/// with the inset all round it, as the frame draws it.
+/// with the card's padding, flush with the page's left edge, as the frame
+/// draws it.
 pub fn hidden_card(window: Size, m: Metrics) -> Rect {
-    let inset = HIDDEN_CARD_INSET;
+    let (start, inset) = (HIDDEN_CARD_INLINE_START, HIDDEN_CARD_INSET);
     Rect::new(
+        start,
         inset,
-        inset,
-        (m.sidebar_width + 2.0 * inset).min((window.width - inset).max(0.0)),
+        (hidden_card_end(m.sidebar_width) - start).min((window.width - start).max(0.0)),
         (window.height - 2.0 * inset).max(0.0),
     )
 }
@@ -550,11 +566,11 @@ mod tests {
     fn the_hidden_card_is_the_column_with_its_inset_and_stays_in_the_window() {
         assert_eq!(
             hidden_card(Size::new(1200.0, 800.0), M),
-            Rect::new(8.0, 8.0, 256.0, 784.0)
+            Rect::new(2.0, 8.0, 256.0, 784.0)
         );
         assert_eq!(
             hidden_card(Size::new(200.0, 100.0), M),
-            Rect::new(8.0, 8.0, 192.0, 84.0)
+            Rect::new(2.0, 8.0, 198.0, 84.0)
         );
         // The chrome beneath a hidden 240 column is 8 + 240 + reach wide.
         let chrome = compute(
@@ -570,7 +586,31 @@ mod tests {
         let card = hidden_card(Size::new(1200.0, 800.0), M);
         assert_eq!(hidden_card_edge(chrome.width), card.x + card.width);
         let tiny = hidden_card(Size::new(4.0, 4.0), M);
-        assert_eq!((tiny.width, tiny.height), (0.0, 0.0));
+        assert_eq!((tiny.width, tiny.height), (2.0, 0.0));
+    }
+
+    #[test]
+    fn a_hidden_card_begins_where_the_page_beneath_it_does_at_every_scale() {
+        for sidebar_width in [MIN_SIDEBAR_WIDTH, 240.0, 301.0, MAX_SIDEBAR_WIDTH] {
+            let m = Metrics {
+                sidebar_hidden: true,
+                sidebar_width,
+                ..Metrics::default()
+            };
+            let window = Size::new(1200.0, 800.0);
+            let l = compute(window, Mode::Sidebar, m, true);
+            let page = l.content.unwrap();
+            let card = hidden_card(window, m);
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let pixel = |at: f64| (at * scale).round() as i32;
+                assert_eq!(pixel(card.x), pixel(page.x), "left at {scale}");
+                assert_eq!(pixel(card.y), pixel(page.y), "top at {scale}");
+            }
+            assert_eq!(card.x, HIDDEN_PAGE_GUTTER);
+            // The caption controls and the pointer both go by the edge drawn.
+            assert_eq!(hidden_card_edge(l.chrome.width), card.x + card.width);
+            assert_eq!(hidden_card_end(sidebar_width), card.x + card.width);
+        }
     }
 
     #[test]

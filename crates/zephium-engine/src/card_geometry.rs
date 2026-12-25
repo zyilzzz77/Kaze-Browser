@@ -51,6 +51,28 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_card_is_cut_flush_with_the_page_beneath_it_at_every_scale() {
+        use zephium_core::geometry::Size;
+        use zephium_core::layout::{compute, hidden_card, Metrics, Mode};
+        let window = Size::new(1200.0, 800.0);
+        let metrics = Metrics {
+            sidebar_hidden: true,
+            ..Metrics::default()
+        };
+        let page = compute(window, Mode::Sidebar, metrics, true)
+            .content
+            .unwrap();
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let pixel = |at: f64| (at * scale).round() as i32;
+            let client = (pixel(window.width), pixel(window.height));
+            let (x, y, _, height) =
+                card_pixels(hidden_card(window, metrics), client, scale).unwrap();
+            assert_eq!((x, y), (pixel(page.x), pixel(page.y)), "at {scale}");
+            assert_eq!(y + height, pixel(page.y + page.height), "at {scale}");
+        }
+    }
+
+    #[test]
     fn a_resized_window_moves_the_cards_bottom_and_a_narrow_one_trims_it() {
         let card = Rect::new(8.0, 8.0, 256.0, 784.0);
         assert_eq!(card_pixels(card, (1200, 600), 1.0), Some((8, 8, 256, 584)));

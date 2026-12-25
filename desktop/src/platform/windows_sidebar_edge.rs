@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::pointer;
 use crate::edge_reach::at_edge;
-use zephium_core::layout::HIDDEN_CARD_INSET;
+use zephium_core::layout::hidden_card_end;
 
 struct Edge {
     window: WebviewWindow,
@@ -93,7 +93,7 @@ fn moved(_: HWND) {
                     edge.last = Some(x);
                     let card = WIDTHS
                         .with(|widths| widths.borrow().get(edge.window.label()).copied())
-                        .map_or(0.0, |width| width + 3.0 * HIDDEN_CARD_INSET);
+                        .map_or(0.0, hidden_card_end);
                     (at_edge(x, step, edge.near), x <= card)
                 }
                 None => {

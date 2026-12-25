@@ -26,7 +26,7 @@ fn live_hidden_card_resize_uses_the_admitted_width_and_preserves_the_motion_targ
             ChromeRaise {
                 window,
                 raised: true,
-                card: Rect::new(8.0, 8.0, width + 16.0, 784.0),
+                card: Rect::new(2.0, 8.0, width + 16.0, 784.0),
                 slide: true,
                 dispatch: NativeDispatch::Scheduled,
             }
@@ -39,7 +39,7 @@ fn live_hidden_card_resize_uses_the_admitted_width_and_preserves_the_motion_targ
     shell.handle(Command::SetWindowSize(Size::new(800.0, 600.0)));
     assert_eq!(
         engine.chrome_raises.lock().unwrap().last().unwrap().card,
-        Rect::new(8.0, 8.0, 476.0, 584.0)
+        Rect::new(2.0, 8.0, 476.0, 584.0)
     );
     assert_eq!(engine.chrome_raises.lock().unwrap().len(), 4);
 }
@@ -256,7 +256,7 @@ fn a_hidden_card_is_resized_from_a_guide_at_its_own_edge() {
     // The guide stands where the card's edge will land, over the page; the
     // card itself keeps its width until release.
     shell.handle(Command::SidebarResizeGuide(Some(300.0)));
-    let card = Rect::new(8.0, 8.0, 316.0, 784.0);
+    let card = Rect::new(2.0, 8.0, 316.0, 784.0);
     let guide = Rect::new(card.x + card.width - 2.0, card.y, 2.0, card.height);
     assert_eq!(
         engine

@@ -21,7 +21,7 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{CABasicAnimation, CAMediaTiming, CATransaction};
 use objc2_web_kit::WKWebView;
-use zephium_core::layout::{HIDDEN_CARD_INSET, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
+use zephium_core::layout::{hidden_card_end, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Resize {
@@ -809,13 +809,11 @@ fn resolved_width(width: f64) -> f64 {
 }
 
 fn resize_edge(width: f64, hidden_card: bool) -> f64 {
-    GUTTER
-        + width
-        + if hidden_card {
-            2.0 * HIDDEN_CARD_INSET
-        } else {
-            0.0
-        }
+    if hidden_card {
+        hidden_card_end(width)
+    } else {
+        GUTTER + width
+    }
 }
 
 /// Where the hot zone starts. Beside a column it reaches into the gap before
@@ -836,25 +834,27 @@ fn expanded_width(width: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zephium_core::layout::HIDDEN_CARD_INSET;
 
     #[test]
     fn capture_tracks_the_cards_outer_edge_including_its_padding() {
         assert_eq!(resize_edge(240.0, false), 248.0);
-        assert_eq!(resize_edge(240.0, true), 264.0);
+        assert_eq!(resize_edge(240.0, true), 258.0);
     }
 
     #[test]
     fn a_cards_hot_zone_stays_inside_the_card() {
-        assert_eq!(hot_start(264.0, true) + HOT_WIDTH, 264.0);
+        assert_eq!(hot_start(258.0, true) + HOT_WIDTH, 258.0);
         assert_eq!(hot_start(248.0, false), 246.0);
     }
 
     #[test]
-    fn the_expanded_hit_target_does_not_overlap_the_card_strip() {
-        let width = 240.0;
-        let column_end = hot_start(resize_edge(width, false), false) + HOT_WIDTH;
-        let card_start = hot_start(resize_edge(width, true), true);
-        assert!(column_end <= card_start);
+    fn a_cards_hot_zone_never_covers_the_column_in_it() {
+        for width in [MIN_EXPANDED, 240.0, MAX_SIDEBAR_WIDTH] {
+            let edge = resize_edge(width, true);
+            let column_end = edge - HIDDEN_CARD_INSET;
+            assert!(hot_start(edge, true) >= column_end);
+        }
     }
 
     #[test]
