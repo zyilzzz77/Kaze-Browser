@@ -283,7 +283,7 @@ fn tell(tab: ItemId, session: &Session) {
             .and_then(zephium_core::time::normalize_site),
         source: session.source.map(|lang| lang.tag.to_owned()),
         target: session.target.tag.to_owned(),
-        service: service::config().service.id().to_owned(),
+        service: service::id(),
         reason: reason.map(Into::into),
     });
 }
@@ -679,7 +679,6 @@ async fn translate(
     }
     let failed = |error| End::Short(Reason::Service(error));
     let translator = Translator::new(
-        &service::config(),
         page.storage_profile,
         source,
         session.target,
@@ -760,7 +759,7 @@ impl Selection {
             translated,
             source: self.source.map(|lang| lang.tag.to_owned()),
             target: target.tag.to_owned(),
-            service: service::config().service.id().to_owned(),
+            service: service::id(),
             reason,
         }
     }
@@ -801,14 +800,8 @@ async fn selected(asked: &Selection, target: &'static Lang) -> Result<String, Re
     if asked.source.is_some_and(|source| same(source, target)) {
         return Err(Reason::Same);
     }
-    let translator = Translator::new(
-        &service::config(),
-        asked.storage_profile,
-        asked.source,
-        target,
-        asked.private,
-    )
-    .map_err(Reason::Service)?;
+    let translator = Translator::new(asked.storage_profile, asked.source, target, asked.private)
+        .map_err(Reason::Service)?;
     let mut done = Vec::new();
     let segment = Segment {
         id: 1,
@@ -903,7 +896,10 @@ pub(crate) async fn translate_selection(
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn translate_service_get(caller: WebviewWindow) -> Option<TranslateServiceView> {
-    admitted(&caller, "translate_service_get").then(|| (&service::config()).into())
+    if !admitted(&caller, "translate_service_get") {
+        return None;
+    }
+    service::view()
 }
 
 /// Saves who translates, and answers with what is stored then.
@@ -919,13 +915,11 @@ pub(crate) async fn translate_service_set(
     // Sealing a key can wait on the system.
     tauri::async_runtime::spawn_blocking(move || {
         let refusal = service::save(&input).err();
-        TranslateServiceReply {
-            service: (&service::config()).into(),
-            refusal,
-        }
+        service::view().map(|service| TranslateServiceReply { service, refusal })
     })
     .await
     .ok()
+    .flatten()
 }
 
 #[cfg(test)]

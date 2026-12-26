@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use zephium_core::ids::ProfileId;
 use zephium_core::network::ProxyMode;
+use zephium_core::ports::store::AppSettingReadback;
 use zephium_engine::OutboundProxy;
 use zephium_translate::{
     address, forget, join, plan, seal, worth_sending, Cache, Client, Config, Lang, Limits,
@@ -20,8 +21,52 @@ const MAX_MODEL: usize = 128;
 
 static CACHE: Mutex<Option<(Instant, Cache)>> = Mutex::new(None);
 
-pub(super) fn config() -> Config {
-    Config::from_setting(crate::app_setting(SETTING).as_deref())
+/// Why the stored service is not known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unknown {
+    /// The store did not answer; what it holds may be fine.
+    Unavailable,
+    /// What it holds is no configuration. Saving a new one mends it.
+    Broken,
+}
+
+fn read(stored: Option<AppSettingReadback>) -> Result<Config, Unknown> {
+    match stored {
+        Some(AppSettingReadback::Value(value)) => {
+            Config::from_setting(Some(&value)).ok_or(Unknown::Broken)
+        }
+        Some(AppSettingReadback::Missing) => Ok(Config::default()),
+        _ => Err(Unknown::Unavailable),
+    }
+}
+
+/// The chosen service. One that is not known is never taken for the default:
+/// the person may have chosen a service on this device.
+pub(super) fn config() -> Result<Config, Unknown> {
+    use zephium_core::ports::store::Store as _;
+    read(
+        crate::APP_STORE
+            .get()
+            .map(|store| store.app_setting_readback(SETTING)),
+    )
+}
+
+/// The configuration settings show and change.
+fn editable(stored: Result<Config, Unknown>) -> Option<Config> {
+    match stored {
+        Ok(config) => Some(config),
+        Err(Unknown::Broken) => Some(Config::default()),
+        Err(Unknown::Unavailable) => None,
+    }
+}
+
+pub(super) fn view() -> Option<TranslateServiceView> {
+    editable(config()).map(|config| (&config).into())
+}
+
+/// The chosen service's id; empty when it is not known.
+pub(super) fn id() -> String {
+    config().map_or_else(|_| String::new(), |config| config.service.id().to_owned())
 }
 
 /// What settings show. Whether a key is kept, never the key.
@@ -108,6 +153,13 @@ fn url_for_save(typed: &str) -> Result<String, TranslateServiceRefusal> {
     Ok(typed.to_owned())
 }
 
+/// Whether a key given for the server at `old` may be kept for the one at
+/// `new`: another server must not be handed it.
+fn same_server(old: &str, new: &str) -> bool {
+    old.is_empty()
+        || matches!((address(old), address(new)), (Ok(old), Ok(new)) if old.origin() == new.origin())
+}
+
 /// `input` over what is stored. An unusable part refuses the whole, and
 /// nothing changes.
 fn merged(
@@ -135,7 +187,7 @@ fn merged(
             Service::Libre,
             previous.libre_key.as_ref(),
             input.libre_key.as_deref(),
-            input.keep_libre_key,
+            input.keep_libre_key && same_server(&previous.libre_url, &libre_url),
         )?,
         libre_url,
         ollama_url,
@@ -147,7 +199,8 @@ fn merged(
 /// that is forgotten.
 pub(super) fn save(input: &TranslateServiceInput) -> Result<(), TranslateServiceRefusal> {
     use zephium_core::ports::store::Store as _;
-    let config = merged(&config(), input)?;
+    let previous = editable(config()).ok_or(TranslateServiceRefusal::Store)?;
+    let config = merged(&previous, input)?;
     let saved = config.to_setting().is_some_and(|value| {
         crate::APP_STORE
             .get()
@@ -187,12 +240,12 @@ pub(super) struct Translator {
 
 impl Translator {
     pub fn new(
-        config: &Config,
         profile: ProfileId,
         source: Option<&'static Lang>,
         target: &'static Lang,
         private: bool,
     ) -> Result<Self, TranslateError> {
+        let config = config().map_err(|_| TranslateError::Offline)?;
         Ok(Self {
             client: Client::new(&route(&zephium_engine::outbound_proxy_for(profile))?)?,
             provider: config.provider()?,
@@ -375,7 +428,53 @@ mod tests {
         }
         assert!(!shown.contains("dpapi:"));
         assert!(shown.contains(r#""deepl_key_saved":true"#));
-        assert_eq!(Config::from_setting(Some(&stored)), config);
+        assert_eq!(Config::from_setting(Some(&stored)), Some(config));
+    }
+
+    #[test]
+    fn a_key_stays_with_the_server_it_was_given_for() {
+        let stored = Config {
+            libre_url: "https://mine.example/lt".into(),
+            libre_key: Some("dpapi:b2xk".into()),
+            ..Config::default()
+        };
+        let kept = |url: &str| {
+            let input = TranslateServiceInput {
+                libre_url: url.into(),
+                ..input("libre")
+            };
+            merged(&stored, &input).unwrap().libre_key.is_some()
+        };
+        assert!(kept("https://mine.example/lt"));
+        assert!(kept("https://mine.example/other"));
+        for url in [
+            "https://other.example/lt",
+            "https://mine.example:8443/lt",
+            "http://127.0.0.1:5000",
+            "",
+        ] {
+            assert!(!kept(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_service_that_cannot_be_read_is_not_taken_for_the_default() {
+        let value = |text: &str| Some(AppSettingReadback::Value(text.into()));
+        assert_eq!(
+            read(Some(AppSettingReadback::Missing)),
+            Ok(Config::default())
+        );
+        assert_eq!(
+            read(value(r#"{"service":"ollama"}"#)).unwrap().service,
+            Service::Ollama
+        );
+        assert_eq!(read(value("{")), Err(Unknown::Broken));
+        for silent in [None, Some(AppSettingReadback::Unavailable)] {
+            assert_eq!(read(silent), Err(Unknown::Unavailable));
+        }
+        // A broken one can be chosen anew; a silent store changes nothing.
+        assert!(editable(Err(Unknown::Broken)).is_some());
+        assert!(editable(Err(Unknown::Unavailable)).is_none());
     }
 
     #[test]

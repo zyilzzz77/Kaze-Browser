@@ -1656,7 +1656,11 @@ are never observed.
 - **Addresses and the proxy.** Redirects are refused. Plain HTTP is accepted for this
   device and private address literals only, and a key travels over HTTPS or to this
   device only. A Space's proxy carries its requests; if it cannot, or is a proxy
-  script, nothing is sent.
+  script, nothing is sent. Where a Space uses the system's proxy, a fixed one is
+  followed; a proxy script or automatic detection set in Windows is not read, as in
+  Zephium's other requests of its own, so these then go out directly.
+- **Which service.** A stored choice that cannot be read is never replaced by the
+  default: nothing is sent. A LibreTranslate key is dropped when the server changes.
 - **Keys.** DeepL and LibreTranslate keys are sealed with DPAPI, each for a purpose of its
   own, in a setting the interface can neither read nor write. It is told only whether
   one is kept. DPAPI does not protect them from another process of the same user.

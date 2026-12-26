@@ -11,7 +11,8 @@ const SERVICES: Readonly<Record<string, string>> = {
   ollama: "Ollama",
 };
 
-export const serviceName = (id: string) => SERVICES[id] ?? id;
+/** Native names none while it does not know which is chosen. */
+export const serviceName = (id: string) => SERVICES[id] ?? m.translate_service_title();
 
 /** A language in the interface's own words. */
 export const named = (tag: string) => languageName(tag, getLocale());

@@ -58,11 +58,18 @@ impl std::fmt::Debug for Config {
 const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 impl Config {
-    /// A stored configuration; the default for anything unreadable.
-    pub fn from_setting(value: Option<&str>) -> Self {
-        value
-            .and_then(|value| serde_json::from_str(value).ok())
-            .unwrap_or_default()
+    /// A stored configuration, the default when none is. `None` for one that
+    /// cannot be read: it may have named a service on this device, and text
+    /// must not go to the default instead.
+    pub fn from_setting(value: Option<&str>) -> Option<Self> {
+        match value {
+            // An empty list would pass for a configuration with no fields.
+            Some(value) => serde_json::from_str::<serde_json::Value>(value)
+                .ok()
+                .filter(serde_json::Value::is_object)
+                .and_then(|value| serde_json::from_value(value).ok()),
+            None => Some(Self::default()),
+        }
     }
 
     pub fn to_setting(&self) -> Option<String> {
@@ -122,14 +129,10 @@ mod tests {
             ..Config::default()
         };
         let stored = config.to_setting().unwrap();
-        assert_eq!(Config::from_setting(Some(&stored)), config);
-        for value in [
-            None,
-            Some(""),
-            Some("[]"),
-            Some("{\"service\":\"elsewhere\"}"),
-        ] {
-            assert_eq!(Config::from_setting(value), Config::default());
+        assert_eq!(Config::from_setting(Some(&stored)), Some(config));
+        assert_eq!(Config::from_setting(None), Some(Config::default()));
+        for value in ["", "[]", "{\"service\":\"elsewhere\"}"] {
+            assert_eq!(Config::from_setting(Some(value)), None);
         }
         for service in Service::ALL {
             assert_eq!(Service::from_id(service.id()), Some(service));
