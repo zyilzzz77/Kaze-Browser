@@ -119,7 +119,58 @@ impl NormalizedOrigin {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The domain a site's subdomains share, or none where they are not one
+    /// site: an address, a name on this computer, a plain HTTP or unusual
+    /// port, a public suffix, or a host whose subdomains are other people's.
+    pub fn registrable_domain(&self) -> Option<String> {
+        let url = Url::parse(&self.0).ok()?;
+        if url.scheme() != "https" || url.port().is_some() {
+            return None;
+        }
+        let Some(url::Host::Domain(host)) = url.host() else {
+            return None;
+        };
+        let host = host.trim_end_matches('.');
+        let domain = psl::domain(host.as_bytes()).filter(|domain| domain.suffix().is_known())?;
+        let domain = std::str::from_utf8(domain.as_bytes()).ok()?;
+        // Under these every subdomain is somebody's own, and the public
+        // suffix list does not name them all.
+        let shared = domain
+            .split('.')
+            .next()
+            .is_some_and(|name| name == "blogspot")
+            || SHARED_HOSTS.contains(&domain);
+        (!shared).then(|| domain.to_owned())
+    }
+
+    /// Whether a login saved for `other` may be offered here: the same origin,
+    /// or another host of one site. It is only ever offered, with its host
+    /// named, and never filled unasked.
+    pub fn same_site(&self, other: &Self) -> bool {
+        self == other
+            || self
+                .registrable_domain()
+                .is_some_and(|domain| other.registrable_domain().as_deref() == Some(&domain))
+    }
 }
+
+/// Hosts that give each customer a subdomain, kept here so that no change to
+/// the public suffix list can join two of them.
+const SHARED_HOSTS: &[&str] = &[
+    "github.io",
+    "gitlab.io",
+    "vercel.app",
+    "netlify.app",
+    "pages.dev",
+    "workers.dev",
+    "web.app",
+    "firebaseapp.com",
+    "herokuapp.com",
+    "myshopify.com",
+    "wordpress.com",
+    "tumblr.com",
+];
 
 impl TryFrom<String> for NormalizedOrigin {
     type Error = AutofillError;
@@ -633,6 +684,44 @@ pub fn classify_card_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subdomains_share_a_site_only_where_they_belong_to_one_owner() {
+        let origin = |raw: &str| NormalizedOrigin::from_url(raw).unwrap();
+        for (one, other) in [
+            ("https://accounts.google.com", "https://mail.google.com"),
+            (
+                "https://www.tokopedia.com",
+                "https://accounts.tokopedia.com",
+            ),
+            ("https://login.bca.co.id", "https://bca.co.id"),
+            ("http://localhost:3000", "http://localhost:3000"),
+            ("https://10.0.0.1", "https://10.0.0.1"),
+        ] {
+            assert!(origin(one).same_site(&origin(other)), "{one} {other}");
+            assert!(origin(other).same_site(&origin(one)), "{other} {one}");
+        }
+        for (one, other) in [
+            ("https://ann.github.io", "https://bob.github.io"),
+            ("https://ann.vercel.app", "https://bob.vercel.app"),
+            ("https://ann.netlify.app", "https://bob.netlify.app"),
+            ("https://ann.pages.dev", "https://bob.pages.dev"),
+            ("https://ann.blogspot.com", "https://bob.blogspot.com"),
+            ("https://ann.blogspot.co.id", "https://bob.blogspot.co.id"),
+            ("https://ann.myshopify.com", "https://bob.myshopify.com"),
+            ("https://github.io", "https://ann.github.io"),
+            ("https://one.co.id", "https://two.co.id"),
+            ("https://google.com", "https://google.com.evil.example"),
+            ("https://google.com", "https://g00gle.com"),
+            ("https://example.com", "https://example.com:8443"),
+            ("http://localhost:3000", "http://localhost:4000"),
+            ("https://10.0.0.1", "https://10.0.0.2"),
+            ("https://intranet", "https://a.intranet"),
+        ] {
+            assert!(!origin(one).same_site(&origin(other)), "{one} {other}");
+        }
+        assert!(NormalizedOrigin::from_url("http://google.com").is_err());
+    }
 
     #[test]
     fn origin_matching_enforces_https_except_loopback() {

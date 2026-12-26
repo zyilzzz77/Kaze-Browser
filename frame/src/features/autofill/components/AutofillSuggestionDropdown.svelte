@@ -4,17 +4,23 @@
   import { airspaceCut } from "$session/airspace.svelte";
   import { autofill } from "../lib/autofill.svelte";
 
+  let { onmanage }: { /** Opens where saved logins and cards are kept. */ onmanage: () => void } =
+    $props();
+
   const GAP = 6;
   const EDGE = 8;
   const ROW_HEIGHT = 48;
   const LIST_PADDING = 12;
   const MAX_HEIGHT = 288;
   const NOTICE_HEIGHT = 36;
+  const MANAGE_HEIGHT = 38;
 
   let suggestions = $derived(autofill.suggestions());
   let notice = $derived(autofill.notice());
   let open = $derived(suggestions !== null && suggestions.items.length > 0);
   let selectedIndex = $state(0);
+  // What is kept in the vault is managed there; form answers are not.
+  let vaulted = $derived(suggestions?.items.some((item) => item.kind !== "form") ?? false);
 
   $effect(() => {
     void suggestions?.generation;
@@ -46,7 +52,11 @@
 
   let stylePos = $derived(
     suggestions
-      ? place(suggestions.rect, suggestions.items.length, notice ? NOTICE_HEIGHT : 0)
+      ? place(
+          suggestions.rect,
+          suggestions.items.length,
+          (notice ? NOTICE_HEIGHT : 0) + (vaulted ? MANAGE_HEIGHT : 0),
+        )
       : { left: "0px", top: "0px", width: "260px", maxHeight: "288px" },
   );
   let noticePos = $derived(notice ? place(notice.rect, 0, NOTICE_HEIGHT - LIST_PADDING) : null);
@@ -69,6 +79,11 @@
   /** Cards and logins already name their own source; form answers show only the field's meaning. */
   function detailOf(item: AutofillSuggestionItemView, category: Category): string {
     return category === "email" || category === "form" ? "" : item.secondary;
+  }
+
+  function manage() {
+    void autofill.dismissSuggestions();
+    onmanage();
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -139,11 +154,13 @@
       >
         <span class="text">
           <span class="primary">{item.primary}</span>
+          {#if category === "password"}<span class="dots" aria-hidden="true">••••••••</span>{/if}
           <span class="secondary">
             {#if labelOf(category)}<span class="kind">
                 {labelOf(category)}
               </span>{/if}{#if detail}<span class="dot" aria-hidden="true">·</span><span
                 class="detail"
+                data-elsewhere={item.elsewhere || undefined}
               >
                 {detail}
               </span>{/if}
@@ -153,6 +170,13 @@
     {/each}
     {#if notice}
       <p class="notice" role="alert">{notice.message}</p>
+    {/if}
+    {#if vaulted}
+      <button type="button" class="manage" onpointerdown={keepFocus} onclick={manage}>
+        {suggestions.items.some((item) => item.kind === "payment")
+          ? m.autofill_manage_cards()
+          : m.autofill_manage_passwords()}
+      </button>
     {/if}
   </div>
 {:else if notice && noticePos}
@@ -220,6 +244,39 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .dots {
+    font-size: var(--text-caption);
+    color: var(--color-faint);
+  }
+
+  /* Saved for another address of the same site: which one must be plain. */
+  .detail[data-elsewhere] {
+    color: var(--color-text);
+    font-weight: 600;
+  }
+
+  .manage {
+    height: 32px;
+    margin-top: 4px;
+    padding: 0 10px;
+    border: 0;
+    border-top: 0.5px solid var(--color-border);
+    background: transparent;
+    color: var(--color-muted);
+    font-size: var(--text-caption);
+    text-align: start;
+    cursor: default;
+  }
+
+  .manage:hover {
+    color: var(--color-text);
+  }
+
+  .manage:focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: -2px;
   }
 
   .secondary {

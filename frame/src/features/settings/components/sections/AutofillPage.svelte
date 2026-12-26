@@ -45,6 +45,7 @@
   let activeSpaceId = $derived(tabs.activeSpace()?.id ?? null);
   let activeSpaceName = $derived(vault?.space_name ?? tabs.activeSpace()?.name ?? "Current Space");
   let savePasswordsPref = $derived(preferences.value("autofill.save-passwords") !== "false");
+  let autoSavePref = $derived(preferences.value("autofill.auto-save-passwords") === "true");
   let saveCardsPref = $derived(preferences.value("autofill.save-cards") !== "false");
   let saveFormsPref = $derived(preferences.value("autofill.save-forms") !== "false");
 
@@ -261,6 +262,27 @@
     }
   }
 
+  let neverDraft = $state("");
+  async function addNeverSave(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || neverDraft.trim() === "") return;
+    busy = true;
+    error = null;
+    try {
+      const ok = await commands.autofillNeverSaveAdd(neverDraft.trim(), activeSpaceId);
+      if (!ok) {
+        error = m.autofill_never_add_failed();
+        return;
+      }
+      neverDraft = "";
+      await refresh();
+    } catch {
+      error = m.autofill_never_add_failed();
+    } finally {
+      busy = false;
+    }
+  }
+
   async function removeNeverSave(origin: string, category: string) {
     await commands.autofillNeverSaveRemove(origin, category, activeSpaceId);
     await refresh();
@@ -313,6 +335,20 @@
         labelHidden
         checked={savePasswordsPref}
         onchange={(checked) => void preferences.set("autofill.save-passwords", String(checked))}
+      />
+    </SettingsRow>
+    <SettingsRow
+      settingId="autofill.auto-save-passwords"
+      title={m.autofill_pref_auto_save()}
+      description={m.autofill_pref_auto_save_help()}
+    >
+      <Switch
+        label={m.autofill_pref_auto_save()}
+        labelHidden
+        disabled={!savePasswordsPref}
+        checked={autoSavePref}
+        onchange={(checked) =>
+          void preferences.set("autofill.auto-save-passwords", String(checked))}
       />
     </SettingsRow>
     <SettingsRow
@@ -567,8 +603,23 @@
     {/if}
   </SettingsGroup>
 
-  {#if (vault?.never_save ?? []).length > 0}
-    <SettingsGroup title={m.autofill_group_never()}>
+  <SettingsGroup title={m.autofill_group_never()}>
+    <form class="group-toolbar" onsubmit={(event) => void addNeverSave(event)}>
+      <Field
+        label={m.autofill_never_add_label()}
+        labelHidden
+        placeholder="https://example.com"
+        autocomplete="off"
+        spellcheck={false}
+        bind:value={neverDraft}
+      />
+      <Button type="submit" variant="secondary" disabled={busy || vault?.is_private}>
+        {m.autofill_never_add_button()}
+      </Button>
+    </form>
+    {#if (vault?.never_save ?? []).length === 0}
+      <p class="empty-copy">{m.autofill_never_empty()}</p>
+    {:else}
       <div class="vault-list">
         {#each vault?.never_save ?? [] as item (`${item.origin}:${item.category}`)}
           <div class="vault-row">
@@ -588,8 +639,8 @@
           </div>
         {/each}
       </div>
-    </SettingsGroup>
-  {/if}
+    {/if}
+  </SettingsGroup>
 </div>
 
 <style>

@@ -16,7 +16,10 @@ vi.mock("$shared/ipc/bindings", () => ({
   commands: native,
 }));
 
+import * as notices from "$session/notice.svelte";
 import { autofill, AutofillSavePopover, AutofillSuggestionDropdown } from "../index";
+
+const onmanage = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -102,13 +105,13 @@ describe("Autofill non-blocking popups", () => {
       }),
     );
 
-    await expect.element(screen.getByText(/Save password for github.com/i)).toBeVisible();
+    await expect.element(screen.getByText(/Save login for github.com/i)).toBeVisible();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(native.autofillPromptDismiss).toHaveBeenCalledTimes(1);
   });
 
   it("navigates AutofillSuggestionDropdown with ArrowDown/Enter and Escape", async () => {
-    const screen = await render(AutofillSuggestionDropdown);
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
 
     window.dispatchEvent(
       new CustomEvent(nativeEventNames.autofillSuggestionsChanged, {
@@ -148,7 +151,7 @@ describe("Autofill non-blocking popups", () => {
         settle = resolve;
       }),
     );
-    const screen = await render(AutofillSuggestionDropdown);
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
     showSuggestions(21, [EMAIL_ITEM]);
 
     const row = screen.getByRole("option", { name: /me@example.test/ });
@@ -166,7 +169,7 @@ describe("Autofill non-blocking popups", () => {
 
   it("keeps the list and shows an alert when the fill fails, then lets the user retry", async () => {
     native.autofillSuggestionPick.mockResolvedValueOnce("failed");
-    const screen = await render(AutofillSuggestionDropdown);
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
     showSuggestions(31, [EMAIL_ITEM]);
 
     await screen.getByRole("option", { name: /me@example.test/ }).click();
@@ -180,7 +183,7 @@ describe("Autofill non-blocking popups", () => {
 
   it("closes a stale list with a notice and treats a rejected invoke as a failure", async () => {
     native.autofillSuggestionPick.mockResolvedValueOnce("stale");
-    const screen = await render(AutofillSuggestionDropdown);
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
     showSuggestions(41, [EMAIL_ITEM]);
     await screen.getByRole("option", { name: /me@example.test/ }).click();
     await vi.waitFor(() => expect(autofill.suggestions()).toBeNull());
@@ -195,7 +198,7 @@ describe("Autofill non-blocking popups", () => {
 
   it("tells a refused field apart from a technical failure", async () => {
     native.autofillSuggestionPick.mockResolvedValueOnce("rejected");
-    const screen = await render(AutofillSuggestionDropdown);
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
     showSuggestions(43, [EMAIL_ITEM]);
     await screen.getByRole("option", { name: /me@example.test/ }).click();
     const alert = screen.getByRole("alert");
@@ -205,7 +208,7 @@ describe("Autofill non-blocking popups", () => {
   });
 
   it("labels email, password and card suggestions without exposing card numbers", async () => {
-    const screen = await render(AutofillSuggestionDropdown);
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
     showSuggestions(51, [
       EMAIL_ITEM,
       { id: "login-1", kind: "password", primary: "alice", secondary: "example.com" },
@@ -216,5 +219,62 @@ describe("Autofill non-blocking popups", () => {
     await expect.element(screen.getByText("Password")).toBeVisible();
     await expect.element(screen.getByText("Card")).toBeVisible();
     await expect.element(screen.getByText("Visa •••• 4242")).toBeVisible();
+  });
+
+  it("picks among a site's accounts, naming the host of one saved elsewhere", async () => {
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
+    window.dispatchEvent(
+      new CustomEvent(nativeEventNames.autofillSuggestionsChanged, {
+        detail: {
+          suggestions: {
+            generation: 21,
+            rect: { x: 120, y: 200, width: 280, height: 32 },
+            items: [
+              {
+                id: "one",
+                kind: "password",
+                primary: "ann@example.com",
+                secondary: "accounts.example.com",
+                elsewhere: false,
+              },
+              {
+                id: "two",
+                kind: "password",
+                primary: "kim@example.com",
+                secondary: "www.example.com",
+                elsewhere: true,
+              },
+            ],
+          },
+        },
+      }),
+    );
+    await expect.element(screen.getByText("www.example.com")).toBeVisible();
+    const rows = [...screen.container.querySelectorAll(".suggestion-row")];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.textContent).toContain("••••••••");
+    expect(rows.map((row) => row.querySelector("[data-elsewhere]") !== null)).toEqual([
+      false,
+      true,
+    ]);
+    // Nothing is filled until an account is chosen.
+    expect(native.autofillSuggestionPick).not.toHaveBeenCalled();
+    // The list, its link included, stays inside the shape cut for it.
+    const list = screen.container.querySelector(".autofill-suggestions")!;
+    expect(list.scrollHeight).toBeLessThanOrEqual(list.clientHeight);
+
+    await screen.getByRole("button", { name: "Manage passwords" }).click();
+    expect(onmanage).toHaveBeenCalledOnce();
+    expect(native.autofillSuggestionsDismiss).toHaveBeenCalledOnce();
+    expect(native.autofillSuggestionPick).not.toHaveBeenCalled();
+  });
+
+  it("says which site a login was saved for without asking", () => {
+    window.dispatchEvent(
+      new CustomEvent(nativeEventNames.autofillPromptChanged, {
+        detail: { prompt: null, indicator: null, saved_for: "github.com" },
+      }),
+    );
+    expect(notices.notice()?.text).toBe("Saved login for github.com");
   });
 });

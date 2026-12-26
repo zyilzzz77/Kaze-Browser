@@ -51,10 +51,17 @@ pub enum AutofillPageSignal {
         field_id: String,
         category: String,
         field_key: String,
+        /// What the field is among general answers, where a login field may
+        /// be one too.
+        form_key: String,
         rect: AutofillFieldRect,
         query: String,
     },
     Blur,
+    /// The first step of a login that asks for the password on the next.
+    LoginIdentifier {
+        username: String,
+    },
     LoginSubmit {
         username: String,
         password: Zeroizing<String>,
@@ -70,6 +77,8 @@ pub enum AutofillPageSignal {
         entries: Vec<ObservedFormEntry>,
     },
     NavigatedAway,
+    /// The tab's view is gone.
+    Closed,
 }
 
 /// Envelope delivered to the desktop autofill controller with authoritative
@@ -443,6 +452,13 @@ fn parse_raw_signals(
                     field_id: field_id.chars().take(32).collect(),
                     category: category.to_owned(),
                     field_key: field_key.chars().take(64).collect(),
+                    form_key: obj
+                        .get("formKey")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(64)
+                        .collect(),
                     rect: AutofillFieldRect {
                         x: viewport_origin.0 + x * zoom,
                         y: viewport_origin.1 + y * zoom,
@@ -451,6 +467,19 @@ fn parse_raw_signals(
                     },
                     query,
                 });
+            }
+            "login_identifier" => {
+                if let Some(username) = obj
+                    .get("username")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|name| {
+                        !name.is_empty() && name.len() <= zephium_core::autofill::MAX_USERNAME_BYTES
+                    })
+                {
+                    out.push(AutofillPageSignal::LoginIdentifier {
+                        username: username.to_owned(),
+                    });
+                }
             }
             "login_submit" => {
                 let username = obj
@@ -569,6 +598,38 @@ impl EngineHost {
         if let Some(view) = self.views.get_mut(&id) {
             view.autofill.poll = None;
         }
+    }
+
+    /// A page about to be left is read at once: what its form just sent would
+    /// be gone with it before the next poll.
+    #[cfg(target_os = "windows")]
+    pub(super) fn drain_autofill_before_leaving(&mut self, id: ItemId) {
+        let waiting = self
+            .views
+            .get(&id)
+            .is_some_and(|view| view.autofill.poll.is_some() && !view.autofill.in_flight);
+        if waiting {
+            self.poll_autofill(id);
+        }
+    }
+
+    /// Tells that a tab's view is gone, with what was remembered for it.
+    #[cfg(target_os = "windows")]
+    pub(super) fn autofill_view_closed(&self, id: ItemId) {
+        let Some(partition) = self
+            .partitions
+            .get(&id)
+            .filter(|partition| !matches!(partition, Partition::Ephemeral(_)))
+        else {
+            return;
+        };
+        emit_observed(AutofillObservedEvent {
+            tab_id: id,
+            storage_profile: partition.profile(),
+            committed_url: String::new(),
+            epoch: 0,
+            signal: AutofillPageSignal::Closed,
+        });
     }
 
     #[cfg(target_os = "windows")]

@@ -79,6 +79,7 @@ const defaults = {
   "autofill.save-passwords": "true",
   "autofill.save-cards": "true",
   "autofill.save-forms": "true",
+  "autofill.auto-save-passwords": "false",
   "download-indicator.show-percentage": "true",
   "download-indicator.show-speed": "true",
   "clipboard.enabled": "false",

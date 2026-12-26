@@ -7,6 +7,7 @@ import {
   type AutofillSuggestionsView,
 } from "$shared/ipc/bindings";
 import { events } from "$shared/ipc/native-events";
+import * as notices from "$session/notice.svelte";
 
 let currentPrompt = $state<AutofillPromptView | null>(null);
 let currentIndicator = $state<string | null>(null);
@@ -49,6 +50,8 @@ export const autofill = {
       .listen(({ payload }) => {
         currentPrompt = payload.prompt;
         currentIndicator = payload.indicator;
+        if (payload.saved_for)
+          notices.show(m.autofill_saved_for({ host: payload.saved_for }), "data");
       })
       .then((unlisten) => {
         if (active) stops.push(unlisten);

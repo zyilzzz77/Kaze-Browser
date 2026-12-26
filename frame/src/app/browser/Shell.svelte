@@ -153,6 +153,10 @@
     handleNativeSection("settings.section.mcp.server");
     void browserPage.open("settings");
   }
+  function openAutofillSettings() {
+    handleNativeSection("settings.section.autofill");
+    void browserPage.open("settings");
+  }
   function openSearchSettings() {
     handleNativeSection("settings.section.search");
     void browserPage.open("settings");
@@ -1179,7 +1183,7 @@
 <BookmarkSavePopover />
 <BookmarksMenuPanel />
 <AutofillSavePopover />
-<AutofillSuggestionDropdown />
+<AutofillSuggestionDropdown onmanage={openAutofillSettings} />
 {#await loadPrismChrome() then { default: PrismChrome }}<PrismChrome
     onopen={openDownloads}
     onsettings={openDownloadSettings}

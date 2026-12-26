@@ -32,6 +32,7 @@ use zephium_store::{
 
 use crate::{authorize, emit_to_privileged, shutdown_started, CallerPolicy, APP_STORE, MAIN_LABEL};
 
+mod steps;
 pub(crate) mod transfer;
 
 const PURPOSE_LOGIN: &[u8] = b"autofill-login";
@@ -45,6 +46,9 @@ const RESOLVE_SPACE_TIMEOUT: Duration = Duration::from_millis(500);
 /// the list moves OS focus to the chrome WebView, so the page reports a blur
 /// before the click lands; the list must stay pickable for that moment only.
 const BLUR_GRACE: Duration = Duration::from_secs(3);
+/// How long an offer to save outlives the page it came from. A login that
+/// works leaves its page at once, often for another site.
+const PROMPT_AFTER_LEAVING: Duration = Duration::from_secs(120);
 /// Upper bound on waiting for the page to settle one fill.
 const FILL_TIMEOUT: Duration = Duration::from_secs(4);
 const EVENT_PROMPT: &str = "zephium:autofill-prompt";
@@ -75,6 +79,8 @@ pub(crate) struct AutofillPromptChanged {
     /// True while a candidate is pending on the active tab so the address bar
     /// can show a subtle key/card indicator to reopen before navigating away.
     pub indicator: Option<String>,
+    /// The site a login was just saved for without asking.
+    pub saved_for: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -92,6 +98,8 @@ pub(crate) struct AutofillSuggestionItemView {
     pub kind: String,
     pub primary: String,
     pub secondary: String,
+    /// Saved for another host of the page's site, which `secondary` names.
+    pub elsewhere: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -216,6 +224,7 @@ struct PendingPromptState {
     storage_profile: ProfileId,
     origin: NormalizedOrigin,
     visible: bool,
+    since: Instant,
     candidate: PendingCandidate,
 }
 
@@ -307,6 +316,7 @@ struct ActiveFocusState {
 struct RuntimeState {
     prompt: Option<PendingPromptState>,
     focus: Option<ActiveFocusState>,
+    steps: steps::LoginSteps,
 }
 
 static FOCUS_GENERATION: AtomicU32 = AtomicU32::new(1);
@@ -470,6 +480,7 @@ fn emit_prompt_state(app: &AppHandle, state: &RuntimeState) {
             .filter(|p| p.visible)
             .map(|p| p.to_view()),
         indicator: state.prompt.as_ref().map(|p| p.indicator_kind().to_owned()),
+        saved_for: None,
     };
     emit_to_privileged(app, MAIN_LABEL, EVENT_PROMPT, &payload);
 }
@@ -513,12 +524,16 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
             }
         }
         AutofillPageSignal::NavigatedAway => {
+            let now = Instant::now();
             let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+            state.steps.expire(now);
+            let origin = NormalizedOrigin::from_url(&event.committed_url).ok();
+            state.steps.moved(event.tab_id, origin.as_ref());
             let mut changed_prompt = false;
             if state
                 .prompt
                 .as_ref()
-                .is_some_and(|p| p.tab_id == event.tab_id)
+                .is_some_and(|p| p.tab_id == event.tab_id && prompt_outdated(p, now))
             {
                 state.prompt = None;
                 changed_prompt = true;
@@ -532,10 +547,47 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
                 emit_suggestions(app, None);
             }
         }
+        AutofillPageSignal::Closed => {
+            let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+            state.steps.closed(event.tab_id);
+            let prompted = state
+                .prompt
+                .take_if(|prompt| prompt.tab_id == event.tab_id)
+                .is_some();
+            if prompted {
+                emit_prompt_state(app, &state);
+            }
+            let focused = state
+                .focus
+                .take_if(|focus| focus.tab_id == event.tab_id)
+                .is_some();
+            drop(state);
+            if focused {
+                emit_suggestions(app, None);
+            }
+        }
+        AutofillPageSignal::LoginIdentifier { username } => {
+            let (Ok(origin), Ok(username)) = (
+                NormalizedOrigin::from_url(&event.committed_url),
+                validate_username(&username),
+            ) else {
+                return;
+            };
+            let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+            state.steps.remember(
+                event.tab_id,
+                event.storage_profile,
+                origin,
+                username,
+                None,
+                Instant::now(),
+            );
+        }
         AutofillPageSignal::Focus {
             field_id,
             category,
             field_key,
+            form_key,
             rect,
             query,
         } => {
@@ -549,6 +601,7 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
                 field_id,
                 category,
                 field_key,
+                form_key,
                 rect,
                 query,
             );
@@ -647,6 +700,7 @@ fn handle_focus(
     field_id: String,
     category: String,
     field_key: String,
+    form_key: String,
     rect: AutofillFieldRect,
     query: String,
 ) {
@@ -656,36 +710,31 @@ fn handle_focus(
     };
     let q_lower = query.trim().to_ascii_lowercase();
     let mut items = Vec::new();
+    let (mut category, mut field_key) = (category, field_key);
+    if category == "password"
+        && !form_key.is_empty()
+        && site_logins(store, storage_profile, &origin).is_empty()
+    {
+        category = "form".to_owned();
+        field_key = form_key;
+    }
     match category.as_str() {
         "password" => {
-            if let AutofillStoreReply::Logins(logins) = store.autofill_call(
-                storage_profile,
-                AutofillStoreCall::ListLogins {
-                    origin: Some(origin.as_str().to_owned()),
-                },
-            ) {
-                let host = origin.host();
-                for login in logins {
-                    if !q_lower.is_empty()
-                        && !login.username.to_ascii_lowercase().contains(&q_lower)
-                    {
-                        continue;
-                    }
-                    items.push(AutofillSuggestionItemView {
-                        id: login.id,
-                        kind: "password".to_owned(),
-                        primary: if login.username.is_empty() {
-                            host.clone()
-                        } else {
-                            login.username
-                        },
-                        secondary: host.clone(),
-                    });
-                    if items.len() >= 8 {
-                        break;
-                    }
-                }
-            }
+            let logins = {
+                let now = Instant::now();
+                let mut logins = site_logins(store, storage_profile, &origin);
+                let state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+                // The account this tab is already signing in with comes first,
+                // then those of this very host. Both sorts keep the order.
+                logins.sort_by_key(|login| login.origin != origin.as_str());
+                logins.sort_by_key(|login| {
+                    !state
+                        .steps
+                        .chose(tab_id, storage_profile, &origin, login, now)
+                });
+                logins
+            };
+            items = login_items(&logins, &origin, &q_lower);
         }
         "payment" => {
             if let AutofillStoreReply::Cards(cards) =
@@ -718,6 +767,7 @@ fn handle_focus(
                         kind: "payment".to_owned(),
                         primary: title,
                         secondary,
+                        elsewhere: false,
                     });
                     if items.len() >= 6 {
                         break;
@@ -758,6 +808,7 @@ fn handle_focus(
                         kind: "form".to_owned(),
                         primary: val.as_str().to_owned(),
                         secondary: norm_key.clone(),
+                        elsewhere: false,
                     });
                     if items.len() >= 6 {
                         break;
@@ -805,6 +856,94 @@ fn handle_focus(
     );
 }
 
+/// The logins that may be offered on a page: its own origin's, and those of
+/// the other hosts of its site.
+fn site_logins(
+    store: &SqliteStore,
+    vault: ProfileId,
+    origin: &NormalizedOrigin,
+) -> Vec<zephium_store::StoredLoginRecord> {
+    let AutofillStoreReply::Logins(logins) = store.autofill_call(
+        vault,
+        AutofillStoreCall::ListSiteLogins {
+            origin: origin.as_str().to_owned(),
+            domain: origin.registrable_domain(),
+        },
+    ) else {
+        return Vec::new();
+    };
+    logins
+        .into_iter()
+        .filter(|login| may_offer(&login.origin, origin))
+        .collect()
+}
+
+/// Whether a login saved for `saved` may be offered on, and filled into, a
+/// page of `page`.
+fn may_offer(saved: &str, page: &NormalizedOrigin) -> bool {
+    NormalizedOrigin::from_url(saved).is_ok_and(|saved| saved.same_site(page))
+}
+
+/// The rows of the account picker, in the order given. A name being typed
+/// keeps the accounts it could be.
+fn login_items(
+    logins: &[zephium_store::StoredLoginRecord],
+    page: &NormalizedOrigin,
+    typed: &str,
+) -> Vec<AutofillSuggestionItemView> {
+    logins
+        .iter()
+        .filter(|login| typed.is_empty() || login.username.to_ascii_lowercase().contains(typed))
+        .take(8)
+        .map(|login| {
+            let host = NormalizedOrigin::from_url(&login.origin)
+                .map_or_else(|_| page.host(), |origin| origin.host());
+            AutofillSuggestionItemView {
+                id: login.id.clone(),
+                kind: "password".to_owned(),
+                primary: if login.username.is_empty() {
+                    host.clone()
+                } else {
+                    login.username.clone()
+                },
+                secondary: host,
+                elsewhere: login.origin != page.as_str(),
+            }
+        })
+        .collect()
+}
+
+/// Encrypts and writes one login. False when it could not be saved.
+fn save_login(
+    store: &SqliteStore,
+    vault: ProfileId,
+    id: Option<String>,
+    origin: &NormalizedOrigin,
+    username: String,
+    password: &str,
+) -> bool {
+    let Ok(password_enc) = seal_secret(password.as_bytes(), PURPOSE_LOGIN) else {
+        return false;
+    };
+    matches!(
+        store.autofill_call(
+            vault,
+            AutofillStoreCall::UpsertLogin(UpsertLoginInput {
+                id,
+                origin: origin.as_str().to_owned(),
+                username,
+                password_enc,
+            }),
+        ),
+        AutofillStoreReply::Id(Some(_))
+    )
+}
+
+/// Whether a prompt has had its time once its page is left.
+fn prompt_outdated(prompt: &PendingPromptState, now: Instant) -> bool {
+    now.saturating_duration_since(prompt.since) >= PROMPT_AFTER_LEAVING
+}
+
 fn handle_login_submit(
     app: &AppHandle,
     store: &SqliteStore,
@@ -817,12 +956,20 @@ fn handle_login_submit(
     let Ok(origin) = NormalizedOrigin::from_url(committed_url) else {
         return;
     };
-    let Ok(username) = validate_username(&raw_username) else {
+    let Ok(mut username) = validate_username(&raw_username) else {
         return;
     };
     let Ok(password) = validate_password(raw_password.as_str()) else {
         return;
     };
+    if username.is_empty() {
+        // The step before this one asked for the name.
+        let state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        username = state
+            .steps
+            .username(tab_id, storage_profile, &origin, Instant::now())
+            .unwrap_or_default();
+    }
     let save_enabled = pref_enabled(store, "autofill.save-passwords");
     let never_saved = matches!(
         store.autofill_call(
@@ -836,19 +983,20 @@ fn handle_login_submit(
     );
 
     let mut existing_match: Option<(String, Zeroizing<String>)> = None;
-    if let AutofillStoreReply::Logins(logins) = store.autofill_call(
-        storage_profile,
-        AutofillStoreCall::ListLogins {
-            origin: Some(origin.as_str().to_owned()),
-        },
-    ) {
-        if let Some(found) = logins.into_iter().find(|l| l.username == username) {
-            #[cfg(windows)]
-            if let Ok(plain) = unseal_secret(&found.password_enc, PURPOSE_LOGIN) {
-                existing_match = Some((found.id, plain));
-            }
-            #[cfg(not(windows))]
-            let _ = found;
+    for login in site_logins(store, storage_profile, &origin) {
+        if login.username != username {
+            continue;
+        }
+        let Ok(plain) = unseal_secret(&login.password_enc, PURPOSE_LOGIN) else {
+            continue;
+        };
+        let here = login.origin == origin.as_str();
+        // Saved just so for another host of the site: nothing to ask.
+        if here || plain.as_str() == password.as_str() {
+            existing_match = Some((login.id, plain));
+        }
+        if here {
+            break;
         }
     }
 
@@ -866,12 +1014,38 @@ fn handle_login_submit(
         SavePromptDecision::Ignore | SavePromptDecision::Unchanged => return,
     };
 
+    // Only where the person asked for it. One without a name is still asked
+    // about, so it can be given one.
+    let unasked = store.app_setting("autofill.auto-save-passwords").as_deref() == Some("true");
+    if unasked
+        && !username.is_empty()
+        && save_login(
+            store,
+            storage_profile,
+            existing_id.clone(),
+            &origin,
+            username.clone(),
+            &password,
+        )
+    {
+        let payload = AutofillPromptChanged {
+            prompt: None,
+            indicator: None,
+            saved_for: Some(origin.host()),
+        };
+        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        state.prompt = None;
+        emit_to_privileged(app, MAIN_LABEL, EVENT_PROMPT, &payload);
+        return;
+    }
+
     let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
     state.prompt = Some(PendingPromptState {
         tab_id,
         storage_profile,
         origin,
         visible: true,
+        since: Instant::now(),
         candidate: PendingCandidate::Login {
             existing_id,
             username,
@@ -960,6 +1134,7 @@ fn handle_card_submit(
         storage_profile,
         origin,
         visible: true,
+        since: Instant::now(),
         candidate: PendingCandidate::Card {
             existing_id,
             cardholder_name,
@@ -1018,6 +1193,7 @@ pub(crate) async fn autofill_prompt_accept(
                 username,
                 password,
             } => {
+                let username_seen = username.clone();
                 let final_user = match input.username.as_deref() {
                     Some(u) => match validate_username(u) {
                         Ok(valid) => valid,
@@ -1025,26 +1201,16 @@ pub(crate) async fn autofill_prompt_accept(
                     },
                     None => username,
                 };
-                #[cfg(windows)]
-                let Ok(password_enc) = seal_secret(password.as_bytes(), PURPOSE_LOGIN) else {
-                    return false;
-                };
-                #[cfg(not(windows))]
-                let password_enc: Vec<u8> = {
-                    let _ = (existing_id, final_user, password);
-                    return false;
-                };
-                matches!(
-                    store.autofill_call(
-                        pending.storage_profile,
-                        AutofillStoreCall::UpsertLogin(UpsertLoginInput {
-                            id: existing_id,
-                            origin: pending.origin.as_str().to_owned(),
-                            username: final_user,
-                            password_enc,
-                        }),
-                    ),
-                    AutofillStoreReply::Id(Some(_))
+                // A name changed in the prompt is another account, not a new
+                // name for the one whose password is being updated.
+                let id = existing_id.filter(|_| final_user == username_seen);
+                save_login(
+                    &store,
+                    pending.storage_profile,
+                    id,
+                    &pending.origin,
+                    final_user,
+                    &password,
                 )
             }
             PendingCandidate::Card {
@@ -1241,10 +1407,11 @@ fn pick_and_fill(store: &SqliteStore, focus: PickTarget, item_id: String) -> Aut
                     log_unfilled("RecordUnavailable");
                     return AutofillPickOutcome::Failed;
                 };
-                // Enforce exact-origin match on fill as well as lookup!
-                if record.origin != focus.origin {
+                // The rule the row was offered by holds for the fill as well.
+                let page = NormalizedOrigin::from_url(&focus.origin);
+                let Some(page) = page.ok().filter(|page| may_offer(&record.origin, page)) else {
                     return AutofillPickOutcome::Stale;
-                }
+                };
                 #[cfg(windows)]
                 let Ok(password) = unseal_secret(&record.password_enc, PURPOSE_LOGIN) else {
                     log_unfilled("UnsealFailed");
@@ -1259,6 +1426,17 @@ fn pick_and_fill(store: &SqliteStore, focus: PickTarget, item_id: String) -> Aut
                     focus.storage_profile,
                     AutofillStoreCall::TouchLogin { id: item_id },
                 );
+                {
+                    let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+                    state.steps.remember(
+                        focus.tab_id,
+                        focus.storage_profile,
+                        page,
+                        record.username.clone(),
+                        Some(record.id.clone()),
+                        Instant::now(),
+                    );
+                }
                 AutofillFillPayload::Password {
                     field_id: Some(focus.field_id),
                     username: record.username,
@@ -2003,6 +2181,57 @@ pub(crate) async fn autofill_never_save_remove(
     .unwrap_or(false)
 }
 
+/// Adds a site no login is ever offered to be saved for.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn autofill_never_save_add(
+    caller: WebviewWindow,
+    site: String,
+    space_id: Option<String>,
+) -> bool {
+    if !authorize(&caller, CallerPolicy::Main, "autofill_never_save_add")
+        || shutdown_started(caller.app_handle())
+    {
+        return false;
+    }
+    let (Some(store), Some(shell)) = (
+        APP_STORE.get().cloned(),
+        caller
+            .app_handle()
+            .try_state::<Handle>()
+            .map(|shell| shell.inner().clone()),
+    ) else {
+        return false;
+    };
+    let site = site.trim();
+    let address = if site.contains("://") {
+        site.to_owned()
+    } else {
+        format!("https://{site}")
+    };
+    let Ok(origin) = NormalizedOrigin::from_url(&address) else {
+        return false;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        resolve_space(&shell, space_id.as_deref())
+            .filter(|space| !space.is_private)
+            .is_some_and(|space| {
+                matches!(
+                    store.autofill_call(
+                        space.storage_profile,
+                        AutofillStoreCall::AddNeverSave {
+                            origin: origin.as_str().to_owned(),
+                            category: AutofillNeverCategory::Password,
+                        },
+                    ),
+                    AutofillStoreReply::Bool(true)
+                )
+            })
+    })
+    .await
+    .unwrap_or(false)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -2111,6 +2340,70 @@ mod tests {
         for failed in [O::ScriptError, O::Timeout, O::Unavailable] {
             assert_eq!(pick_outcome(failed), P::Failed);
         }
+    }
+
+    #[test]
+    fn the_picker_names_the_host_of_a_login_saved_elsewhere_on_the_site() {
+        let (_dir, store, profile) = vault();
+        for (origin, username) in [
+            ("https://accounts.example.com", "ann@example.com"),
+            ("https://www.example.com", "kim@example.com"),
+            ("https://ann.github.io", "ann"),
+        ] {
+            let origin = NormalizedOrigin::from_url(origin).unwrap();
+            assert!(save_login(
+                &store,
+                profile,
+                None,
+                &origin,
+                username.into(),
+                "pw"
+            ));
+        }
+        let page = NormalizedOrigin::from_url("https://accounts.example.com/login").unwrap();
+        let logins = site_logins(&store, profile, &page);
+        let rows = login_items(&logins, &page, "");
+        let told: Vec<_> = rows
+            .iter()
+            .map(|row| (row.primary.as_str(), row.secondary.as_str(), row.elsewhere))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("ann@example.com", "accounts.example.com", false),
+                ("kim@example.com", "www.example.com", true),
+            ]
+        );
+        assert_eq!(login_items(&logins, &page, "kim").len(), 1);
+        for other in [
+            "https://bob.github.io",
+            "https://example.org",
+            "https://github.io",
+        ] {
+            let other = NormalizedOrigin::from_url(other).unwrap();
+            assert!(site_logins(&store, profile, &other).is_empty());
+            assert!(!may_offer("https://ann.github.io", &other));
+        }
+        assert!(!may_offer("http://example.com", &page));
+    }
+
+    #[test]
+    fn a_prompt_outlives_the_page_the_login_left() {
+        let since = Instant::now();
+        let prompt = PendingPromptState {
+            tab_id: ItemId::generate(),
+            storage_profile: ProfileId::generate(),
+            origin: NormalizedOrigin::from_url("https://example.com").unwrap(),
+            visible: true,
+            since,
+            candidate: PendingCandidate::Login {
+                existing_id: None,
+                username: "ann".into(),
+                password: Zeroizing::new("pw".into()),
+            },
+        };
+        assert!(!prompt_outdated(&prompt, since + Duration::from_secs(30)));
+        assert!(prompt_outdated(&prompt, since + PROMPT_AFTER_LEAVING));
     }
 
     #[test]

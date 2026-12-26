@@ -10,12 +10,14 @@ const native = vi.hoisted(() => ({
   autofillCardDelete: vi.fn(),
   autofillFormEntryDelete: vi.fn(),
   autofillFormEntriesClear: vi.fn(),
+  autofillNeverSaveAdd: vi.fn(),
   autofillNeverSaveRemove: vi.fn(),
 }));
 
 const prefs = vi.hoisted(() => ({
   values: {
     "autofill.save-passwords": "true",
+    "autofill.auto-save-passwords": "false",
     "autofill.save-cards": "true",
     "autofill.save-forms": "true",
   } as Record<string, string>,
@@ -114,5 +116,23 @@ describe("AutofillPage", () => {
       "password",
       "space-work",
     );
+  });
+
+  it("keeps auto-save off until it is asked for, and takes sites never to save for", async () => {
+    native.autofillNeverSaveAdd.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const screen = await render(AutofillPage);
+    const auto = screen.getByRole("switch", { name: "Auto-save logins without asking" });
+    await expect.element(auto).not.toBeChecked();
+    await auto.click();
+    expect(prefs.set).toHaveBeenCalledWith("autofill.auto-save-passwords", "true");
+
+    const site = screen.getByRole("textbox", { name: "Site never to save logins for" });
+    await site.fill("http://plain.example");
+    await screen.getByRole("button", { name: "Add site" }).click();
+    await expect.element(screen.getByRole("alert")).toHaveTextContent("https://");
+    await site.fill("shop.example");
+    await screen.getByRole("button", { name: "Add site" }).click();
+    expect(native.autofillNeverSaveAdd).toHaveBeenLastCalledWith("shop.example", "space-work");
+    await expect.element(site).toHaveValue("");
   });
 });

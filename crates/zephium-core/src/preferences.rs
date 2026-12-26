@@ -76,6 +76,7 @@ pub const KEYS: &[&str] = &[
     "zoom.default",
     "privacy.smartscreen",
     "autofill.save-passwords",
+    "autofill.auto-save-passwords",
     "autofill.save-cards",
     "autofill.save-forms",
     "download-indicator.visibility",
@@ -480,6 +481,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "updates.auto-check"
         | "privacy.smartscreen"
         | "autofill.save-passwords"
+        | "autofill.auto-save-passwords"
         | "autofill.save-cards"
         | "autofill.save-forms"
         | "clipboard.enabled"

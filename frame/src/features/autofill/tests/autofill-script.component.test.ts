@@ -123,7 +123,9 @@ describe("autofill_script.js DOM detection & React-compatible fill", () => {
     email.focus();
     const events = JSON.parse(api.drain()) as Array<Record<string, unknown>>;
     const focus = events.find((e) => e.kind === "focus");
-    expect(focus).toMatchObject({ category: "form" });
+    // It may be a login's first step; where no account is saved, native offers
+    // it what any form is.
+    expect(focus).toMatchObject({ category: "password", formKey: "contact_email" });
     const fieldId = String(focus?.fieldId);
 
     // General form answer fills the exact tracked field even after blur.

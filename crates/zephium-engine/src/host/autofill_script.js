@@ -14,12 +14,14 @@
   const selectValGet = selectValDesc && selectValDesc.get;
   const selectValSet = selectValDesc && selectValDesc.set;
   const getRect = Element.prototype.getBoundingClientRect;
+  const checkVisible = Element.prototype.checkVisibility;
   const qsa = Document.prototype.querySelectorAll;
   const elQsa = Element.prototype.querySelectorAll;
   const addListener = EventTarget.prototype.addEventListener;
   const dispatchEvt = EventTarget.prototype.dispatchEvent;
   const NativeEvent = globalThis.Event;
   const NativeInputEvent = globalThis.InputEvent;
+  const NativeFocusEvent = globalThis.FocusEvent;
   const NativeMutationObserver = globalThis.MutationObserver;
   const getComputed = globalThis.getComputedStyle;
   const pushStateOrig = History.prototype.pushState;
@@ -43,10 +45,25 @@
   let trackedPasswordEl = null;
   let trackedUsernameEl = null;
   let trackedCardForm = null;
-  let lastSubmittedLoginSig = "";
+  // The login last told of, whole: a changed password may be as long as the old.
+  let lastLogin = null;
+  // Fields that were a password once. A page that shows one turns it into a
+  // text field, which is a password all the same.
+  const secret = new WeakSet();
   let lastSubmittedCardSig = "";
 
   const CVV_RE = /\b(cvv|cvc|csc|cid|cc-csc|security[-_\s]?code|card[-_\s]?code)\b/i;
+  // What a login asks for beside the password, in the words sites use.
+  const IDENTIFIER_RE =
+    /(e-?mail|user|login|log[-_\s]?in|phone|\btel\b|mobile|ponsel|\bhp\b|no[-_\s]?hp|nomor|account|akun|identifier|\bnip\b|member[-_\s]?id)/i;
+  // Codes, puzzles and searches, which are no part of a login that is kept.
+  const NOT_LOGIN_RE =
+    /(one[-_\s]?time|\botp\b|2fa|mfa|totp|verif|kode|captcha|pass[-_\s]?code|security[-_\s]?code|\bcode\b|\bpin\b|search|query|cari\b|coupon|voucher|promo)/i;
+  // Buttons that do something other than send the form they stand in.
+  const NOT_SUBMIT_RE =
+    /(show|hide|reveal|toggle|forgot|reset|lihat|tampil|sembunyi|lupa|close|cancel|batal|tutup|back|kembali)/i;
+  const SUBMIT_RE =
+    /(log[-_\s]?in|sign[-_\s]?in|sign[-_\s]?up|log[-_\s]?on|next|continue|submit|register|create|save|change|update|masuk|lanjut|berikut|daftar|kirim|simpan|ubah)/i;
   const SENSITIVE_FORM_RE =
     /(password|passwd|pwd|passcode|cc-|cc_|cardnumber|card[-_]?number|cardno|cvv|cvc|csc|cid|security[-_]?code|otp|2fa|mfa|totp|one[-_]?time|pin|captcha|csrf|xsrf|token|nonce|secret|ssn|nik|ktp|npwp|iban|search|query)/i;
 
@@ -67,6 +84,7 @@
     const text = String(value);
     filling = true;
     try {
+      focusEvents(el, "focus", "focusin");
       if (el instanceof HTMLInputElement && inputValSet) {
         apply(inputValSet, el, [text]);
       } else if (el instanceof HTMLSelectElement && selectValSet) {
@@ -89,12 +107,20 @@
       }
       apply(dispatchEvt, el, [inputEvent]);
       apply(dispatchEvt, el, [new NativeEvent("change", { bubbles: true })]);
+      focusEvents(el, "blur", "focusout");
       return true;
     } catch (_) {
       return false;
     } finally {
       filling = false;
     }
+  }
+
+  // Frameworks check a field as it is left, and some take its value only then.
+  // The real focus stays where it is, on the field the person chose.
+  function focusEvents(el, own, bubbling) {
+    apply(dispatchEvt, el, [new NativeFocusEvent(own, { composed: true })]);
+    apply(dispatchEvt, el, [new NativeFocusEvent(bubbling, { bubbles: true, composed: true })]);
   }
 
   function isVisibleInput(el) {
@@ -107,6 +133,10 @@
       if (Number.parseFloat(style.opacity || "1") <= 0.01) return false;
       const rect = apply(getRect, el, []);
       if (!rect || rect.width < 2 || rect.height < 2) return false;
+      // Hidden by what it stands in, or put where no scrolling reaches: a page
+      // would collect there what the person cannot see being filled.
+      if (checkVisible && !apply(checkVisible, el, [{ opacityProperty: true, visibilityProperty: true }])) return false;
+      if (rect.right + globalThis.scrollX <= 0 || rect.bottom + globalThis.scrollY <= 0) return false;
       return true;
     } catch (_) {
       return false;
@@ -147,11 +177,6 @@
     return ref ? apply(derefWeak, ref, []) : undefined;
   }
 
-  function containerOf(el) {
-    if (el.form) return el.form;
-    return el.closest('[role="dialog"], main, section, article, div') || document.body;
-  }
-
   function inputsIn(root) {
     if (!root) return [];
     try {
@@ -161,26 +186,106 @@
     }
   }
 
+  function isTextual(el) {
+    if (!(el instanceof HTMLInputElement) || secret.has(el)) return false;
+    return el.type === "email" || el.type === "text" || el.type === "tel";
+  }
+
+  function isPassword(el) {
+    if (!(el instanceof HTMLInputElement)) return false;
+    if (el.type === "password") {
+      // A code is often asked for in a password field.
+      const h = fieldHint(el);
+      if (h.ac.includes("one-time-code") || isCvvField(el)) return false;
+      if (h.ac === "" && NOT_LOGIN_RE.test(`${h.name} ${h.id}`) && !/pass|pwd|sandi/i.test(h.combined)) return false;
+      secret.add(el);
+      return true;
+    }
+    return secret.has(el);
+  }
+
+  function canIdentify(el) {
+    if (!isTextual(el) || isCvvField(el)) return false;
+    const h = fieldHint(el);
+    if (h.ac.includes("cc-") || h.ac.includes("one-time-code")) return false;
+    return !NOT_LOGIN_RE.test(`${h.name} ${h.id}`) || IDENTIFIER_RE.test(`${h.name} ${h.id}`);
+  }
+
+  // A field that asks who is signing in, by what it is called.
+  function isIdentifier(el) {
+    if (!canIdentify(el)) return false;
+    const h = fieldHint(el);
+    if (h.ac.includes("username") || h.ac.includes("webauthn")) return true;
+    if (NOT_LOGIN_RE.test(h.combined) || el.getAttribute("role") === "searchbox") return false;
+    return el.type === "email" || h.ac.includes("email") || IDENTIFIER_RE.test(h.combined);
+  }
+
+  // What belongs together with a field. Without a form, an app may wrap every
+  // field in boxes of its own: it is the nearest box that also holds the
+  // field's counterpart, or else the nearest one there is.
+  function containerOf(el) {
+    if (el.form) return el.form;
+    const wants = isPassword(el) ? isIdentifier : isPassword;
+    let steps = 0;
+    for (let box = el.parentElement; box && steps < 12; box = box.parentElement, steps += 1) {
+      if (inputsIn(box).some((c) => c !== el && isVisibleInput(c) && wants(c))) return box;
+      if (box === document.body || box.tagName === "FORM") break;
+    }
+    return el.closest('[role="dialog"], main, section, article, div') || document.body;
+  }
+
+  // The box a button sends, where no form says: the nearest with something in it.
+  function sentBy(button) {
+    if (button.form) return button.form;
+    const form = button.closest("form");
+    if (form) return form;
+    let steps = 0;
+    for (let box = button.parentElement; box && steps < 12; box = box.parentElement, steps += 1) {
+      if (inputsIn(box).some((c) => c instanceof HTMLInputElement && isVisibleInput(c) && valOf(c) !== "")) return box;
+      if (box === document.body) break;
+    }
+    return containerOf(button);
+  }
+
   function findPasswordPeer(el) {
-    const root = containerOf(el);
-    const all = inputsIn(root);
-    return all.find((cand) => cand instanceof HTMLInputElement && cand.type === "password" && isVisibleInput(cand)) || null;
+    return inputsIn(containerOf(el)).find((cand) => isVisibleInput(cand) && isPassword(cand)) || null;
   }
 
   function findUsernamePeer(passwordEl) {
-    const root = containerOf(passwordEl);
-    const all = inputsIn(root);
-    const idx = all.indexOf(passwordEl);
-    for (let i = idx - 1; i >= 0; i--) {
-      const cand = all[i];
-      if (!(cand instanceof HTMLInputElement) || !isVisibleInput(cand)) continue;
-      if (cand.type === "email" || cand.type === "text" || cand.type === "tel") {
-        const h = fieldHint(cand);
-        if (isCvvField(cand) || h.ac.includes("cc-") || h.ac.includes("one-time-code")) continue;
-        return cand;
-      }
-    }
-    return null;
+    const all = inputsIn(containerOf(passwordEl));
+    const before = all.slice(0, Math.max(0, all.indexOf(passwordEl))).reverse();
+    const shown = before.filter((cand) => isVisibleInput(cand) && canIdentify(cand));
+    return shown.find(isIdentifier) || shown[0] || null;
+  }
+
+  // The name a password step carries along without showing it. It is only read,
+  // never filled.
+  function carriedName(root) {
+    const found = inputsIn(root).find((c) => {
+      if (!(c instanceof HTMLInputElement) || c.type === "password" || secret.has(c) || valOf(c) === "") return false;
+      return fieldHint(c).ac.includes("username") || (isTextual(c) && !isVisibleInput(c) && isIdentifier(c));
+    });
+    return found ? valOf(found).trim() : "";
+  }
+
+  // Which of a form's passwords is the one to keep: a new one where there is
+  // one, as when an account is made or a password changed.
+  function passwordToKeep(controls) {
+    const filled = controls.filter((c) => isPassword(c) && valOf(c) !== "");
+    if (filled.length < 2) return filled[0] || null;
+    const marked = filled.find((c) => fieldHint(c).ac.includes("new-password"));
+    if (marked) return marked;
+    // One value given twice is new and its confirmation; of two that differ
+    // the first is the old one.
+    const twice = filled.find((c, at) => filled.some((d, other) => other > at && valOf(d) === valOf(c)));
+    return twice || filled[1];
+  }
+
+  function tellLogin(username, password) {
+    if (password === "" || password.length > 4096) return;
+    if (lastLogin && lastLogin.username === username && lastLogin.password === password) return;
+    lastLogin = { username, password };
+    enqueue({ kind: "login_submit", username, password });
   }
 
   function classifyCardRole(el) {
@@ -226,11 +331,12 @@
     if (isCvvField(el)) return null;
     const type = (el.type || "text").toLowerCase();
     const h = fieldHint(el);
-    if (type === "password") {
+    if (isPassword(el)) {
       trackedPasswordEl = el;
       trackedUsernameEl = findUsernamePeer(el);
       return { category: "password", fieldKey: "password" };
     }
+    if (type === "password") return null;
     const cardRole = classifyCardRole(el);
     if (cardRole === "cvv_ignore") return null;
     if (cardRole) {
@@ -238,20 +344,27 @@
       return { category: "payment", fieldKey: cardRole };
     }
     if (type === "email" || type === "text" || type === "tel") {
-      if (h.ac.includes("username") || findPasswordPeer(el)) {
-        const pw = findPasswordPeer(el);
-        if (pw) {
-          trackedPasswordEl = pw;
-          trackedUsernameEl = el;
-          return { category: "password", fieldKey: "username" };
-        }
+      const pw = canIdentify(el) ? findPasswordPeer(el) : null;
+      if (pw) {
+        trackedPasswordEl = pw;
+        trackedUsernameEl = el;
+        return { category: "password", fieldKey: "username" };
       }
+      // A login that asks for the password on its next step. Where no account
+      // is saved, the field is offered what any form is.
+      if (isIdentifier(el)) return { category: "password", fieldKey: "username", formKey: formKeyOf(el, h, type) || "" };
     }
+    const key = formKeyOf(el, h, type);
+    return key ? { category: "form", fieldKey: key } : null;
+  }
+
+  function formKeyOf(el, h, type) {
     if (type !== "text" && type !== "email" && type !== "tel" && type !== "url") return null;
+    if (secret.has(el)) return null;
     if (h.ac === "off" || h.ac === "false" || h.ac.includes("one-time-code")) return null;
     const rawKey = h.ac || h.name || h.id;
     if (!rawKey || rawKey === "q" || rawKey === "s" || SENSITIVE_FORM_RE.test(rawKey)) return null;
-    return { category: "form", fieldKey: rawKey.slice(0, 64) };
+    return rawKey.slice(0, 64);
   }
 
   function rectOf(el) {
@@ -276,6 +389,7 @@
       fieldId: id,
       category: info.category,
       fieldKey: info.fieldKey,
+      formKey: info.formKey || "",
       rect: rectOf(el),
       query: prefix,
     });
@@ -284,17 +398,17 @@
   function captureContainer(root) {
     if (!root) return;
     const controls = inputsIn(root);
-    // 1. Login candidate
-    const pwEl = controls.find((c) => c instanceof HTMLInputElement && c.type === "password" && valOf(c).length > 0);
+    // 1. Login candidate, or the first step of one
+    const pwEl = passwordToKeep(controls);
     if (pwEl) {
-      const userEl = findUsernamePeer(pwEl) || trackedUsernameEl;
-      const username = userEl ? valOf(userEl).trim() : "";
-      const password = valOf(pwEl);
-      const sig = `${username}\0${password.length}`;
-      if (password.length > 0 && sig !== lastSubmittedLoginSig) {
-        lastSubmittedLoginSig = sig;
-        enqueue({ kind: "login_submit", username, password });
-      }
+      const first = controls.find((c) => isPassword(c) && isVisibleInput(c)) || pwEl;
+      const userEl = findUsernamePeer(first) || (trackedPasswordEl === pwEl ? trackedUsernameEl : null);
+      const username = (userEl && valOf(userEl).trim()) || carriedName(root);
+      tellLogin(username, valOf(pwEl));
+    } else {
+      const named = controls.filter((c) => isVisibleInput(c) && isIdentifier(c) && valOf(c).trim() !== "");
+      const name = named.length === 1 ? valOf(named[0]).trim() : "";
+      if (name !== "" && name.length <= 256) enqueue({ kind: "login_identifier", username: name });
     }
 
     // 2. Payment card candidate (EXPLICITLY NEVER reading CVV/CVC!)
@@ -345,7 +459,7 @@
     const entries = [];
     for (const c of controls) {
       if (!(c instanceof HTMLInputElement) || !isVisibleInput(c)) continue;
-      if (isCvvField(c) || c.type === "password") continue;
+      if (isCvvField(c) || c.type === "password" || secret.has(c)) continue;
       if (classifyCardRole(c)) continue;
       const type = (c.type || "text").toLowerCase();
       if (type !== "text" && type !== "email" && type !== "tel" && type !== "url") continue;
@@ -362,15 +476,22 @@
     }
   }
 
+  // Whether pressing a button sends what stands beside it: by its type where
+  // that says so, else by its words. One that shows a password does not.
+  function sends(button) {
+    const type = (button.getAttribute("type") || "").toLowerCase();
+    if (type === "reset") return false;
+    if (type === "submit") return true;
+    const words = `${button.getAttribute("aria-label") || ""} ${button.id} ${(button.textContent || "").slice(0, 80)}`;
+    if (SUBMIT_RE.test(words)) return true;
+    if (type === "button" || button.tagName !== "BUTTON") return false;
+    return !NOT_SUBMIT_RE.test(words);
+  }
+
   function captureTrackedPending() {
     if (trackedPasswordEl && valOf(trackedPasswordEl).length > 0) {
       const username = trackedUsernameEl ? valOf(trackedUsernameEl).trim() : "";
-      const password = valOf(trackedPasswordEl);
-      const sig = `${username}\0${password.length}`;
-      if (sig !== lastSubmittedLoginSig) {
-        lastSubmittedLoginSig = sig;
-        enqueue({ kind: "login_submit", username, password });
-      }
+      tellLogin(username, valOf(trackedPasswordEl));
     }
     if (trackedCardForm) {
       captureContainer(trackedCardForm);
@@ -380,7 +501,7 @@
   apply(addListener, document, [
     "focusin",
     (e) => {
-      if (!(e.target instanceof HTMLInputElement)) return;
+      if (filling || !(e.target instanceof HTMLInputElement)) return;
       if (suppressFocusId !== null) {
         const skip = idMap.get(e.target) === suppressFocusId && Date.now() < suppressFocusUntil;
         suppressFocusId = null;
@@ -404,7 +525,7 @@
   apply(addListener, document, [
     "focusout",
     () => {
-      if (lastFocusedId !== null) {
+      if (!filling && lastFocusedId !== null) {
         lastFocusedId = null;
         enqueue({ kind: "blur" });
       }
@@ -423,12 +544,9 @@
   apply(addListener, document, [
     "click",
     (e) => {
-      const target = e.target instanceof Element ? e.target.closest('button, input[type="submit"]') : null;
-      if (!target) return;
-      const type = (target.getAttribute("type") || "submit").toLowerCase();
-      if (type === "submit" || target.tagName === "BUTTON") {
-        captureContainer(containerOf(target));
-      }
+      const target =
+        e.target instanceof Element ? e.target.closest('button, input[type="submit"], [role="button"]') : null;
+      if (target && sends(target)) captureContainer(sentBy(target));
     },
     true,
   ]);
@@ -510,12 +628,11 @@
     if (payload.kind === "password") {
       const root = containerOf(target);
       const pwEl =
-        target.type === "password"
+        isPassword(target)
           ? target
-          : findPasswordPeer(target) ||
-            inputsIn(root).find((c) => c instanceof HTMLInputElement && c.type === "password" && isVisibleInput(c));
+          : findPasswordPeer(target) || inputsIn(root).find((c) => isVisibleInput(c) && isPassword(c));
       const userEl =
-        target.type === "password" ? findUsernamePeer(target) : target;
+        isPassword(target) ? findUsernamePeer(target) : canIdentify(target) ? target : null;
       let ok = false;
       if (userEl && isVisibleInput(userEl) && typeof payload.username === "string") {
         ok = setVal(userEl, payload.username) || ok;
@@ -550,7 +667,7 @@
     }
 
     if (payload.kind === "form" && typeof payload.value === "string") {
-      if (isCvvField(target) || target.type === "password") return "rejected_field";
+      if (isCvvField(target) || target.type === "password" || secret.has(target)) return "rejected_field";
       return setVal(target, payload.value) ? "filled" : "rejected_field";
     }
 

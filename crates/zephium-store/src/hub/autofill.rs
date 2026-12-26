@@ -170,6 +170,40 @@ impl Hub {
         Ok(results)
     }
 
+    /// The logins of an origin and, where `domain` names one, of every HTTPS
+    /// host under it. The caller settles which of them are the same site.
+    pub(crate) fn autofill_list_site_logins(
+        &self,
+        storage_profile: ProfileId,
+        origin: &str,
+        domain: Option<&str>,
+    ) -> rusqlite::Result<Vec<StoredLoginRecord>> {
+        let mut logins = self.autofill_list_logins(storage_profile, Some(origin))?;
+        let Some(domain) = domain else {
+            return Ok(logins);
+        };
+        let apex = format!("https://{domain}");
+        let under = format!(".{domain}");
+        let mut origins = self.meta.prepare(
+            "SELECT DISTINCT origin FROM saved_logins
+             WHERE storage_profile = ?1 AND origin <> ?2
+               AND (origin = ?3
+                    OR (substr(origin, 1, 8) = 'https://'
+                        AND substr(origin, -length(?4)) = ?4))
+             ORDER BY origin LIMIT 32",
+        )?;
+        let others = origins
+            .query_map(
+                params![storage_profile.to_string(), origin, apex, under],
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for other in others {
+            logins.extend(self.autofill_list_logins(storage_profile, Some(&other))?);
+        }
+        Ok(logins)
+    }
+
     pub(crate) fn autofill_get_login(
         &self,
         storage_profile: ProfileId,
@@ -803,6 +837,52 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_site_s_logins_are_its_own_first_and_then_its_other_hosts() {
+        let mut hub = Hub::in_memory().unwrap();
+        let (profile, storage_b) = (ProfileId::generate(), ProfileId::generate());
+        let (space_a, space_b) = (SpaceId::generate(), SpaceId::generate());
+        hub.save(&session_two_spaces(profile, space_a, space_b, storage_b))
+            .unwrap();
+        for (vault, origin) in [
+            (profile, "https://example.com"),
+            (profile, "https://www.example.com"),
+            (profile, "https://login.example.com"),
+            (profile, "https://notexample.com"),
+            (profile, "https://example.com.evil.test"),
+            (profile, "http://localhost"),
+            (storage_b, "https://b.example.com"),
+        ] {
+            hub.autofill_upsert_login(
+                vault,
+                &UpsertLoginInput {
+                    id: None,
+                    origin: origin.into(),
+                    username: "ann".into(),
+                    password_enc: b"x".to_vec(),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        }
+        let of = |domain| -> Vec<String> {
+            hub.autofill_list_site_logins(profile, "https://login.example.com", domain)
+                .unwrap()
+                .into_iter()
+                .map(|login| login.origin)
+                .collect()
+        };
+        assert_eq!(of(None), ["https://login.example.com"]);
+        assert_eq!(
+            of(Some("example.com")),
+            [
+                "https://login.example.com",
+                "https://example.com",
+                "https://www.example.com"
+            ]
+        );
     }
 
     #[test]

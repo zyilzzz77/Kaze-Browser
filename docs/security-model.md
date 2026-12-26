@@ -1588,6 +1588,20 @@ four digits and its expiry are not. DPAPI does not protect them from another pro
 of the same user. A private window's vault is refused at every command, and its pages
 are never observed.
 
+- **Whose login.** A login is offered on the origin it was saved for, and on other
+  HTTPS hosts of the same registrable domain, which the picker then names. The public
+  suffix list, and a list of shared hosts beside it, keep `one.github.io` from
+  `two.github.io`. Plain HTTP pages, other ports and addresses get none. Nothing is
+  filled until the person picks an account; the rule is checked again as it is, and
+  the engine checks the committed origin and navigation before it fills. A field that
+  is hidden or placed out of reach is never filled.
+- **Logins in steps.** The name a first step asked for, or the account chosen there, is
+  kept in memory for that tab, vault and site for five minutes. Leaving the site or
+  closing the tab ends it.
+- **What a page tells.** The page script tells of a login as it is sent, by form,
+  button, Enter, or its password field going away. Everything it tells is the page's
+  word: it can offer to save, and saves by itself only where the person switched
+  "Auto-save logins without asking" on.
 - **Files of passwords.** An import is read in Rust, up to 16 MiB. The interface is
   told counts only and answers with a ticket; until then the passwords wait in memory
   that is wiped when dropped, for five minutes at most. Logins of plain HTTP sites

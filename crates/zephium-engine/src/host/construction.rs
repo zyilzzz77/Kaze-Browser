@@ -2160,6 +2160,8 @@ impl EngineHost {
             match transition {
                 NavigationTransition::Started(epoch) => {
                     picture_page();
+                    #[cfg(target_os = "windows")]
+                    let _ = super::try_with(move |host| host.drain_autofill_before_leaving(id));
                     #[cfg(target_os = "macos")]
                     if let Some(broker) = load_file_uploads.upgrade() {
                         broker.cancel();

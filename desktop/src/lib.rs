@@ -2299,6 +2299,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             autofill::autofill_card_delete,
             autofill::autofill_form_entry_delete,
             autofill::autofill_form_entries_clear,
+            autofill::autofill_never_save_add,
             autofill::autofill_never_save_remove,
             mini::peek_action,
             mini::peek_place,

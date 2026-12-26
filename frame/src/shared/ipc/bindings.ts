@@ -799,6 +799,8 @@ export const commands = {
 	autofillCardDelete: (id: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_card_delete", { id, spaceId }),
 	autofillFormEntryDelete: (id: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_form_entry_delete", { id, spaceId }),
 	autofillFormEntriesClear: (spaceId: string | null) => __TAURI_INVOKE<number>("autofill_form_entries_clear", { spaceId }),
+	/**  Adds a site no login is ever offered to be saved for. */
+	autofillNeverSaveAdd: (site: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_never_save_add", { site, spaceId }),
 	autofillNeverSaveRemove: (origin: string, category: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_never_save_remove", { origin, category, spaceId }),
 	peekAction: (action: PeekIntent) => __TAURI_INVOKE<OperationAdmission>("peek_action", { action }),
 	/**
@@ -1440,6 +1442,8 @@ export type AutofillPromptChanged = {
 	 *  can show a subtle key/card indicator to reopen before navigating away.
 	 */
 	indicator: string | null,
+	/**  The site a login was just saved for without asking. */
+	saved_for: string | null,
 };
 
 export type AutofillPromptView = {
@@ -1471,6 +1475,8 @@ export type AutofillSuggestionItemView = {
 	kind: string,
 	primary: string,
 	secondary: string,
+	/**  Saved for another host of the page's site, which `secondary` names. */
+	elsewhere: boolean,
 };
 
 export type AutofillSuggestionsChanged = {

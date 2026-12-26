@@ -611,6 +611,11 @@ pub enum AutofillStoreCall {
         id: String,
     },
     UpsertLogin(crate::hub::autofill::UpsertLoginInput),
+    /// The logins of an origin and of the other hosts under `domain`.
+    ListSiteLogins {
+        origin: String,
+        domain: Option<String>,
+    },
     /// One batch of an import, written as a whole.
     ImportLogins(Vec<crate::hub::autofill::UpsertLoginInput>),
     TouchLogin {
@@ -2882,6 +2887,10 @@ fn actor(
                 let out = match call {
                     AutofillStoreCall::ListLogins { origin } => hub
                         .autofill_list_logins(storage_profile, origin.as_deref())
+                        .map(AutofillStoreReply::Logins)
+                        .unwrap_or(AutofillStoreReply::Failed),
+                    AutofillStoreCall::ListSiteLogins { origin, domain } => hub
+                        .autofill_list_site_logins(storage_profile, &origin, domain.as_deref())
                         .map(AutofillStoreReply::Logins)
                         .unwrap_or(AutofillStoreReply::Failed),
                     AutofillStoreCall::GetLogin { id } => hub
