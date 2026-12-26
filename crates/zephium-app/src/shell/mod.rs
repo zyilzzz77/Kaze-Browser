@@ -660,7 +660,7 @@ impl Shell {
         self.tab_preferences = tabs::TabPreferences::load(&*self.store);
         self.proxy = network::ProxyPreference::load(&*self.store);
         self.zoom = ZoomState::load(&*self.store);
-        self.residency = ResidencyState::load(&*self.store);
+        self.residency = ResidencyState::load(&*self.store, self.engine.installed_memory());
         self.blocker.initialize_catalog();
     }
 

@@ -2403,6 +2403,18 @@ pub fn resume(view: &wry::WebView) {
     let _ = unsafe { v3.Resume() };
 }
 
+/// The physical memory Windows can use, in bytes.
+pub fn installed_memory() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: an initialized out value that says its own size.
+    unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+    (status.ullTotalPhys > 0).then_some(status.ullTotalPhys)
+}
+
 /// Asks a view that keeps running to hold little physical memory, or gives it
 /// back its usual measure. False when this runtime cannot.
 pub fn set_low_memory(view: &wry::WebView, low: bool) -> bool {

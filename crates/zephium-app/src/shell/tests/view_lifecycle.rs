@@ -1245,9 +1245,9 @@ fn performance_preferences_load_durably_and_pressure_restores_preferred_targets(
     });
     assert_eq!(shell.residency.warm_view_limit, 0);
     shell.handle(Command::SetMemoryPressure(MemoryPressure::Normal));
-    assert_eq!(shell.residency.warm_view_limit, 2);
+    assert_eq!(shell.residency.warm_view_limit, 1);
     let (restarted, _, _) = setup_with(store);
-    assert_eq!(restarted.residency.warm_view_limit, 2);
+    assert_eq!(restarted.residency.warm_view_limit, 1);
 }
 
 #[test]
@@ -2376,4 +2376,62 @@ fn a_link_opened_out_of_sight_waits_once_enough_pages_are_loaded() {
     });
     let _ = shell.operation_open_url_background("https://bg9.example/".into());
     assert!(open_tabs(&shell, &screen).last().unwrap().1);
+}
+
+#[test]
+fn a_computer_with_less_memory_keeps_fewer_pages_loaded() {
+    use super::super::view_lifecycle::{balanced_view_limit, ResidencyState};
+    let gib = |size: f64| Some((size * f64::from(1 << 30)) as u64);
+    for (memory, limit) in [
+        (gib(3.9), 10),
+        (gib(7.8), 10),
+        (gib(15.7), 16),
+        (gib(23.7), 20),
+        (gib(31.8), 24),
+        (gib(127.0), 24),
+        (None, LIVE_VIEW_PRESSURE_LIMIT),
+    ] {
+        assert_eq!(balanced_view_limit(memory), limit, "{memory:?}");
+    }
+    let store = FakeStore::default();
+    let small = ResidencyState::load(&store, gib(7.8));
+    assert_eq!(
+        (small.warm_view_limit, small.live_view_pressure_limit),
+        (2, 10)
+    );
+    // What the person asked for goes before what the computer has.
+    assert!(store.set_app_setting("performance.memory".into(), "keep-ready".into()));
+    let ready = ResidencyState::load(&store, gib(7.8));
+    assert_eq!(ready.live_view_pressure_limit, 28);
+}
+
+#[test]
+fn saving_memory_lets_pages_go_sooner_but_not_before_the_time_chosen() {
+    let minutes = |minutes: u64| std::time::Duration::from_secs(minutes * 60);
+    let (mut shell, _, _) = setup();
+    shell.handle(Command::Bootstrap);
+    let graces = |shell: &Shell| {
+        (
+            shell.residency.live_view_pressure_limit,
+            shell.residency.dormant_min,
+            shell.residency.discard_idle_min,
+        )
+    };
+    let set = |shell: &mut Shell, key: &str, value: &str| {
+        shell.handle(Command::SetAppSetting {
+            key: key.into(),
+            value: value.into(),
+        });
+    };
+    let balanced = (LIVE_VIEW_PRESSURE_LIMIT, minutes(5), minutes(30));
+    assert_eq!(graces(&shell), balanced);
+    set(&mut shell, "performance.memory", "save-memory");
+    assert_eq!(graces(&shell), (8, minutes(2), minutes(10)));
+    set(&mut shell, "performance.after", "60");
+    assert_eq!(graces(&shell), (8, minutes(2), minutes(60)));
+    set(&mut shell, "performance.memory", "balanced");
+    assert_eq!(
+        graces(&shell),
+        (LIVE_VIEW_PRESSURE_LIMIT, minutes(5), minutes(60))
+    );
 }

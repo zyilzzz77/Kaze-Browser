@@ -1152,6 +1152,10 @@ pub trait Engine {
     /// for pages that may not sleep; one that is shown, or in the dormant set,
     /// is left as it is.
     fn set_low_memory(&self, _ids: Vec<ItemId>) {}
+    /// The physical memory of this computer in bytes, where it is known.
+    fn installed_memory(&self) -> Option<u64> {
+        None
+    }
     /// Drops speculative resources during OS pressure; never evicts user work.
     fn set_memory_pressure(&self, _pressure: MemoryPressure) {}
     /// Requests `EngineEvent::PageMemory` for these live pages where the

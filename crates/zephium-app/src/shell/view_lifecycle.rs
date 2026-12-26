@@ -14,6 +14,25 @@ use zephium_core::ports::engine::MemoryPressure;
 pub(super) const WARM_VIEW_LIMIT: usize = 2;
 pub(super) const LIVE_VIEW_PRESSURE_LIMIT: usize = 24;
 pub(super) const LIVE_VIEW_ABSOLUTE_LIMIT: usize = 64;
+
+/// How many pages may stay loaded where the person chose no preference, by the
+/// memory this computer has. The system keeps some of what is built in, so a
+/// computer sold with 16 GB reports less. Unknown, it is the whole limit.
+pub(super) fn balanced_view_limit(memory: Option<u64>) -> usize {
+    match memory.map(|bytes| bytes >> 30) {
+        Some(0..=11) => 10,
+        Some(12..=19) => 16,
+        Some(20..=29) => 20,
+        Some(30..) | None => LIVE_VIEW_PRESSURE_LIMIT,
+    }
+}
+
+/// How soon hidden pages are suspended and then let go under "Save memory",
+/// the second unless the person chose a time of their own.
+const SAVING_GRACES: (std::time::Duration, std::time::Duration) = (
+    std::time::Duration::from_secs(2 * 60),
+    std::time::Duration::from_secs(10 * 60),
+);
 const _: () = assert!(LIVE_VIEW_ABSOLUTE_LIMIT >= LIVE_VIEW_PRESSURE_LIMIT + MAX_VISIBLE_PANES);
 pub(super) const MAX_CONCURRENT_DISCARD_PROBES: usize = 4;
 /// Pages opened in one go load at once up to this many; of more, the rest wait
@@ -202,7 +221,11 @@ pub(super) struct ResidencyState {
     notifications: NotificationSleepState,
     exceptions: Vec<String>,
     memory_pressure: MemoryPressure,
+    balanced_limit: usize,
     preferred_limits: (usize, usize),
+    saving: bool,
+    /// The time the person chose for a hidden page to be let go after.
+    chosen_idle: Option<std::time::Duration>,
     pub(super) heavy_page: (u64, std::time::Duration),
     pub(super) page_bytes: std::collections::HashMap<ItemId, u64>,
     memory_sampled: Option<std::time::Instant>,
@@ -252,7 +275,10 @@ impl Default for ResidencyState {
             },
             exceptions: Vec::new(),
             memory_pressure: MemoryPressure::Normal,
+            balanced_limit: LIVE_VIEW_PRESSURE_LIMIT,
             preferred_limits: (WARM_VIEW_LIMIT, LIVE_VIEW_PRESSURE_LIMIT),
+            saving: false,
+            chosen_idle: None,
             heavy_page: HEAVY_PAGE,
             page_bytes: std::collections::HashMap::new(),
             memory_sampled: None,
@@ -287,8 +313,14 @@ impl Default for ResidencyState {
 }
 
 impl ResidencyState {
-    pub(super) fn load(store: &dyn zephium_core::ports::store::Store) -> Self {
-        let mut state = Self::default();
+    pub(super) fn load(store: &dyn zephium_core::ports::store::Store, memory: Option<u64>) -> Self {
+        let balanced = balanced_view_limit(memory);
+        let mut state = Self {
+            balanced_limit: balanced,
+            preferred_limits: (WARM_VIEW_LIMIT, balanced),
+            live_view_pressure_limit: balanced,
+            ..Self::default()
+        };
         for key in [
             "performance.sleep",
             "performance.after",
@@ -310,15 +342,17 @@ impl ResidencyState {
             "performance.sleep" => self.sleeping = value == "true",
             "performance.after" => {
                 let minutes = value.parse::<u64>().unwrap_or(30);
-                self.discard_idle_min = std::time::Duration::from_secs(minutes * 60);
-                self.dormant_min = DORMANT_GRACE;
+                self.chosen_idle = Some(std::time::Duration::from_secs(minutes * 60));
+                self.update_graces();
             }
             "performance.memory" => {
                 self.preferred_limits = match value {
-                    "save-memory" => (2, 12),
+                    "save-memory" => (1, 8),
                     "keep-ready" => (10, 28),
-                    _ => (WARM_VIEW_LIMIT, LIVE_VIEW_PRESSURE_LIMIT),
+                    _ => (WARM_VIEW_LIMIT, self.balanced_limit),
                 };
+                self.saving = value == "save-memory";
+                self.update_graces();
                 self.heavy_page = match value {
                     "save-memory" => (160 << 20, std::time::Duration::from_secs(60)),
                     "keep-ready" => (512 << 20, std::time::Duration::from_secs(10 * 60)),
@@ -331,6 +365,16 @@ impl ResidencyState {
             }
             _ => {}
         }
+    }
+
+    fn update_graces(&mut self) {
+        let (dormant, idle) = if self.saving {
+            SAVING_GRACES
+        } else {
+            (DORMANT_GRACE, DISCARD_IDLE_GRACE)
+        };
+        self.dormant_min = dormant;
+        self.discard_idle_min = self.chosen_idle.unwrap_or(idle);
     }
 
     fn update_limits(&mut self) {

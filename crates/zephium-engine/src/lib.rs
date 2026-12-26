@@ -3112,6 +3112,11 @@ impl Engine for WebviewEngine {
         self.run(|| host::best_effort_with(|host| host.release_spare()));
     }
 
+    #[cfg(target_os = "windows")]
+    fn installed_memory(&self) -> Option<u64> {
+        platform::windows::installed_memory()
+    }
+
     fn set_low_memory(&self, ids: Vec<ItemId>) {
         #[cfg(target_os = "windows")]
         self.run(move || {
