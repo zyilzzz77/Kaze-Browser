@@ -225,7 +225,7 @@ export function playTo(origin: Origin | null, target: HTMLElement | null) {
   document.addEventListener("visibilitychange", land, { signal: watch.signal });
   if (across) {
     window.addEventListener("resize", land, { signal: watch.signal });
-    // A title arriving or the pointer moving off resizes the tabs mid-flight:
+    // A title arriving resizes the tabs mid-flight:
     // the plate keeps travelling, to where its tab now is.
     let width = to.width;
     const resized = new ResizeObserver(([entry]) => {

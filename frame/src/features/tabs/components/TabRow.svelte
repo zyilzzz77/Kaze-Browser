@@ -291,26 +291,26 @@
     overflow: hidden;
     white-space: nowrap;
     mask-image: var(--mask-fade-end);
+    mask-repeat: no-repeat;
   }
 
   .tab-label:dir(rtl) {
     mask-image: var(--mask-fade-end-rtl);
+    mask-position: 100% 0;
   }
 
   /* While the close control shows, the title dissolves before it rather than
-     running underneath it. */
+     running underneath it. Only the mask draws in: tabs in the top bar are as
+     wide as their titles ask for, so a title that asked for more under the
+     pointer moved every tab, and could move its own away from the pointer,
+     back and forth on every frame. */
   .browse-tab:is(:hover, :focus-within) .tab-label,
   :global([data-close-buttons="always"]) .browse-tab:has(.tab-close) .tab-label {
-    margin-inline-end: 22px;
+    mask-size: calc(100% - 22px) 100%;
   }
 
   .browse-tab[data-split] .tab-open .tab-label {
     display: none;
-  }
-
-  .browse-tab[data-split]:is(:hover, :focus-within) .tab-label,
-  :global([data-close-buttons="always"]) .browse-tab[data-split] .tab-label {
-    margin-inline-end: 0;
   }
 
   .tab-status {
@@ -401,6 +401,17 @@
 
     .tab-label {
       mask-image: none;
+    }
+
+    /* Without a fade the title is cut off before the close control. */
+    .browse-tab:is(:hover, :focus-within) .tab-label,
+    :global([data-close-buttons="always"]) .browse-tab:has(.tab-close) .tab-label {
+      clip-path: inset(0 22px 0 0);
+    }
+
+    .browse-tab:is(:hover, :focus-within) .tab-label:dir(rtl),
+    :global([data-close-buttons="always"]) .browse-tab:has(.tab-close) .tab-label:dir(rtl) {
+      clip-path: inset(0 0 0 22px);
     }
   }
 </style>
