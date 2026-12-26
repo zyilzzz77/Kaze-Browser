@@ -285,6 +285,34 @@ impl Shell {
         Some((id, self.focus_tab(id)))
     }
 
+    /// Adds a Today tab of the space in front that knows its page and loads
+    /// it once shown, before `before` or last. False when it cannot be one.
+    pub(super) fn open_unloaded_tab(&mut self, input: &str, before: Option<ItemId>) -> bool {
+        let Some((profile, space)) = self.windows.focused().map(|win| (win.profile, win.space))
+        else {
+            return false;
+        };
+        let Some(url) = navigation::classify(input) else {
+            return false;
+        };
+        let today = Placement::Space {
+            space,
+            section: SpaceSection::Today,
+        };
+        // Until its page has said its own name, it goes by its site's.
+        let title = url.host_str().unwrap_or_default().to_owned();
+        let id = ItemId::generate();
+        if self.profile_deletion_quarantines(profile)
+            || !self.items.insert_unloaded_tab(id, today, url, &title)
+        {
+            return false;
+        }
+        if let Some(before) = before {
+            self.items.move_tab_to_root(id, today, Some(before));
+        }
+        true
+    }
+
     /// Moves window focus to `id`: lifecycle bookkeeping plus a lazy view.
     pub(super) fn focus_tab(&mut self, id: ItemId) -> Vec<Effect> {
         let Some((profile, space)) = self.windows.focused().map(|win| (win.profile, win.space))

@@ -489,21 +489,45 @@ impl Shell {
             .tab_preferences
             .external_position
             .unwrap_or(self.tab_preferences.new_position);
-        let mut opened = false;
-        for url in urls {
-            if let Some(url) = zephium_core::navigation::external_target(&url) {
-                let _ = self.open_url_in_new_tab_at(url.to_string(), position);
-                opened = true;
-            }
+        let mut urls: Vec<String> = urls
+            .iter()
+            .filter_map(|url| zephium_core::navigation::external_target(url))
+            .map(|url| url.to_string())
+            .collect();
+        let opened = !urls.is_empty();
+        // Only the last is shown. The others go before it, in their order.
+        let now = if self.opens_unloaded(urls.len()) {
+            urls.split_off(urls.len().saturating_sub(1))
+        } else {
+            std::mem::take(&mut urls)
+        };
+        for url in now {
+            let _ = self.open_url_in_new_tab_at(url, position);
+        }
+        if !urls.is_empty() {
+            self.open_unloaded_before_front(urls);
         }
         if opened {
             (self.emit)(Projection::ExternalTabsOpened);
         }
     }
 
+    /// Adds pages that load once shown, right before the tab in front.
+    fn open_unloaded_before_front(&mut self, urls: Vec<String>) {
+        let front = self.windows.focused().and_then(|window| window.active);
+        for url in urls {
+            if self.tab_preferences.switch_to_open && self.open_tab_for(&url).is_some() {
+                continue;
+            }
+            let _ = self.open_unloaded_tab(&url, front);
+        }
+        let _ = self.commit(Vec::new());
+    }
+
     /// Opens the startup list. The tab launch put in front is the first
     /// page's, the rest follow it, and the first stays in front.
     pub(super) fn open_startup_pages(&mut self) {
+        let unloaded = self.opens_unloaded(self.tab_preferences.startup_pages.len());
         let mut pages = self.tab_preferences.startup_pages.clone().into_iter();
         let blank = self
             .windows
@@ -525,7 +549,15 @@ impl Shell {
             }
         };
         for page in pages {
-            let _ = self.open_url_in_new_tab_at(page, tabs::NewTabPosition::End);
+            if unloaded {
+                let known =
+                    self.tab_preferences.switch_to_open && self.open_tab_for(&page).is_some();
+                if !known {
+                    let _ = self.open_unloaded_tab(&page, None);
+                }
+            } else {
+                let _ = self.open_url_in_new_tab_at(page, tabs::NewTabPosition::End);
+            }
         }
         if let Some(front) = front {
             let _ = self.operation_activate(front);
@@ -548,6 +580,15 @@ impl Shell {
         else {
             return operation_result(OperationOutcome::Rejected, OperationReason::NoFocusedWindow);
         };
+        if self.opens_unloaded(1) {
+            if !self.open_unloaded_tab(&input, None) {
+                return operation_result(
+                    OperationOutcome::Rejected,
+                    OperationReason::ItemLimitReached,
+                );
+            }
+            return mutation_result(self.commit(Vec::new()));
+        }
         let id = ItemId::generate();
         if self.profile_deletion_quarantines(profile)
             || !self.items.insert_tab(

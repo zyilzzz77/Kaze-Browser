@@ -2255,3 +2255,125 @@ fn a_minimized_windows_page_holds_little_memory_at_once_unless_it_is_heard() {
     shell.handle(Command::SetWindowVisible(false));
     assert_eq!(last_low_memory(&engine), Some(String::new()));
 }
+
+fn external(count: usize) -> Command {
+    Command::OpenExternal(
+        (0..count)
+            .map(|index| format!("https://site{index}.example/"))
+            .collect(),
+    )
+}
+
+/// The open tabs in their order, by address, and whether each has a page. One
+/// on its way has said no address yet.
+fn open_tabs(shell: &Shell, screen: &Screen) -> Vec<(String, bool)> {
+    last(screen)
+        .tabs
+        .iter()
+        .map(|tab| {
+            let id = ItemId::parse(&tab.id).unwrap();
+            let view = shell.items.tab(id).unwrap().has_view();
+            (tab.url.clone().unwrap_or_default(), view)
+        })
+        .filter(|(url, view)| *view || !url.is_empty())
+        .collect()
+}
+
+#[test]
+fn a_few_links_opened_together_load_at_once_and_of_many_only_the_one_shown() {
+    let (mut shell, _, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    shell.handle(external(3));
+    assert!(open_tabs(&shell, &screen).iter().all(|(_, view)| *view));
+
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    shell.handle(external(8));
+    let tabs = open_tabs(&shell, &screen);
+    let mut expected: Vec<_> = (0..7)
+        .map(|index| (format!("https://site{index}.example/"), false))
+        .collect();
+    expected.push((String::new(), true));
+    assert_eq!(tabs, expected, "in their order, the last one shown");
+    let created = |engine: &FakeEngine| {
+        engine
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("create ") && call.contains("https://site"))
+            .count()
+    };
+    assert_eq!(created(&engine), 1);
+
+    // One that waited says whose it is, and loads when it is chosen.
+    let waiting = last(&screen)
+        .tabs
+        .iter()
+        .find(|tab| tab.url.as_deref() == Some("https://site2.example/"))
+        .cloned()
+        .unwrap();
+    assert_eq!(waiting.title, "site2.example");
+    shell.handle(Command::Activate(ItemId::parse(&waiting.id).unwrap()));
+    assert_eq!(created(&engine), 2);
+}
+
+#[test]
+fn many_links_open_beside_the_tab_in_front_where_that_is_chosen() {
+    let (mut shell, _, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let first = active_id(&screen);
+    navigate_and_commit(&mut shell, first, "first.example");
+    shell.handle(Command::Open);
+    let last_tab = active_id(&screen);
+    navigate_and_commit(&mut shell, last_tab, "last.example");
+    shell.handle(Command::Activate(first));
+    shell.handle(Command::SetAppSetting {
+        key: "tabs.new-position".into(),
+        value: "after-current".into(),
+    });
+    shell.handle(external(4));
+    let urls: Vec<_> = open_tabs(&shell, &screen)
+        .into_iter()
+        .map(|(url, _)| url)
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://first.example/",
+            "https://site0.example/",
+            "https://site1.example/",
+            "https://site2.example/",
+            "",
+            "https://last.example/"
+        ]
+    );
+}
+
+#[test]
+fn a_link_opened_out_of_sight_waits_once_enough_pages_are_loaded() {
+    let (mut shell, _, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let front = active_id(&screen);
+    navigate_and_commit(&mut shell, front, "front.example");
+    shell.residency.live_view_pressure_limit = 3;
+    for index in 0..4 {
+        let opened = shell.operation_open_url_background(format!("https://bg{index}.example/"));
+        assert!(matches!(
+            opened.outcome,
+            OperationOutcome::Applied | OperationOutcome::Deferred
+        ));
+    }
+    let loaded: Vec<_> = open_tabs(&shell, &screen)
+        .into_iter()
+        .map(|(_, view)| view)
+        .collect();
+    assert_eq!(loaded, [true, true, true, false, false]);
+    assert_eq!(active_id(&screen), front);
+
+    // With sleeping off, no page is held back for the sake of memory.
+    shell.handle(Command::SetAppSetting {
+        key: "performance.sleep".into(),
+        value: "false".into(),
+    });
+    let _ = shell.operation_open_url_background("https://bg9.example/".into());
+    assert!(open_tabs(&shell, &screen).last().unwrap().1);
+}

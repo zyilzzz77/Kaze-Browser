@@ -16,6 +16,9 @@ pub(super) const LIVE_VIEW_PRESSURE_LIMIT: usize = 24;
 pub(super) const LIVE_VIEW_ABSOLUTE_LIMIT: usize = 64;
 const _: () = assert!(LIVE_VIEW_ABSOLUTE_LIMIT >= LIVE_VIEW_PRESSURE_LIMIT + MAX_VISIBLE_PANES);
 pub(super) const MAX_CONCURRENT_DISCARD_PROBES: usize = 4;
+/// Pages opened in one go load at once up to this many; of more, the rest wait
+/// until each is shown, as restored tabs do.
+const EAGER_BATCH: usize = 3;
 pub(super) const DISCARD_IDLE_GRACE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 // Throttle hidden pages for five minutes before requesting suspension.
 const DORMANT_GRACE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -1163,6 +1166,15 @@ impl Shell {
         } else {
             None
         }
+    }
+
+    /// Whether a page opened out of sight, one of `batch` opened together,
+    /// waits to load until it is shown. Past the pressure limit it would only
+    /// be loaded to push another page out, or be let go again itself.
+    pub(super) fn opens_unloaded(&self, batch: usize) -> bool {
+        batch > EAGER_BATCH
+            || (self.residency.sleeping
+                && self.items.view_ids().len() >= self.residency.live_view_pressure_limit)
     }
 
     /// Pinned tabs and Essentials: what the person chose to keep.
