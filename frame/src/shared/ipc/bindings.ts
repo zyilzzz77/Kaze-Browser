@@ -784,6 +784,17 @@ export const commands = {
 	autofillLoginReveal: (id: string, spaceId: string | null) => __TAURI_INVOKE<string | null>("autofill_login_reveal", { id, spaceId }),
 	autofillLoginSave: (input: AutofillLoginSaveInput) => __TAURI_INVOKE<AutofillMutationResult>("autofill_login_save", { input }),
 	autofillLoginDelete: (id: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_login_delete", { id, spaceId }),
+	/**
+	 *  Asks for a file and reads it. Nothing is saved until
+	 *  [`autofill_import_confirm`] is given the ticket it answers with.
+	 */
+	autofillImportRead: (spaceId: string | null) => __TAURI_INVOKE<PasswordImportRead>("autofill_import_read", { spaceId }),
+	/**  Saves the logins of the file `ticket` stands for. */
+	autofillImportConfirm: (ticket: number) => __TAURI_INVOKE<PasswordImportOutcome>("autofill_import_confirm", { ticket }),
+	/**  Forgets a file that was read and not confirmed. */
+	autofillImportDiscard: (ticket: number) => __TAURI_INVOKE<boolean>("autofill_import_discard", { ticket }),
+	/**  Writes the vault's logins, unencrypted, where the person says. */
+	autofillExport: (spaceId: string | null) => __TAURI_INVOKE<PasswordExportOutcome>("autofill_export", { spaceId }),
 	autofillCardSave: (input: AutofillCardSaveInput) => __TAURI_INVOKE<AutofillMutationResult>("autofill_card_save", { input }),
 	autofillCardDelete: (id: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_card_delete", { id, spaceId }),
 	autofillFormEntryDelete: (id: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_form_entry_delete", { id, spaceId }),
@@ -3680,6 +3691,40 @@ export type PanelState = {
 	/**  An address chosen in this presentation opens in a new mini window. */
 	mini: boolean,
 };
+
+export type PasswordExportOutcome =
+/**  `left_out` could not be decrypted. */
+{ kind: "saved"; saved: number; left_out: number } | { kind: "cancelled" } | { kind: "problem"; problem: PasswordTransferProblem };
+
+export type PasswordImportOutcome =
+/**  `left_out` found the vault full or could not be encrypted. */
+{ kind: "saved"; saved: number; left_out: number } |
+/**  Waited too long, or another file was chosen since. */
+{ kind: "expired" } | { kind: "failed" };
+
+/**  What a file would change, for the person to confirm. Counts only. */
+export type PasswordImportPreview = {
+	ticket: number,
+	found: number,
+	new: number,
+	updated: number,
+	duplicates: number,
+	insecure: number,
+	invalid: number,
+	other_kinds: number,
+};
+
+export type PasswordImportRead = { kind: "ready"; preview: PasswordImportPreview } | { kind: "cancelled" } | { kind: "problem"; problem: PasswordTransferProblem };
+
+export type PasswordTransferProblem =
+/**  A private window keeps no passwords. */
+"private" |
+/**  The vault needs Windows' own encryption. */
+"unsupported" | "too_large" |
+/**  Not a password export this browser can read. */
+"unknown_format" |
+/**  The vault, the file or the dialog could not be used. */
+"failed";
 
 export type PeekChanged = PeekView | null;
 

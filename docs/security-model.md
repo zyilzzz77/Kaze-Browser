@@ -1579,6 +1579,21 @@ What this does not do:
 
 Every `browser_mcp_*` command answers the main window alone.
 
+### Saved passwords and autofill (Windows)
+
+`desktop/src/autofill.rs` keeps logins, payment cards and form answers for each
+Space's storage profile. Passwords, card numbers and form values are encrypted with
+DPAPI for the current user before they reach SQLite; sites, usernames, a card's last
+four digits and its expiry are not. DPAPI does not protect them from another process
+of the same user. A private window's vault is refused at every command, and its pages
+are never observed.
+
+- **Files of passwords.** An import is read in Rust, up to 16 MiB. The interface is
+  told counts only and answers with a ticket; until then the passwords wait in memory
+  that is wiped when dropped, for five minutes at most. Logins of plain HTTP sites
+  are left out. An export is written as plain text after a warning, to the place
+  chosen in the system's dialog. Neither is logged.
+
 ## Inherited engine properties and non-guarantees
 
 Same-Origin Policy, CORS, CSP enforcement, cookie semantics, certificate validation,

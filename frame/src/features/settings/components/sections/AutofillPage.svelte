@@ -15,6 +15,7 @@
   import SettingsGroup from "$shared/ui/SettingsGroup";
   import SettingsRow from "$shared/ui/SettingsRow";
   import Switch from "$shared/ui/Switch";
+  import PasswordTransfer from "../PasswordTransfer.svelte";
 
   let vault = $state<AutofillVaultView | null>(null);
   let loading = $state(true);
@@ -351,6 +352,12 @@
       <Button variant="secondary" disabled={loading || vault?.is_private} onclick={startAddLogin}>
         Add password
       </Button>
+      <PasswordTransfer
+        space={activeSpaceId}
+        disabled={loading || vault?.is_private}
+        canExport={(vault?.logins ?? []).length > 0}
+        onimported={() => void refresh()}
+      />
     </div>
 
     {#if showLoginForm}

@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use url::Url;
-use zeroize::Zeroizing;
+pub use zeroize::Zeroizing;
 
 /// Maximum byte length of a normalized origin.
 pub const MAX_ORIGIN_BYTES: usize = 512;

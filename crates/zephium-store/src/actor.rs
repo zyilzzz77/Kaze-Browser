@@ -611,6 +611,8 @@ pub enum AutofillStoreCall {
         id: String,
     },
     UpsertLogin(crate::hub::autofill::UpsertLoginInput),
+    /// One batch of an import, written as a whole.
+    ImportLogins(Vec<crate::hub::autofill::UpsertLoginInput>),
     TouchLogin {
         id: String,
     },
@@ -743,6 +745,7 @@ impl SqliteStore {
         let is_write = matches!(
             call,
             AutofillStoreCall::UpsertLogin(_)
+                | AutofillStoreCall::ImportLogins(_)
                 | AutofillStoreCall::TouchLogin { .. }
                 | AutofillStoreCall::DeleteLogin { .. }
                 | AutofillStoreCall::UpsertCard(_)
@@ -2888,6 +2891,10 @@ fn actor(
                     AutofillStoreCall::UpsertLogin(input) => hub
                         .autofill_upsert_login(storage_profile, &input)
                         .map(AutofillStoreReply::Id)
+                        .unwrap_or(AutofillStoreReply::Failed),
+                    AutofillStoreCall::ImportLogins(inputs) => hub
+                        .autofill_import_logins(storage_profile, &inputs)
+                        .map(AutofillStoreReply::Count)
                         .unwrap_or(AutofillStoreReply::Failed),
                     AutofillStoreCall::TouchLogin { id } => hub
                         .autofill_touch_login(storage_profile, &id)

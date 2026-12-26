@@ -34,6 +34,7 @@ pub mod navigation;
 pub mod network;
 /// Markdown notes the person owns, described by an index built from the files.
 pub mod notes;
+pub mod password_csv;
 pub mod permissions;
 pub mod player_notes;
 pub mod ports;

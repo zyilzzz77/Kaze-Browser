@@ -17,7 +17,7 @@ use zephium_core::autofill::{
     classify_card_candidate, classify_login_candidate, normalize_form_field_key,
     validate_card_nickname, validate_cardholder_name, validate_form_entry, validate_password,
     validate_username, AutofillNeverCategory, CardBrand, CardExpiry, NormalizedOrigin,
-    SavePromptDecision, ValidatedCardNumber,
+    SavePromptDecision, ValidatedCardNumber, Zeroizing,
 };
 use zephium_core::ids::{ItemId, ProfileId, SpaceId};
 use zephium_core::ports::store::Store as _;
@@ -32,26 +32,8 @@ use zephium_store::{
 
 use crate::{authorize, emit_to_privileged, shutdown_started, CallerPolicy, APP_STORE, MAIN_LABEL};
 
-#[cfg(windows)]
-use zephium_credentials::dpapi::Zeroizing;
+pub(crate) mod transfer;
 
-#[cfg(not(windows))]
-struct Zeroizing<T>(T);
-#[cfg(not(windows))]
-impl<T> Zeroizing<T> {
-    fn new(value: T) -> Self {
-        Self(value)
-    }
-}
-#[cfg(not(windows))]
-impl<T> std::ops::Deref for Zeroizing<T> {
-    type Target = T;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-#[cfg(windows)]
 const PURPOSE_LOGIN: &[u8] = b"autofill-login";
 #[cfg(windows)]
 const PURPOSE_CARD: &[u8] = b"autofill-card";
@@ -2027,6 +2009,36 @@ mod tests {
     use zephium_core::profiles::ProfileKind;
     use zephium_core::session::{PersistedProfile, PersistedSpace, SessionState};
 
+    /// A store with one Space, and where it keeps its files.
+    pub(super) fn vault() -> (tempfile::TempDir, SqliteStore, ProfileId) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(dir.path()).unwrap();
+        let profile = ProfileId::generate();
+        let space = SpaceId::generate();
+        let session = SessionState {
+            profiles: vec![PersistedProfile {
+                id: profile,
+                name: "Default".into(),
+                kind: ProfileKind::Default,
+            }],
+            spaces: vec![PersistedSpace {
+                id: space,
+                profile,
+                storage_profile: Some(profile),
+                name: "Main".into(),
+                look: Default::default(),
+            }],
+            items: Vec::new(),
+            active_item: None,
+            active_space: Some(space),
+            splits: None,
+            recently_closed: Vec::new(),
+        };
+        store.save_session(session);
+        assert!(store.flush());
+        (dir, store, profile)
+    }
+
     fn focus_state(generation: u32) -> ActiveFocusState {
         ActiveFocusState {
             generation,
@@ -2110,31 +2122,7 @@ mod tests {
 
     #[test]
     fn sqlite_file_on_disk_contains_zero_plaintext_passwords_or_card_pans() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = SqliteStore::open(dir.path()).unwrap();
-        let profile = ProfileId::generate();
-        let space = SpaceId::generate();
-        let session = SessionState {
-            profiles: vec![PersistedProfile {
-                id: profile,
-                name: "Default".into(),
-                kind: ProfileKind::Default,
-            }],
-            spaces: vec![PersistedSpace {
-                id: space,
-                profile,
-                storage_profile: Some(profile),
-                name: "Main".into(),
-                look: Default::default(),
-            }],
-            items: Vec::new(),
-            active_item: None,
-            active_space: Some(space),
-            splits: None,
-            recently_closed: Vec::new(),
-        };
-        store.save_session(session);
-        assert!(store.flush());
+        let (dir, store, profile) = vault();
 
         let secret_pass = "ZephiumRawDiskScanPass!7799";
         let secret_pan = "4242424242424242";

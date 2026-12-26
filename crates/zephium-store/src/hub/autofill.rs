@@ -265,6 +265,29 @@ impl Hub {
         Ok(Some(id))
     }
 
+    /// Writes a batch of imported logins as one change: all of those the vault
+    /// has room for, or none. Answers how many were written.
+    pub(crate) fn autofill_import_logins(
+        &mut self,
+        storage_profile: ProfileId,
+        inputs: &[UpsertLoginInput],
+    ) -> rusqlite::Result<u32> {
+        self.meta.execute_batch("SAVEPOINT import_logins")?;
+        let mut written = 0;
+        for input in inputs {
+            match self.autofill_upsert_login(storage_profile, input) {
+                Ok(id) => written += u32::from(id.is_some()),
+                Err(error) => {
+                    self.meta
+                        .execute_batch("ROLLBACK TO import_logins; RELEASE import_logins")?;
+                    return Err(error);
+                }
+            }
+        }
+        self.meta.execute_batch("RELEASE import_logins")?;
+        Ok(written)
+    }
+
     pub(crate) fn autofill_touch_login(
         &mut self,
         storage_profile: ProfileId,
@@ -780,6 +803,55 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_import_adds_updates_and_stops_at_the_vault_s_size() {
+        let mut hub = Hub::in_memory().unwrap();
+        let profile = ProfileId::generate();
+        let storage_b = ProfileId::generate();
+        let (space_a, space_b) = (SpaceId::generate(), SpaceId::generate());
+        hub.save(&session_two_spaces(profile, space_a, space_b, storage_b))
+            .unwrap();
+        let login = |username: String, password: &[u8]| UpsertLoginInput {
+            id: None,
+            origin: "https://a.example".into(),
+            username,
+            password_enc: password.to_vec(),
+        };
+        let batch: Vec<_> = (0..MAX_LOGINS_PER_SPACE + 3)
+            .map(|at| login(format!("user{at}"), b"one"))
+            .collect();
+        assert_eq!(
+            hub.autofill_import_logins(profile, &batch).unwrap() as usize,
+            MAX_LOGINS_PER_SPACE
+        );
+        // Full, it still takes a new password for what it has.
+        let changed = [
+            login("user7".into(), b"two"),
+            login("one more".into(), b"two"),
+        ];
+        assert_eq!(hub.autofill_import_logins(profile, &changed).unwrap(), 1);
+        let logins = hub.autofill_list_logins(profile, None).unwrap();
+        assert_eq!(logins.len(), MAX_LOGINS_PER_SPACE);
+        let seven = logins.iter().find(|l| l.username == "user7").unwrap();
+        assert_eq!(seven.password_enc, b"two");
+        assert!(hub
+            .autofill_list_logins(storage_b, None)
+            .unwrap()
+            .is_empty());
+
+        // A row the table refuses takes the whole batch back.
+        let broken = [login("before".into(), b"x"), login("empty".into(), b"")];
+        for login in &logins[..2] {
+            hub.autofill_delete_login(profile, &login.id).unwrap();
+        }
+        assert!(hub.autofill_import_logins(profile, &broken).is_err());
+        assert!(!hub
+            .autofill_list_logins(profile, None)
+            .unwrap()
+            .iter()
+            .any(|l| l.username == "before"));
     }
 
     #[test]
