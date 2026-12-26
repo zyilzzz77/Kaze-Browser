@@ -20,6 +20,28 @@ use super::EngineHost;
 
 #[cfg(target_os = "windows")]
 const AUTOFILL_SCRIPT_TEMPLATE: &str = include_str!("autofill_script.js");
+/// What the page's script and a payment frame's have in common, set into each
+/// at the mark.
+#[cfg(target_os = "windows")]
+pub(super) const FIELD_TOOLS: &str = include_str!("field_tools.js");
+#[cfg(target_os = "windows")]
+pub(super) const FIELD_TOOLS_MARK: &str = "/*__ZEPHIUM_FIELD_TOOLS__*/";
+/// Stands before the origin of the payment frame a field is in, which has no
+/// id of its own.
+#[cfg(target_os = "windows")]
+const IN_FRAME: &str = "frame:";
+
+/// The addresses of the frames a page's script says can be seen.
+#[cfg(target_os = "windows")]
+fn frames_told(told: Option<&serde_json::Value>) -> Vec<String> {
+    told.and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .take(32)
+        .map(str::to_owned)
+        .collect()
+}
 
 #[cfg(target_os = "windows")]
 const FAST_POLL_INTERVAL: Duration = Duration::from_millis(120);
@@ -44,6 +66,117 @@ pub struct ObservedFormEntry {
     pub autocomplete: String,
 }
 
+/// A payment card, as one is filled or was sent. The security code is empty
+/// unless the owner keeps it, or while they are asked whether to.
+#[derive(Clone, Default)]
+pub struct CardDetails {
+    pub cardholder_name: String,
+    pub pan: Zeroizing<String>,
+    pub exp_month: u8,
+    pub exp_year: u16,
+    pub code: Zeroizing<String>,
+    pub postal: String,
+    pub country: String,
+}
+
+/// Says nothing of the card, so that none of it can reach a log.
+impl std::fmt::Debug for CardDetails {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CardDetails(..)")
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl CardDetails {
+    /// What a page or a frame told of a card: any part of it, or none.
+    pub(super) fn told(card: &serde_json::Value) -> Self {
+        let text = |key: &str, most: usize| -> String {
+            card.get(key)
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| text.len() <= most)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let number = |key: &str| card.get(key).and_then(serde_json::Value::as_u64);
+        Self {
+            cardholder_name: text("name", 256),
+            pan: Zeroizing::new(text("pan", 19)),
+            exp_month: number("month")
+                .and_then(|month| u8::try_from(month).ok())
+                .filter(|month| (1..=12).contains(month))
+                .unwrap_or(0),
+            exp_year: number("year")
+                .and_then(|year| u16::try_from(year).ok())
+                .filter(|year| (2000..=2100).contains(year))
+                .unwrap_or(0),
+            code: Zeroizing::new(text("code", 4)),
+            postal: text("postal", 16),
+            country: text("country", 2),
+        }
+    }
+
+    /// Takes from `other` what is still missing here.
+    pub(super) fn complete_with(&mut self, other: Self) {
+        let text = |mine: &mut String, theirs: String| {
+            if mine.is_empty() {
+                *mine = theirs;
+            }
+        };
+        text(&mut self.cardholder_name, other.cardholder_name);
+        text(&mut self.postal, other.postal);
+        text(&mut self.country, other.country);
+        if self.pan.is_empty() {
+            self.pan = other.pan;
+        }
+        if self.code.is_empty() {
+            self.code = other.code;
+        }
+        if self.exp_month == 0 {
+            self.exp_month = other.exp_month;
+        }
+        if self.exp_year == 0 {
+            self.exp_year = other.exp_year;
+        }
+    }
+
+    fn whole(&self) -> bool {
+        !self.pan.is_empty() && self.exp_month > 0 && self.exp_year > 0
+    }
+
+    pub(super) fn payload(&self, field: Option<&str>, beside: bool) -> Zeroizing<String> {
+        let (pan, code) = if beside {
+            ("", "")
+        } else {
+            (self.pan.as_str(), self.code.as_str())
+        };
+        Zeroizing::new(
+            serde_json::json!({
+                "kind": "payment",
+                "fieldId": field,
+                "beside": beside,
+                "cardholderName": self.cardholder_name,
+                "pan": pan,
+                "expMonth": self.exp_month,
+                "expYear": self.exp_year,
+                "code": code,
+                "postal": self.postal,
+                "country": self.country,
+            })
+            .to_string(),
+        )
+    }
+}
+
+/// What the page script told: for the controller, or first for the host.
+#[cfg(target_os = "windows")]
+enum Told {
+    Page(AutofillPageSignal),
+    /// The person went into a frame standing here.
+    FrameFocus(AutofillFieldRect, Vec<String>),
+    /// They sent a form on a page with frames; this much of a card is its own.
+    FramesSent(CardDetails, Vec<String>),
+}
+
 /// Typed, host-verified signal emitted from a non-private content tab.
 #[derive(Clone, Debug)]
 pub enum AutofillPageSignal {
@@ -66,13 +199,8 @@ pub enum AutofillPageSignal {
         username: String,
         password: Zeroizing<String>,
     },
-    /// Payment card candidate. CVV/CVC is NEVER captured or transmitted.
-    CardSubmit {
-        cardholder_name: String,
-        pan: Zeroizing<String>,
-        exp_month: u8,
-        exp_year: u16,
-    },
+    /// A payment card as it was sent.
+    CardSubmit(CardDetails),
     FormSubmit {
         entries: Vec<ObservedFormEntry>,
     },
@@ -100,13 +228,12 @@ pub enum AutofillFillPayload {
         username: String,
         password: Zeroizing<String>,
     },
-    /// Payment card fill (name + PAN + expiry; NEVER CVV).
     Payment {
         field_id: Option<String>,
-        cardholder_name: String,
-        pan: Zeroizing<String>,
-        exp_month: u8,
-        exp_year: u16,
+        /// The field chosen from asks for the number or code itself, so the
+        /// page is what takes the card.
+        in_page: bool,
+        card: CardDetails,
     },
     Form {
         field_id: Option<String>,
@@ -179,6 +306,17 @@ pub(crate) fn parse_fill_result(raw: &str) -> AutofillFillOutcome {
     }
 }
 
+/// `script` for a document of `origin` alone: the page may have gone elsewhere
+/// since the fill was allowed, with a script under the same name there too. No
+/// page can say it is elsewhere than it is.
+#[cfg(target_os = "windows")]
+fn only_at(origin: &str, script: &str) -> Zeroizing<String> {
+    Zeroizing::new(format!(
+        "location.origin==={}?({script}):\"stale_target\"",
+        serde_json::Value::from(origin)
+    ))
+}
+
 /// The exact `ExecuteScript` expression for one fill: the page script's
 /// `fill()` called with the JSON payload. It evaluates to the JSON-encoded
 /// string outcome that `parse_fill_result` reads. A page can put its own
@@ -196,20 +334,12 @@ pub(super) fn fill_script(nonce: &str, payload: &AutofillFillPayload) -> Zeroizi
             "username": username,
             "password": password.as_str(),
         }),
-        AutofillFillPayload::Payment {
-            field_id,
-            cardholder_name,
-            pan,
-            exp_month,
-            exp_year,
-        } => serde_json::json!({
-            "kind": "payment",
-            "fieldId": field_id,
-            "cardholderName": cardholder_name,
-            "pan": pan.as_str(),
-            "expMonth": exp_month,
-            "expYear": exp_year,
-        }),
+        AutofillFillPayload::Payment { field_id, card, .. } => {
+            return Zeroizing::new(format!(
+                "window[{nonce:?}]?.fill({})",
+                card.payload(field_id.as_deref(), false).as_str()
+            ));
+        }
         AutofillFillPayload::Form { field_id, value } => serde_json::json!({
             "kind": "form",
             "fieldId": field_id,
@@ -319,13 +449,17 @@ pub(super) struct AutofillSlot {
     in_flight: bool,
     #[cfg(target_os = "windows")]
     last_epoch: Option<u64>,
+    #[cfg(target_os = "windows")]
+    frames: super::payment_frames::PaymentFrames,
 }
 
 #[cfg(target_os = "windows")]
 impl AutofillSlot {
     pub(super) fn new_enabled() -> (Self, String) {
         let nonce = generate_nonce();
-        let script = AUTOFILL_SCRIPT_TEMPLATE.replace("__ZEPHIUM_AF_KEY__", &nonce);
+        let script = AUTOFILL_SCRIPT_TEMPLATE
+            .replace(FIELD_TOOLS_MARK, FIELD_TOOLS)
+            .replace("__ZEPHIUM_AF_KEY__", &nonce);
         (
             Self {
                 nonce: Some(nonce),
@@ -333,9 +467,21 @@ impl AutofillSlot {
                 poll: None,
                 in_flight: false,
                 last_epoch: None,
+                frames: super::payment_frames::PaymentFrames::default(),
             },
             script,
         )
+    }
+
+    /// Follows the view's frames, in a view whose pages are observed at all.
+    pub(super) fn following_frames(
+        self,
+        core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    ) -> Self {
+        if self.nonce.is_some() {
+            self.frames.attach(core);
+        }
+        self
     }
 }
 
@@ -374,12 +520,139 @@ fn view_window_foreground(view: &wry::WebView) -> bool {
     }
 }
 
+/// Where a box of the page stands in the window's chrome; none for one too
+/// small to be a field.
 #[cfg(target_os = "windows")]
-fn parse_raw_signals(
-    json_result: &str,
-    viewport_origin: (f64, f64),
+fn rect_of(
+    rect: Option<&serde_json::Value>,
+    origin: (f64, f64),
     zoom: f64,
-) -> Vec<AutofillPageSignal> {
+) -> Option<AutofillFieldRect> {
+    let side = |key: &str| {
+        rect?
+            .get(key)
+            .and_then(serde_json::Value::as_f64)
+            .filter(|side| side.is_finite())
+    };
+    let (x, y, width, height) = (side("x")?, side("y")?, side("width")?, side("height")?);
+    (width >= 2.0 && height >= 2.0).then_some(AutofillFieldRect {
+        x: origin.0 + x * zoom,
+        y: origin.1 + y * zoom,
+        width: width * zoom,
+        height: height * zoom,
+    })
+}
+
+/// Answers a fill once every document asked has: filled if any took part of
+/// the card. Whoever holds it last, a frame that went away included, ends it.
+#[cfg(target_os = "windows")]
+struct SharedFill {
+    done: FillSlot,
+    tab: ItemId,
+    filled: std::cell::Cell<bool>,
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for SharedFill {
+    fn drop(&mut self) {
+        if self.filled.get() {
+            let tab = self.tab;
+            // Hand the keyboard back to the page that was filled.
+            let _ = super::try_with(move |host| {
+                let _ = host.focus_page(tab);
+            });
+            complete_fill(&self.done, AutofillFillOutcome::Filled);
+        } else {
+            complete_fill(&self.done, AutofillFillOutcome::RejectedField);
+        }
+    }
+}
+
+/// Fills a card into the payment frames of a page: only those the person can
+/// see, as the page's own document has it now, and only one company's, the one
+/// whose field was chosen from. A page can hold another's frame out of sight to
+/// be paid with the same choice. The page beside them gets who pays and where
+/// they are billed; the number only where it has no such frame.
+#[cfg(target_os = "windows")]
+fn fill_payment_frames(
+    core: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    (nonce, at): (&str, &str),
+    mut frames: Vec<super::payment_frames::PaymentFrame>,
+    origin: Option<String>,
+    field: Option<String>,
+    card: CardDetails,
+    shared: std::rc::Rc<SharedFill>,
+) {
+    // A page gone elsewhere names no frame, and is given nothing below either.
+    let script = only_at(at, &format!("window[{nonce:?}]?.frames() ?? \"[]\""));
+    let (nonce, at) = (nonce.to_owned(), at.to_owned());
+    let page = core.clone();
+    let _ = crate::platform::imp::evaluate_passively(&core, &script, move |raw| {
+        let shown = raw
+            .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+        let shown = frames_told(shown.as_ref());
+        frames.retain(|frame| frame.is_among(&shown));
+        match &origin {
+            Some(origin) => frames.retain(|frame| frame.origin == *origin),
+            // Chosen beside the frames: whose is meant is plain only when
+            // there is one company.
+            None => {
+                let first = frames.first().map(|frame| frame.origin.clone());
+                if frames
+                    .iter()
+                    .any(|frame| Some(&frame.origin) != first.as_ref())
+                {
+                    frames.clear();
+                }
+            }
+        }
+        let beside = origin.is_some() || !frames.is_empty();
+        let payload = card.payload(field.as_deref(), beside);
+        let own = shared.clone();
+        let script = only_at(
+            &at,
+            &Zeroizing::new(format!("window[{nonce:?}]?.fill({})", payload.as_str())),
+        );
+        let _ = crate::platform::imp::evaluate_passively(&page, &script, move |raw| {
+            let outcome = raw.as_deref().map(parse_fill_result);
+            if !beside && outcome == Some(AutofillFillOutcome::Filled) {
+                own.filled.set(true);
+            }
+        });
+        let whole = card.payload(None, false);
+        for frame in &frames {
+            let shared = shared.clone();
+            frame.run("fill", &whole, move |answer| {
+                if answer.as_deref() == Some("\"filled\"") {
+                    shared.filled.set(true);
+                }
+            });
+        }
+    });
+}
+
+/// Gathers a card from the page and its payment frames, and tells of it once
+/// all have answered, if it is whole.
+#[cfg(target_os = "windows")]
+struct SharedCard {
+    card: std::cell::RefCell<CardDetails>,
+    event: std::cell::RefCell<Option<AutofillObservedEvent>>,
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for SharedCard {
+    fn drop(&mut self) {
+        let card = std::mem::take(self.card.get_mut());
+        if let Some(mut event) = self.event.get_mut().take().filter(|_| card.whole()) {
+            event.signal = AutofillPageSignal::CardSubmit(card);
+            emit_observed(event);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn parse_raw_signals(json_result: &str, viewport_origin: (f64, f64), zoom: f64) -> Vec<Told> {
     let zoom = if zoom.is_finite() && zoom > 0.0 {
         zoom
     } else {
@@ -404,7 +677,7 @@ fn parse_raw_signals(
             continue;
         };
         match kind {
-            "blur" => out.push(AutofillPageSignal::Blur),
+            "blur" => out.push(Told::Page(AutofillPageSignal::Blur)),
             "focus" => {
                 let Some(field_id) = obj.get("fieldId").and_then(serde_json::Value::as_str) else {
                     continue;
@@ -416,31 +689,9 @@ fn parse_raw_signals(
                 else {
                     continue;
                 };
-                let Some(rect) = obj.get("rect").and_then(serde_json::Value::as_object) else {
+                let Some(rect) = rect_of(obj.get("rect"), viewport_origin, zoom) else {
                     continue;
                 };
-                let x = rect
-                    .get("x")
-                    .and_then(serde_json::Value::as_f64)
-                    .unwrap_or(0.0);
-                let y = rect
-                    .get("y")
-                    .and_then(serde_json::Value::as_f64)
-                    .unwrap_or(0.0);
-                let width = rect
-                    .get("width")
-                    .and_then(serde_json::Value::as_f64)
-                    .unwrap_or(0.0);
-                let height = rect
-                    .get("height")
-                    .and_then(serde_json::Value::as_f64)
-                    .unwrap_or(0.0);
-                if ![x, y, width, height].iter().all(|v| v.is_finite())
-                    || width < 2.0
-                    || height < 2.0
-                {
-                    continue;
-                }
                 let query = obj
                     .get("query")
                     .and_then(serde_json::Value::as_str)
@@ -448,7 +699,7 @@ fn parse_raw_signals(
                     .chars()
                     .take(64)
                     .collect();
-                out.push(AutofillPageSignal::Focus {
+                out.push(Told::Page(AutofillPageSignal::Focus {
                     field_id: field_id.chars().take(32).collect(),
                     category: category.to_owned(),
                     field_key: field_key.chars().take(64).collect(),
@@ -459,14 +710,9 @@ fn parse_raw_signals(
                         .chars()
                         .take(64)
                         .collect(),
-                    rect: AutofillFieldRect {
-                        x: viewport_origin.0 + x * zoom,
-                        y: viewport_origin.1 + y * zoom,
-                        width: width * zoom,
-                        height: height * zoom,
-                    },
+                    rect,
                     query,
-                });
+                }));
             }
             "login_identifier" => {
                 if let Some(username) = obj
@@ -476,9 +722,9 @@ fn parse_raw_signals(
                         !name.is_empty() && name.len() <= zephium_core::autofill::MAX_USERNAME_BYTES
                     })
                 {
-                    out.push(AutofillPageSignal::LoginIdentifier {
+                    out.push(Told::Page(AutofillPageSignal::LoginIdentifier {
                         username: username.to_owned(),
-                    });
+                    }));
                 }
             }
             "login_submit" => {
@@ -493,38 +739,25 @@ fn parse_raw_signals(
                 if !password.is_empty()
                     && password.len() <= zephium_core::autofill::MAX_PASSWORD_BYTES
                 {
-                    out.push(AutofillPageSignal::LoginSubmit {
+                    out.push(Told::Page(AutofillPageSignal::LoginSubmit {
                         username,
                         password: Zeroizing::new(password.to_owned()),
-                    });
+                    }));
                 }
             }
             "card_submit" => {
-                let cardholder_name = obj
-                    .get("cardholderName")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let Some(pan) = obj.get("pan").and_then(serde_json::Value::as_str) else {
-                    continue;
-                };
-                let exp_month = obj
-                    .get("expMonth")
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|v| u8::try_from(v).ok())
-                    .unwrap_or(0);
-                let exp_year = obj
-                    .get("expYear")
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|v| u16::try_from(v).ok())
-                    .unwrap_or(0);
-                if (1..=12).contains(&exp_month) && (2000..=2100).contains(&exp_year) {
-                    out.push(AutofillPageSignal::CardSubmit {
-                        cardholder_name,
-                        pan: Zeroizing::new(pan.to_owned()),
-                        exp_month,
-                        exp_year,
-                    });
+                let card = CardDetails::told(&item);
+                if card.whole() {
+                    out.push(Told::Page(AutofillPageSignal::CardSubmit(card)));
+                }
+            }
+            "frames_sent" => out.push(Told::FramesSent(
+                CardDetails::told(&item),
+                frames_told(obj.get("frames")),
+            )),
+            "frame_focus" => {
+                if let Some(rect) = rect_of(obj.get("rect"), viewport_origin, zoom) {
+                    out.push(Told::FrameFocus(rect, frames_told(obj.get("frames"))));
                 }
             }
             "form_submit" => {
@@ -560,7 +793,7 @@ fn parse_raw_signals(
                     });
                 }
                 if !entries.is_empty() {
-                    out.push(AutofillPageSignal::FormSubmit { entries });
+                    out.push(Told::Page(AutofillPageSignal::FormSubmit { entries }));
                 }
             }
             _ => {}
@@ -612,6 +845,9 @@ impl EngineHost {
             self.poll_autofill(id);
         }
     }
+
+    #[cfg(not(target_os = "windows"))]
+    pub(super) fn drain_autofill_before_leaving(&mut self, _id: ItemId) {}
 
     /// Tells that a tab's view is gone, with what was remembered for it.
     #[cfg(target_os = "windows")]
@@ -742,17 +978,116 @@ impl EngineHost {
                 .is_some_and(|(ep, url)| ep.raw() == epoch_num && url == committed_url)
         });
         if still_matches {
-            for signal in parse_raw_signals(raw_result, viewport.origin, viewport.zoom) {
-                emit_observed(AutofillObservedEvent {
-                    tab_id: id,
-                    storage_profile,
-                    committed_url: committed_url.clone(),
-                    epoch: epoch_num,
-                    signal,
-                });
+            let event = |signal| AutofillObservedEvent {
+                tab_id: id,
+                storage_profile,
+                committed_url: committed_url.clone(),
+                epoch: epoch_num,
+                signal,
+            };
+            // Card fields are looked for only on a page they may be filled in.
+            let secure = zephium_core::autofill::NormalizedOrigin::from_url(&committed_url).is_ok();
+            for told in parse_raw_signals(raw_result, viewport.origin, viewport.zoom) {
+                match told {
+                    Told::Page(signal) => emit_observed(event(signal)),
+                    Told::FrameFocus(rect, shown) if secure => {
+                        self.look_into_payment_frames(id, rect, &shown, viewport.zoom, &event);
+                    }
+                    Told::FramesSent(card, shown) if secure => {
+                        self.read_payment_frames(id, card, &shown, &event);
+                    }
+                    Told::FrameFocus(..) | Told::FramesSent(..) => {}
+                }
             }
         }
         self.schedule_autofill_poll(id);
+    }
+
+    /// The person went into a frame at `rect`: if it is a payment company's and
+    /// holds a card's field, the saved cards are offered there.
+    #[cfg(target_os = "windows")]
+    fn look_into_payment_frames(
+        &self,
+        id: ItemId,
+        rect: AutofillFieldRect,
+        shown: &[String],
+        zoom: f64,
+        event: &dyn Fn(AutofillPageSignal) -> AutofillObservedEvent,
+    ) {
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        let frames = view.autofill.frames.known();
+        for frame in frames.iter().filter(|frame| frame.is_among(shown)) {
+            let in_page = frame.in_page;
+            let field_id = format!("{IN_FRAME}{}", frame.origin);
+            let mut found = event(AutofillPageSignal::Blur);
+            frame.run("look", "null", move |answer| {
+                let Some(answer) = answer
+                    .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                    .filter(|answer| answer.get("here") == Some(&serde_json::Value::Bool(true)))
+                else {
+                    return;
+                };
+                // The field itself, where the frame stands in the page and
+                // tells one within its own bounds.
+                let field = rect_of(answer.get("rect"), (rect.x, rect.y), zoom)
+                    .filter(|field| {
+                        in_page
+                            && field.x >= rect.x
+                            && field.y >= rect.y
+                            && field.x + field.width <= rect.x + rect.width + 1.0
+                            && field.y + field.height <= rect.y + rect.height + 1.0
+                    })
+                    .unwrap_or(rect);
+                found.signal = AutofillPageSignal::Focus {
+                    field_id,
+                    category: "payment".to_owned(),
+                    field_key: "cc-number".to_owned(),
+                    form_key: String::new(),
+                    rect: field,
+                    query: String::new(),
+                };
+                emit_observed(found);
+            });
+        }
+    }
+
+    /// A form was sent on a page with frames: what the payment companies' hold
+    /// of a card joins what the page told.
+    #[cfg(target_os = "windows")]
+    fn read_payment_frames(
+        &self,
+        id: ItemId,
+        card: CardDetails,
+        shown: &[String],
+        event: &dyn Fn(AutofillPageSignal) -> AutofillObservedEvent,
+    ) {
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        let shared = std::rc::Rc::new(SharedCard {
+            card: std::cell::RefCell::new(card),
+            event: std::cell::RefCell::new(Some(event(AutofillPageSignal::Blur))),
+        });
+        let frames = view.autofill.frames.known();
+        for frame in frames.iter().filter(|frame| frame.is_among(shown)) {
+            let shared = shared.clone();
+            frame.run("read", "null", move |answer| {
+                let answer = answer
+                    .map(Zeroizing::new)
+                    .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
+                    .map(Zeroizing::new)
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+                if let Some(answer) = answer {
+                    shared
+                        .card
+                        .borrow_mut()
+                        .complete_with(CardDetails::told(&answer));
+                }
+            });
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -788,8 +1123,38 @@ impl EngineHost {
         if actual_origin.as_str() != request.expected_origin {
             return fail(AutofillFillOutcome::OriginMismatch);
         }
-        let script = fill_script(nonce, &request.payload);
         let tab_id = request.tab_id;
+        if let AutofillFillPayload::Payment {
+            field_id,
+            in_page,
+            card,
+        } = &request.payload
+        {
+            let origin = field_id.as_deref().and_then(|id| id.strip_prefix(IN_FRAME));
+            let frames = view.autofill.frames.known();
+            if origin.is_some() || !(*in_page || frames.is_empty()) {
+                let core = wry::WebViewExtWindows::webview(&view.view);
+                let shared = std::rc::Rc::new(SharedFill {
+                    done,
+                    tab: tab_id,
+                    filled: std::cell::Cell::new(false),
+                });
+                fill_payment_frames(
+                    core,
+                    (nonce, actual_origin.as_str()),
+                    frames,
+                    origin.map(str::to_owned),
+                    field_id.clone().filter(|_| origin.is_none()),
+                    card.clone(),
+                    shared,
+                );
+                return;
+            }
+        }
+        let script = only_at(
+            actual_origin.as_str(),
+            &fill_script(nonce, &request.payload),
+        );
         let callback_done = done.clone();
         let started = view
             .view

@@ -17,7 +17,9 @@ vi.mock("$shared/ipc/bindings", () => ({
 }));
 
 import * as notices from "$session/notice.svelte";
-import { autofill, AutofillSavePopover, AutofillSuggestionDropdown } from "../index";
+import { autofill } from "../index";
+import AutofillSavePopover from "../components/AutofillSavePopover.svelte";
+import AutofillSuggestionDropdown from "../components/AutofillSuggestionDropdown.svelte";
 
 const onmanage = vi.fn();
 
@@ -68,14 +70,19 @@ describe("Autofill non-blocking popups", () => {
             exp_month: 12,
             exp_year: 2029,
             nickname: "",
+            card_kind: "credit",
+            has_code: true,
           },
           indicator: "payment",
         },
       }),
     );
 
-    await expect.element(screen.getByText(/Save card ending in •••• 4242/i)).toBeVisible();
-    await expect.element(screen.getByText(/Security code \(CVV\) is never saved/i)).toBeVisible();
+    await expect.element(screen.getByText(/Save Visa •••• 4242/i)).toBeVisible();
+    // Keeping the code is offered and never assumed.
+    await expect
+      .element(screen.getByRole("checkbox", { name: "Also save CVV (encrypted)" }))
+      .not.toBeChecked();
     // Non-blocking: document body must never be locked with inert.
     expect(document.body.hasAttribute("inert")).toBe(false);
 
@@ -276,5 +283,92 @@ describe("Autofill non-blocking popups", () => {
       }),
     );
     expect(notices.notice()?.text).toBe("Saved login for github.com");
+  });
+
+  it("saves a card's code and that it is virtual only where asked", async () => {
+    const offer = (last4: string, more = {}) =>
+      window.dispatchEvent(
+        new CustomEvent(nativeEventNames.autofillPromptChanged, {
+          detail: {
+            prompt: {
+              kind: "save_card",
+              origin: "https://shop.example",
+              host: "shop.example",
+              visible: true,
+              username: "",
+              password_length: 0,
+              card_brand: "Visa",
+              card_last4: last4,
+              cardholder_name: "",
+              exp_month: 8,
+              exp_year: 2029,
+              nickname: "",
+              card_kind: "debit",
+              has_code: true,
+              ...more,
+            },
+            indicator: "payment",
+          },
+        }),
+      );
+    const screen = await render(AutofillSavePopover);
+    offer("1111");
+    await screen.getByRole("button", { name: "Save" }).click();
+    expect(native.autofillPromptAccept).toHaveBeenLastCalledWith({
+      username: null,
+      nickname: "",
+      card_kind: null,
+      save_code: false,
+    });
+    offer("2222");
+    await screen.getByRole("textbox", { name: /Nickname/ }).fill("Jago SaaS");
+    await screen.getByRole("checkbox", { name: "Virtual card (VCC)" }).click();
+    await screen.getByRole("checkbox", { name: "Also save CVV (encrypted)" }).click();
+    await screen.getByRole("button", { name: "Save" }).click();
+    expect(native.autofillPromptAccept).toHaveBeenLastCalledWith({
+      username: null,
+      nickname: "Jago SaaS",
+      card_kind: "virtual",
+      save_code: true,
+    });
+    // The choice was for that card alone.
+    offer("3333");
+    await expect
+      .element(screen.getByRole("checkbox", { name: "Also save CVV (encrypted)" }))
+      .not.toBeChecked();
+    offer("4444", { has_code: false });
+    await expect
+      .element(screen.getByRole("checkbox", { name: "Also save CVV (encrypted)" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("tells a virtual card from others in the picker", async () => {
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
+    window.dispatchEvent(
+      new CustomEvent(nativeEventNames.autofillSuggestionsChanged, {
+        detail: {
+          suggestions: {
+            generation: 31,
+            rect: { x: 120, y: 200, width: 280, height: 32 },
+            items: [
+              {
+                id: "card",
+                kind: "payment",
+                primary: "Jago SaaS",
+                secondary: "•••• 4242 · 08/29",
+                elsewhere: false,
+                badges: ["Visa", "VCC"],
+              },
+            ],
+          },
+        },
+      }),
+    );
+    await expect.element(screen.getByText("•••• 4242 · 08/29")).toBeVisible();
+    const badges = [...screen.container.querySelectorAll(".badge")].map((on) => on.textContent);
+    expect(badges).toEqual(["Visa", "VCC"]);
+    await expect
+      .element(screen.getByRole("button", { name: "Manage payment methods" }))
+      .toBeVisible();
   });
 });

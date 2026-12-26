@@ -1,6 +1,7 @@
 //! Strongly typed Autofill & Save Manager domain rules:
 //! - Exact-origin normalization & HTTPS/loopback enforcement
-//! - Luhn validation, card brand detection & expiry validation (**never stores CVV/CVC**)
+//! - Luhn validation, card brand detection & expiry validation (a security code is kept only
+//!   for a card whose owner asks for it)
 //! - Strict general form-field sensitivity filter
 //! - Save / Update / Never state machine
 
@@ -41,6 +42,9 @@ pub enum AutofillError {
     InvalidCardNumber(&'static str),
     InvalidCardExpiry(&'static str),
     InvalidCardholder(&'static str),
+    /// Never says what the code was, nor how long.
+    InvalidSecurityCode,
+    InvalidBilling(&'static str),
     InvalidNickname(&'static str),
     InvalidFormKey(&'static str),
     SensitiveOrInvalidFormValue(&'static str),
@@ -58,6 +62,8 @@ impl fmt::Display for AutofillError {
             Self::InvalidCardNumber(r) => write!(f, "Invalid card number: {r}"),
             Self::InvalidCardExpiry(r) => write!(f, "Invalid expiry date: {r}"),
             Self::InvalidCardholder(r) => write!(f, "Invalid cardholder name: {r}"),
+            Self::InvalidSecurityCode => f.write_str("Invalid security code for this card"),
+            Self::InvalidBilling(r) => write!(f, "Invalid billing {r}"),
             Self::InvalidNickname(r) => write!(f, "Invalid nickname: {r}"),
             Self::InvalidFormKey(r) => write!(f, "Invalid form field key: {r}"),
             Self::SensitiveOrInvalidFormValue(r) => write!(f, "Refused form value: {r}"),
@@ -262,6 +268,14 @@ impl CardBrand {
         if digits.starts_with("34") || digits.starts_with("37") {
             return Self::Amex;
         }
+        // Discover's cards among UnionPay's, which begin with 62 as well.
+        if digits
+            .get(0..6)
+            .and_then(|prefix| prefix.parse::<u32>().ok())
+            .is_some_and(|prefix| (622_126..=622_925).contains(&prefix))
+        {
+            return Self::Discover;
+        }
         if digits.starts_with("62") {
             return Self::UnionPay;
         }
@@ -297,6 +311,96 @@ impl CardBrand {
         }
         Self::Unknown
     }
+
+    /// The number lengths this network issues.
+    pub fn takes_length(self, digits: usize) -> bool {
+        match self {
+            Self::Visa => matches!(digits, 13 | 16 | 19),
+            Self::Mastercard => digits == 16,
+            Self::Amex => digits == 15,
+            Self::Discover | Self::Jcb | Self::UnionPay => (16..=19).contains(&digits),
+            Self::DinersClub => (14..=19).contains(&digits),
+            Self::Unknown => (13..=19).contains(&digits),
+        }
+    }
+
+    fn takes_code_length(self, digits: usize) -> bool {
+        match self {
+            Self::Amex => digits == 4,
+            Self::Unknown => matches!(digits, 3 | 4),
+            _ => digits == 3,
+        }
+    }
+}
+
+/// The hosts payment companies serve their card fields from: Stripe, Paddle,
+/// Lemon Squeezy, Midtrans, Xendit, Adyen, Braintree, PayPal and Shopify.
+const PAYMENT_HOSTS: &[&str] = &[
+    "js.stripe.com",
+    "checkout.stripe.com",
+    "buy.paddle.com",
+    "sandbox-buy.paddle.com",
+    "checkout.paddle.com",
+    "app.lemonsqueezy.com",
+    "app.midtrans.com",
+    "app.sandbox.midtrans.com",
+    "api.midtrans.com",
+    "js.xendit.co",
+    "checkout.xendit.co",
+    "checkoutshopper-live.adyen.com",
+    "checkoutshopper-live-us.adyen.com",
+    "checkoutshopper-live-au.adyen.com",
+    "checkoutshopper-live-apse.adyen.com",
+    "checkoutshopper-live-in.adyen.com",
+    "checkoutshopper-test.adyen.com",
+    "assets.braintreegateway.com",
+    "www.paypal.com",
+    "www.sandbox.paypal.com",
+    "checkout.pci.shopifyinc.com",
+    "checkout.shopifycs.com",
+];
+
+/// Whether a frame at this address belongs to a payment company whose card
+/// fields may be filled within another site's page.
+pub fn is_payment_company(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url
+                .host_str()
+                .is_some_and(|host| PAYMENT_HOSTS.contains(&host))
+    })
+}
+
+/// How a card is issued, as its owner says. It changes nothing but its label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    Virtual,
+    #[default]
+    Credit,
+    Debit,
+}
+
+impl CardKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Virtual => "virtual",
+            Self::Credit => "credit",
+            Self::Debit => "debit",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "virtual" => Some(Self::Virtual),
+            "credit" => Some(Self::Credit),
+            "debit" => Some(Self::Debit),
+            _ => None,
+        }
+    }
 }
 
 /// Pure Luhn checksum check over ASCII digits.
@@ -321,7 +425,6 @@ pub fn luhn_valid(digits: &str) -> bool {
 }
 
 /// Validated payment card number (PAN) held in zeroizing memory.
-/// CVV/CVC is explicitly excluded by design.
 pub struct ValidatedCardNumber {
     digits: Zeroizing<String>,
     last4: String,
@@ -360,6 +463,11 @@ impl ValidatedCardNumber {
             ));
         }
         let brand = CardBrand::from_digits(&digits);
+        if !brand.takes_length(digits.len()) {
+            return Err(AutofillError::InvalidCardNumber(
+                "has a length this card network does not use",
+            ));
+        }
         let last4 = digits[digits.len() - 4..].to_owned();
         Ok(Self {
             digits,
@@ -403,6 +511,80 @@ impl CardExpiry {
         }
         Ok(Self { month, year })
     }
+
+    /// Whether the card's last month is over, given the present one.
+    pub fn is_over(self, now: CardExpiry) -> bool {
+        (self.year, self.month) < (now.year, now.month)
+    }
+
+    /// A card that can still be paid with: its month valid and not yet over.
+    pub fn current(month: u8, raw_year: u16, now: CardExpiry) -> Result<Self, AutofillError> {
+        let expiry = Self::new(month, raw_year)?;
+        if expiry.is_over(now) {
+            return Err(AutofillError::InvalidCardExpiry("this card has expired"));
+        }
+        Ok(expiry)
+    }
+
+    /// The month a moment falls in, by its seconds since 1970, in UTC.
+    pub fn month_of(unix_seconds: u64) -> Self {
+        // Days to a civil date, in the proleptic Gregorian calendar, with
+        // years that begin in March so that the leap day comes last.
+        let days = unix_seconds / 86_400 + 719_468;
+        let era = days / 146_097;
+        let day_of_era = days % 146_097;
+        let year_of_era =
+            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let from_march = (5 * day_of_year + 2) / 153;
+        let month = if from_march < 10 {
+            from_march + 3
+        } else {
+            from_march - 9
+        };
+        let year = year_of_era + era * 400 + u64::from(month <= 2);
+        Self {
+            month: u8::try_from(month).unwrap_or(1),
+            year: u16::try_from(year).unwrap_or(u16::MAX),
+        }
+    }
+}
+
+/// A card's security code: as many digits as its network prints. It is kept
+/// only for a card whose owner asked for it, and only encrypted.
+pub fn validate_security_code(
+    raw: &str,
+    brand: CardBrand,
+) -> Result<Zeroizing<String>, AutofillError> {
+    let trimmed = raw.trim();
+    if trimmed.bytes().all(|b| b.is_ascii_digit()) && brand.takes_code_length(trimmed.len()) {
+        return Ok(Zeroizing::new(trimmed.to_owned()));
+    }
+    Err(AutofillError::InvalidSecurityCode)
+}
+
+/// A postal code as written anywhere: letters, digits, spaces and hyphens.
+pub fn validate_postal_code(raw: &str) -> Result<String, AutofillError> {
+    let trimmed = raw.trim();
+    if trimmed.len() <= 16
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-'))
+    {
+        return Ok(trimmed.to_ascii_uppercase());
+    }
+    Err(AutofillError::InvalidBilling("postal code"))
+}
+
+/// A country by its two letters, or none.
+pub fn validate_country(raw: &str) -> Result<String, AutofillError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || (trimmed.len() == 2 && trimmed.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
+        return Ok(trimmed.to_ascii_uppercase());
+    }
+    Err(AutofillError::InvalidBilling("country"))
 }
 
 pub fn validate_cardholder_name(raw: &str) -> Result<String, AutofillError> {
@@ -684,6 +866,101 @@ pub fn classify_card_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Deserialize)]
+    struct Cases {
+        numbers: Vec<(String, String, bool)>,
+        codes: Vec<(String, String, bool)>,
+    }
+
+    /// The same cases the interface's own checks are tested with.
+    #[test]
+    fn card_numbers_and_codes_are_judged_by_network() {
+        let cases: Cases = serde_json::from_str(include_str!("card_cases.json")).unwrap();
+        for (number, brand, valid) in cases.numbers {
+            let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+            assert_eq!(CardBrand::from_digits(&digits).as_str(), brand, "{number}");
+            assert_eq!(
+                ValidatedCardNumber::parse(&number).is_ok(),
+                valid,
+                "{number}"
+            );
+        }
+        let brands = [
+            CardBrand::Visa,
+            CardBrand::Mastercard,
+            CardBrand::Amex,
+            CardBrand::Unknown,
+        ];
+        for (code, brand, valid) in cases.codes {
+            let brand = brands.into_iter().find(|b| b.as_str() == brand).unwrap();
+            assert_eq!(
+                validate_security_code(&code, brand).is_ok(),
+                valid,
+                "{code}"
+            );
+        }
+        let refusal = validate_security_code("98765", CardBrand::Visa).unwrap_err();
+        assert!(!format!("{refusal} {refusal:?}").contains("98765"));
+    }
+
+    #[test]
+    fn a_card_is_good_through_the_last_day_of_its_month() {
+        let month = |year, month| CardExpiry { month, year };
+        for (seconds, expected) in [
+            (0, month(1970, 1)),
+            (951_782_399, month(2000, 2)),
+            (951_868_800, month(2000, 3)),
+            (1_798_761_599, month(2026, 12)),
+            (1_798_761_600, month(2027, 1)),
+            (4_107_542_400, month(2100, 3)),
+        ] {
+            assert_eq!(CardExpiry::month_of(seconds), expected, "{seconds}");
+        }
+        let now = month(2026, 12);
+        assert!(CardExpiry::current(12, 26, now).is_ok());
+        assert!(CardExpiry::current(1, 2027, now).is_ok());
+        assert!(CardExpiry::current(11, 2026, now).is_err());
+        assert!(CardExpiry::current(12, 2025, now).is_err());
+        assert!(CardExpiry::current(13, 2030, now).is_err());
+    }
+
+    #[test]
+    fn only_a_payment_company_s_own_secure_address_is_one() {
+        for address in [
+            "https://js.stripe.com/v3/elements-inner-card-1.html#a=b",
+            "https://app.midtrans.com/snap/v4/redirection/x",
+            "https://checkoutshopper-live.adyen.com/checkoutshopper/securedfields/x.html",
+            "https://assets.braintreegateway.com/web/3.1/html/hosted-fields-frame.min.html",
+            "https://checkout.pci.shopifyinc.com/build/x/number.html",
+        ] {
+            assert!(is_payment_company(address), "{address}");
+        }
+        for address in [
+            "http://js.stripe.com/v3/",
+            "https://js.stripe.com:8443/",
+            "https://js.stripe.com.evil.example/",
+            "https://evil.example/js.stripe.com",
+            "https://js.stripe.com@evil.example/",
+            "https://jsstripe.com/",
+            "https://anyone.stripe.com/",
+            "about:blank",
+            "",
+        ] {
+            assert!(!is_payment_company(address), "{address}");
+        }
+    }
+
+    #[test]
+    fn billing_details_are_plain_and_short() {
+        assert_eq!(validate_postal_code(" sw1a 1aa ").unwrap(), "SW1A 1AA");
+        assert_eq!(validate_postal_code("").unwrap(), "");
+        assert!(validate_postal_code("<script>").is_err());
+        assert!(validate_postal_code("12345678901234567").is_err());
+        assert_eq!(validate_country("id").unwrap(), "ID");
+        assert_eq!(validate_country("").unwrap(), "");
+        assert!(validate_country("IDN").is_err());
+    }
 
     #[test]
     fn subdomains_share_a_site_only_where_they_belong_to_one_owner() {

@@ -1584,7 +1584,7 @@ Every `browser_mcp_*` command answers the main window alone.
 `desktop/src/autofill.rs` keeps logins, payment cards and form answers for each
 Space's storage profile. Passwords, card numbers and form values are encrypted with
 DPAPI for the current user before they reach SQLite; sites, usernames, a card's last
-four digits and its expiry are not. DPAPI does not protect them from another process
+four digits, its expiry, name and billing place are not. DPAPI does not protect them from another process
 of the same user. A private window's vault is refused at every command, and its pages
 are never observed.
 
@@ -1598,6 +1598,27 @@ are never observed.
 - **Logins in steps.** The name a first step asked for, or the account chosen there, is
   kept in memory for that tab, vault and site for five minutes. Leaving the site or
   closing the tab ends it.
+- **Cards.** A card is offered on HTTPS pages and this computer's own addresses only,
+  and one whose month is over is not. Its security code is kept only where its owner
+  ticks that for the card, sealed for a purpose of its own; the table refuses anything
+  as short as a bare code. A code that was sent waits in memory with the offer to save
+  the card, five minutes at most, and the interface is told only that there is one. A
+  number or code is shown on a click and hidden again after 20 seconds.
+- **Payment frames.** Card fields often stand in a payment company's cross-origin
+  frame. Web messages stay off; `payment_frames.rs` follows the frames through
+  WebView2 and runs one script in them only as the person goes into a field, picks a
+  card or sends the form, since `ExecuteScript` counts as their click. It runs only
+  where the frame's committed HTTPS address is on the list in
+  `zephium_core::autofill::is_payment_company`, and the script checks its document's
+  origin again before anything else. A fill reaches only frames the person can see, as
+  the page's document has them at that moment, and only the company whose field was
+  chosen from: a page can hold another's frame out of sight. One that stands
+  in a stranger's frame is left out too. In the page itself, a number or code goes only
+  into a field that is in sight with nothing but its own label over it. The page around them is
+  given who pays and where they are billed, never the number or the code. What is
+  seen is judged by the script of a page that may be hostile; it holds the browser's
+  own functions from before the page ran, and a page can still show a frame as its own. A sandbox without scripts, a company not on the list, or fields
+  that refuse a script's input stay for the person to type.
 - **What a page tells.** The page script tells of a login as it is sent, by form,
   button, Enter, or its password field going away. Everything it tells is the page's
   word: it can offer to save, and saves by itself only where the person switched

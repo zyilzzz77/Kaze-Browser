@@ -2160,7 +2160,6 @@ impl EngineHost {
             match transition {
                 NavigationTransition::Started(epoch) => {
                     picture_page();
-                    #[cfg(target_os = "windows")]
                     let _ = super::try_with(move |host| host.drain_autofill_before_leaving(id));
                     #[cfg(target_os = "macos")]
                     if let Some(broker) = load_file_uploads.upgrade() {
@@ -3191,7 +3190,7 @@ impl EngineHost {
             #[cfg(target_os = "windows")]
             store_button: Default::default(),
             #[cfg(target_os = "windows")]
-            autofill: autofill_slot,
+            autofill: autofill_slot.following_frames(&wry::WebViewExtWindows::webview(&view)),
             #[cfg(target_os = "windows")]
             media_grab: media_grab_slot,
             #[cfg(not(target_os = "windows"))]

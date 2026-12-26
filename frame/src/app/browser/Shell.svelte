@@ -81,8 +81,8 @@
   import {
     autofill,
     AutofillIndicatorButton,
-    AutofillSavePopover,
-    AutofillSuggestionDropdown,
+    loadAutofillSavePopover,
+    loadAutofillSuggestions,
   } from "$features/autofill";
   import {
     bookmarkReveal,
@@ -576,7 +576,7 @@
     const profile = tabs.profile();
     bookmarksChrome.setProfile(profile && profile.kind !== "incognito" ? profile.id : null);
   });
-  // Every tab the strip's own list leaves out: Essentials, then pinned tabs, a
+  // The tabs the strip's own list does not draw, Essentials then pinned tabs, a
   // folder's among them. Native shows a page, and leaves a browser page, only
   // once it finds the current tab's row, so none may go undrawn here.
   let topPinned = $derived(
@@ -1182,8 +1182,11 @@
 {/if}
 <BookmarkSavePopover />
 <BookmarksMenuPanel />
-<AutofillSavePopover />
-<AutofillSuggestionDropdown onmanage={openAutofillSettings} />
+{#if autofill.prompt()}{#await loadAutofillSavePopover() then { default: AutofillSavePopover }}<AutofillSavePopover
+    />{/await}{/if}
+{#if autofill.suggestions() || autofill.notice()}{#await loadAutofillSuggestions() then { default: AutofillSuggestions }}<AutofillSuggestions
+      onmanage={openAutofillSettings}
+    />{/await}{/if}
 {#await loadPrismChrome() then { default: PrismChrome }}<PrismChrome
     onopen={openDownloads}
     onsettings={openDownloadSettings}

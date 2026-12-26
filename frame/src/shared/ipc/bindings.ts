@@ -796,6 +796,11 @@ export const commands = {
 	/**  Writes the vault's logins, unencrypted, where the person says. */
 	autofillExport: (spaceId: string | null) => __TAURI_INVOKE<PasswordExportOutcome>("autofill_export", { spaceId }),
 	autofillCardSave: (input: AutofillCardSaveInput) => __TAURI_INVOKE<AutofillMutationResult>("autofill_card_save", { input }),
+	/**  Shows a card's number, and its code where one is kept, to its owner. */
+	autofillCardReveal: (id: string, spaceId: string | null) => __TAURI_INVOKE<{
+	number: string,
+	code: string | null,
+} | null>("autofill_card_reveal", { id, spaceId }),
 	autofillCardDelete: (id: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_card_delete", { id, spaceId }),
 	autofillFormEntryDelete: (id: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_form_entry_delete", { id, spaceId }),
 	autofillFormEntriesClear: (spaceId: string | null) => __TAURI_INVOKE<number>("autofill_form_entries_clear", { spaceId }),
@@ -1393,7 +1398,6 @@ export type AudioTrackView = {
 	title: string,
 };
 
-/**  Payment card save input. Intentionally has ZERO CVV/CVC fields. */
 export type AutofillCardSaveInput = {
 	id: string | null,
 	space_id: string | null,
@@ -1403,6 +1407,13 @@ export type AutofillCardSaveInput = {
 	pan: string | null,
 	exp_month: number,
 	exp_year: number,
+	kind: CardKindView,
+	/**  Whether the card's security code is kept at all. */
+	keep_code: boolean,
+	/**  The code to keep; `None` leaves the one kept already. */
+	code: string | null,
+	billing_postal: string,
+	billing_country: string,
 };
 
 export type AutofillLoginSaveInput = {
@@ -1433,6 +1444,9 @@ export type AutofillPickOutcome =
 export type AutofillPromptAcceptInput = {
 	username: string | null,
 	nickname: string | null,
+	card_kind: CardKindView | null,
+	/**  Keeps the card's security code as well. Off unless asked for. */
+	save_code?: boolean,
 };
 
 export type AutofillPromptChanged = {
@@ -1460,6 +1474,12 @@ export type AutofillPromptView = {
 	exp_month: number,
 	exp_year: number,
 	nickname: string,
+	card_kind: CardKindView,
+	/**
+	 *  Whether a security code was sent too, which the person may ask to
+	 *  keep. What it is stays here.
+	 */
+	has_code: boolean,
 };
 
 export type AutofillRectView = {
@@ -1477,6 +1497,8 @@ export type AutofillSuggestionItemView = {
 	secondary: string,
 	/**  Saved for another host of the page's site, which `secondary` names. */
 	elsewhere: boolean,
+	/**  A card's network and, for a virtual one, that it is. */
+	badges: string[],
 };
 
 export type AutofillSuggestionsChanged = {
@@ -1955,6 +1977,14 @@ export type BrowsingDataResponse = { kind: "cleared" } |
 partial: boolean } | { kind: "error"; error: BrowsingDataError };
 
 export type CaptureDeviceStateView = "none" | "active" | "muted";
+
+export type CardKindView = "virtual" | "credit" | "debit";
+
+/**  What a card's owner asked to see. Never logged, and shown but briefly. */
+export type CardSecretsView = {
+	number: string,
+	code: string | null,
+};
 
 /**
  *  A note that changed, and the revision it now has on disk, or `None` when
@@ -4422,6 +4452,10 @@ export type SavedCardView = {
 	exp_month: number,
 	exp_year: number,
 	updated_at: number | null,
+	kind: CardKindView,
+	has_code: boolean,
+	billing_postal: string,
+	billing_country: string,
 };
 
 export type SavedFormEntryView = {

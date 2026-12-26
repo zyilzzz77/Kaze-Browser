@@ -1,15 +1,15 @@
 //! Per-Space (`storage_profile`) Autofill & Save Manager SQLite persistence.
 //!
 //! All secrets (passwords, payment card PANs, general form answers) are stored
-//! exclusively as caller-encrypted opaque BLOBs. Payment cards NEVER store a
-//! CVV/CVC column.
+//! exclusively as caller-encrypted opaque BLOBs. So is a payment card's security
+//! code, which is null for every card whose owner did not ask to keep it.
 
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 
 use zephium_core::autofill::{
-    AutofillNeverCategory, MAX_CARDS_PER_SPACE, MAX_FORM_ENTRIES_PER_SPACE, MAX_LOGINS_PER_SPACE,
-    MAX_NEVER_SAVE_PER_SPACE,
+    AutofillNeverCategory, CardKind, MAX_CARDS_PER_SPACE, MAX_FORM_ENTRIES_PER_SPACE,
+    MAX_LOGINS_PER_SPACE, MAX_NEVER_SAVE_PER_SPACE,
 };
 use zephium_core::ids::ProfileId;
 
@@ -39,6 +39,11 @@ pub struct StoredCardRecord {
     pub brand: String,
     pub exp_month: u8,
     pub exp_year: u16,
+    pub kind: CardKind,
+    /// The sealed security code, where the owner asked to keep it.
+    pub code_enc: Option<Vec<u8>>,
+    pub billing_postal: String,
+    pub billing_country: String,
     pub created_at: i64,
     pub updated_at: i64,
     pub last_used_at: Option<i64>,
@@ -80,6 +85,11 @@ pub struct UpsertCardInput {
     pub brand: String,
     pub exp_month: u8,
     pub exp_year: u16,
+    pub kind: CardKind,
+    /// The sealed security code, where the owner asked to keep it.
+    pub code_enc: Option<Vec<u8>>,
+    pub billing_postal: String,
+    pub billing_country: String,
 }
 
 #[derive(Clone, Debug)]
@@ -362,7 +372,7 @@ impl Hub {
             return Ok(Vec::new());
         }
         let mut stmt = self.meta.prepare(
-            "SELECT id, nickname, cardholder_name, pan_enc, last4, brand, exp_month, exp_year, created_at, updated_at, last_used_at
+            "SELECT id, nickname, cardholder_name, pan_enc, last4, brand, exp_month, exp_year, created_at, updated_at, last_used_at, kind, code_enc, billing_postal, billing_country
              FROM saved_cards
              WHERE storage_profile = ?1
              ORDER BY coalesce(last_used_at, updated_at) DESC, id ASC
@@ -384,6 +394,10 @@ impl Hub {
                     created_at: row.get(8)?,
                     updated_at: row.get(9)?,
                     last_used_at: row.get(10)?,
+                    kind: CardKind::parse(&row.get::<_, String>(11)?).unwrap_or_default(),
+                    code_enc: row.get(12)?,
+                    billing_postal: row.get(13)?,
+                    billing_country: row.get(14)?,
                 })
             },
         )?;
@@ -404,7 +418,7 @@ impl Hub {
         }
         self.meta
             .query_row(
-                "SELECT id, nickname, cardholder_name, pan_enc, last4, brand, exp_month, exp_year, created_at, updated_at, last_used_at
+                "SELECT id, nickname, cardholder_name, pan_enc, last4, brand, exp_month, exp_year, created_at, updated_at, last_used_at, kind, code_enc, billing_postal, billing_country
                  FROM saved_cards
                  WHERE storage_profile = ?1 AND id = ?2",
                 params![storage_profile.to_string(), id],
@@ -422,6 +436,10 @@ impl Hub {
                         created_at: row.get(8)?,
                         updated_at: row.get(9)?,
                         last_used_at: row.get(10)?,
+                        kind: CardKind::parse(&row.get::<_, String>(11)?).unwrap_or_default(),
+                        code_enc: row.get(12)?,
+                        billing_postal: row.get(13)?,
+                        billing_country: row.get(14)?,
                     })
                 },
             )
@@ -442,7 +460,8 @@ impl Hub {
             let changed = self.meta.execute(
                 "UPDATE saved_cards
                  SET nickname = ?3, cardholder_name = ?4, pan_enc = ?5, last4 = ?6,
-                     brand = ?7, exp_month = ?8, exp_year = ?9, updated_at = ?10
+                     brand = ?7, exp_month = ?8, exp_year = ?9, updated_at = ?10,
+                     kind = ?11, code_enc = ?12, billing_postal = ?13, billing_country = ?14
                  WHERE storage_profile = ?1 AND id = ?2",
                 params![
                     sp,
@@ -454,7 +473,11 @@ impl Hub {
                     input.brand,
                     i64::from(input.exp_month),
                     i64::from(input.exp_year),
-                    now
+                    now,
+                    input.kind.as_str(),
+                    input.code_enc,
+                    input.billing_postal,
+                    input.billing_country,
                 ],
             )?;
             if changed == 1 {
@@ -471,8 +494,8 @@ impl Hub {
         }
         let id = new_record_id();
         self.meta.execute(
-            "INSERT INTO saved_cards(id, storage_profile, nickname, cardholder_name, pan_enc, last4, brand, exp_month, exp_year, created_at, updated_at, last_used_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, NULL)",
+            "INSERT INTO saved_cards(id, storage_profile, nickname, cardholder_name, pan_enc, last4, brand, exp_month, exp_year, created_at, updated_at, last_used_at, kind, code_enc, billing_postal, billing_country)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, NULL, ?11, ?12, ?13, ?14)",
             params![
                 id,
                 sp,
@@ -483,7 +506,11 @@ impl Hub {
                 input.brand,
                 i64::from(input.exp_month),
                 i64::from(input.exp_year),
-                now
+                now,
+                input.kind.as_str(),
+                input.code_enc,
+                input.billing_postal,
+                input.billing_country,
             ],
         )?;
         Ok(Some(id))
@@ -811,32 +838,85 @@ mod tests {
         }
     }
 
+    /// A security code has one place, the sealed column of a card: no other
+    /// table or column may name one, and that one takes only bytes.
     #[test]
-    fn vault_schema_contains_zero_cvv_or_cvc_columns() {
+    fn a_security_code_has_no_place_but_the_sealed_column() {
         let hub = Hub::in_memory().unwrap();
         let mut stmt = hub
             .meta
-            .prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table'")
+            .prepare(
+                "SELECT t.name, c.name, c.type FROM sqlite_schema t, pragma_table_info(t.name) c
+                 WHERE t.type = 'table'",
+            )
             .unwrap();
-        let tables: Vec<(String, String)> = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                ))
-            })
+        let columns: Vec<(String, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        for (name, sql) in tables {
-            let lower = sql.to_ascii_lowercase();
-            for forbidden in ["cvv", "cvc", "cc_csc", "security_code"] {
-                assert!(
-                    !lower.contains(forbidden),
-                    "table {name} must never define a {forbidden} column"
-                );
+        for (table, column, _) in &columns {
+            let lower = column.to_ascii_lowercase();
+            for forbidden in ["cvv", "cvc", "csc", "cid", "security"] {
+                assert!(!lower.contains(forbidden), "{table}.{column}");
             }
         }
+        let codes: Vec<_> = columns
+            .iter()
+            .filter(|(table, column, _)| table == "saved_cards" && column.contains("code"))
+            .collect();
+        assert_eq!(
+            codes,
+            [&(
+                "saved_cards".to_owned(),
+                "code_enc".to_owned(),
+                "BLOB".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_card_keeps_a_code_only_when_given_one_and_never_as_text() {
+        let mut hub = Hub::in_memory().unwrap();
+        let (profile, storage_b) = (ProfileId::generate(), ProfileId::generate());
+        let (space_a, space_b) = (SpaceId::generate(), SpaceId::generate());
+        hub.save(&session_two_spaces(profile, space_a, space_b, storage_b))
+            .unwrap();
+        let mut card = UpsertCardInput {
+            id: None,
+            nickname: "Jago SaaS".into(),
+            cardholder_name: String::new(),
+            pan_enc: b"sealed number".to_vec(),
+            last4: "4242".into(),
+            brand: "visa".into(),
+            exp_month: 8,
+            exp_year: 2029,
+            kind: CardKind::Virtual,
+            code_enc: None,
+            billing_postal: "10110".into(),
+            billing_country: "ID".into(),
+        };
+        let id = hub.autofill_upsert_card(profile, &card).unwrap().unwrap();
+        let read = |hub: &Hub| hub.autofill_get_card(profile, &id).unwrap().unwrap();
+        let kept = read(&hub);
+        assert_eq!(kept.code_enc, None);
+        assert_eq!(kept.kind, CardKind::Virtual);
+        assert_eq!(
+            (kept.billing_postal.as_str(), kept.billing_country.as_str()),
+            ("10110", "ID")
+        );
+
+        card.id = Some(id.clone());
+        card.code_enc = Some(vec![7; 64]);
+        hub.autofill_upsert_card(profile, &card).unwrap().unwrap();
+        assert_eq!(read(&hub).code_enc, Some(vec![7; 64]));
+        // Bytes as short as a bare code are refused by the table itself.
+        card.code_enc = Some(b"123".to_vec());
+        assert!(hub.autofill_upsert_card(profile, &card).is_err());
+        card.code_enc = None;
+        hub.autofill_upsert_card(profile, &card).unwrap().unwrap();
+        assert_eq!(read(&hub).code_enc, None);
+        assert_eq!(hub.autofill_list_cards(profile).unwrap().len(), 1);
     }
 
     #[test]
@@ -978,6 +1058,10 @@ mod tests {
                 brand: "visa".into(),
                 exp_month: 12,
                 exp_year: 2029,
+                kind: CardKind::Credit,
+                code_enc: None,
+                billing_postal: String::new(),
+                billing_country: String::new(),
             },
         )
         .unwrap()

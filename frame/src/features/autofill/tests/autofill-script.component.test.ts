@@ -1,22 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-const scripts = import.meta.glob<string>(
-  "../../../../../crates/zephium-engine/src/host/autofill_script.js",
-  { query: "?raw", import: "default", eager: true },
-);
-const rawScript = Object.values(scripts)[0] ?? "";
-
-function installAutofillScript(nonce: string) {
-  const src = rawScript.replace("__ZEPHIUM_AF_KEY__", nonce);
-  new Function(src)();
-  return (globalThis as Record<string, unknown>)[nonce] as {
-    drain: () => string;
-    fill: (payload: Record<string, unknown>) => string;
-  };
-}
+import { installPageScript as installAutofillScript } from "./script-source";
 
 describe("autofill_script.js DOM detection & React-compatible fill", () => {
-  it("captures login submit, ignores CVV on card submit, captures general form answers, and dispatches input/change on fill", () => {
+  it("captures login submit, captures general form answers, and dispatches input/change on fill", () => {
     const nonce = "__zephium_af_test_unit_1__";
     const api = installAutofillScript(nonce);
 
@@ -45,7 +32,7 @@ describe("autofill_script.js DOM detection & React-compatible fill", () => {
       ]),
     );
 
-    // 2. Payment card form with CVV field (CVV MUST be ignored!)
+    // 2. Payment card form
     const cardForm = document.createElement("form");
     const nameInput = document.createElement("input");
     nameInput.autocomplete = "cc-name";
@@ -68,12 +55,13 @@ describe("autofill_script.js DOM detection & React-compatible fill", () => {
     const cardEvt = cardEvents.find((e) => e.kind === "card_submit");
     expect(cardEvt).toMatchObject({
       kind: "card_submit",
-      cardholderName: "Alice Example",
+      name: "Alice Example",
       pan: "4242424242424242",
-      expMonth: 12,
-      expYear: 2029,
+      month: 12,
+      year: 2029,
+      // Told to native as the form is sent, which asks before it keeps it.
+      code: "987",
     });
-    expect(JSON.stringify(cardEvents)).not.toContain("987");
 
     // 3. Controlled React-style input receives native setter + bubbling input & change events on fill
     let sawInput = false;

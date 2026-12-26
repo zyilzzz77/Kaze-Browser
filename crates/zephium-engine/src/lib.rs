@@ -76,7 +76,7 @@ pub fn applied_network_config(
 
 pub use host::autofill::{
     AutofillFieldRect, AutofillFillDone, AutofillFillOutcome, AutofillFillPayload,
-    AutofillFillRequest, AutofillObservedEvent, AutofillObserver, AutofillPageSignal,
+    AutofillFillRequest, AutofillObservedEvent, AutofillObserver, AutofillPageSignal, CardDetails,
     ObservedFormEntry,
 };
 

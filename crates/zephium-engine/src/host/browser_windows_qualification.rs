@@ -1097,6 +1097,18 @@ fn fixture_value(view: &wry::WebView, element: &str) -> String {
         .to_owned()
 }
 
+fn probe_card(code: &str) -> super::autofill::CardDetails {
+    super::autofill::CardDetails {
+        cardholder_name: "Probe Person".to_owned(),
+        pan: zeroize::Zeroizing::new("4111111111111111".to_owned()),
+        exp_month: 7,
+        exp_year: 2031,
+        code: zeroize::Zeroizing::new(code.to_owned()),
+        postal: "10110".to_owned(),
+        country: "ID".to_owned(),
+    }
+}
+
 #[test]
 #[ignore = "requires an interactive Windows desktop and installed WebView2; disposable autofill probe"]
 fn native_autofill_fills_a_fixed_modal_after_the_field_loses_focus() {
@@ -1130,6 +1142,13 @@ fn native_autofill_fills_a_fixed_modal_after_the_field_loses_focus() {
         })
         .build_as_child(&host)
         .unwrap();
+    // A card's number goes only into a field the person can see, so the whole
+    // dialog has to fit the view.
+    view.set_bounds(wry::Rect {
+        position: wry::dpi::PhysicalPosition::new(0, 0).into(),
+        size: wry::dpi::PhysicalSize::new(1200, 1200).into(),
+    })
+    .unwrap();
     view.load_url(&address).unwrap();
     until(|| *loaded.lock().unwrap());
     view.focus().unwrap();
@@ -1191,7 +1210,10 @@ fn native_autofill_fills_a_fixed_modal_after_the_field_loses_focus() {
     assert_eq!(fixture_value(&view, "user"), "probe-user");
     assert_eq!(fixture_value(&view, "pw"), "probe-secret");
 
-    // Saved card: name, number and expiry; the CVV stays empty.
+    let sees =
+        "(() => { const r = ccnum.getBoundingClientRect(); return r.bottom < innerHeight; })()";
+    assert_eq!(probe_eval(&view, sees), serde_json::json!(true));
+    // Saved card: name, number and expiry; the CVV stays empty where none is kept.
     let card_field = autofill_focus(&view, &nonce, "ccnum");
     autofill_blur(&view);
     let outcome = autofill_execute(
@@ -1199,22 +1221,151 @@ fn native_autofill_fills_a_fixed_modal_after_the_field_loses_focus() {
         &nonce,
         &AutofillFillPayload::Payment {
             field_id: Some(card_field),
-            cardholder_name: "Probe Person".to_owned(),
-            pan: zeroize::Zeroizing::new("4111111111111111".to_owned()),
-            exp_month: 7,
-            exp_year: 2031,
+            in_page: true,
+            card: probe_card(""),
         },
     );
     assert_eq!(outcome, AutofillFillOutcome::Filled);
     assert_eq!(fixture_value(&view, "ccname"), "Probe Person");
     assert_eq!(fixture_value(&view, "ccnum"), "4111111111111111");
     assert_eq!(fixture_value(&view, "ccexp"), "07/31");
-    assert_eq!(fixture_value(&view, "cvv"), "", "CVV is never filled");
+    assert_eq!(
+        fixture_value(&view, "cvv"),
+        "",
+        "no CVV is kept for this card"
+    );
 
     drop(view);
     drop(context);
     stop.store(true, std::sync::atomic::Ordering::Release);
     server.join().unwrap();
+    drop(host);
+    probe_pump_for(Duration::from_millis(300));
+    drop(profile);
+}
+
+const CHECKOUT_FIELD: &str = r#"<!doctype html><input id="f"><script>
+  const kind = location.pathname.split("/")[1];
+  document.getElementById("f").name = { number: "cardnumber", exp: "expiry", cvc: "cvc" }[kind];
+</script>"#;
+
+/// The card's fields each in a frame of another origin, as payment companies
+/// keep them: one card fills them all and is read back whole, while a frame
+/// that is not theirs is never touched and one that runs no scripts holds
+/// nothing up.
+#[test]
+#[ignore = "requires an interactive Windows desktop and installed WebView2; disposable payment frame probe"]
+fn native_payment_frames_take_one_card_and_strangers_none() {
+    use super::payment_frames::PaymentFrames;
+
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+    }
+    let profile = tempfile::tempdir().unwrap();
+    let (company, stop_company, company_server) = fixture_server(CHECKOUT_FIELD);
+    let checkout: &'static str = Box::leak(
+        format!(
+            r#"<!doctype html><iframe src="{company}number/pay"></iframe>
+            <iframe src="{company}exp/pay#style=1"></iframe><iframe src="{company}cvc/pay"></iframe>
+            <iframe sandbox src="{company}number/pay"></iframe>
+            <iframe id="stranger" src="{company}number/else"></iframe>"#
+        )
+        .into_boxed_str(),
+    );
+    let (address, stop, server) = fixture_server(checkout);
+    let host = Host::new();
+    unsafe {
+        let _ = ShowWindow(host.0, SW_SHOW);
+    }
+    let mut context = wry::WebContext::new(Some(profile.path().to_owned()));
+    let view = WebViewBuilder::new_with_web_context(&mut context)
+        .with_visible(true)
+        .with_focused(false)
+        .with_devtools(false)
+        .build_as_child(&host)
+        .unwrap();
+    let frames = PaymentFrames::default();
+    frames.attach(&view.webview());
+    view.load_url(&address).unwrap();
+    until(|| frames.known().len() == 4);
+    probe_pump_for(Duration::from_millis(500));
+
+    // Told by the addresses on their elements, fragments and all.
+    let on_page = [
+        format!("{company}number/pay"),
+        format!("{company}exp/pay#style=1"),
+        format!("{company}cvc/pay"),
+    ];
+    assert!(frames.known().iter().all(|frame| frame.is_among(&on_page)));
+    assert!(!frames.known()[0].is_among(&[format!("{company}number/else")]));
+
+    let ask = |op: &str, card: &str| -> Vec<Option<String>> {
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let asked = frames.known();
+        for frame in &asked {
+            assert!(frame.in_page);
+            let answers = answers.clone();
+            frame.run(op, card, move |answer| answers.borrow_mut().push(answer));
+        }
+        until(|| answers.borrow().len() == asked.len());
+        answers.take()
+    };
+    let card = probe_card("907").payload(None, false);
+    let filled = ask("fill", &card);
+    assert_eq!(
+        filled
+            .iter()
+            .filter(|answer| answer.as_deref() == Some("\"filled\""))
+            .count(),
+        3,
+        "{filled:?}"
+    );
+    let mut whole = super::autofill::CardDetails::default();
+    for answer in ask("read", "null").into_iter().flatten() {
+        if let Ok(text) = serde_json::from_str::<String>(&answer) {
+            whole.complete_with(super::autofill::CardDetails::told(
+                &serde_json::from_str(&text).unwrap(),
+            ));
+        }
+    }
+    assert_eq!(whole.pan.as_str(), "4111111111111111");
+    assert_eq!((whole.exp_month, whole.exp_year), (7, 2031));
+    assert_eq!(whole.code.as_str(), "907");
+
+    // One that turns into another's page between being found and being asked
+    // is given nothing, whatever WebView2 has told of it by then.
+    let found = frames.known();
+    probe_eval(
+        &view,
+        &format!(
+            "document.querySelector('iframe').src = {:?}",
+            format!("{address}else")
+        ),
+    );
+    probe_pump_for(Duration::from_millis(500));
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    let heard = answers.clone();
+    found[0].run("fill", &card, move |answer| heard.borrow_mut().push(answer));
+    until(|| !answers.borrow().is_empty());
+    assert_ne!(answers.borrow()[0].as_deref(), Some("\"filled\""));
+
+    // The page that took its place holds the company's frames in turn, out of
+    // the first page's sight: they are not among those that may be asked.
+    until(|| frames.known().len() == 3);
+    probe_pump_for(Duration::from_millis(500));
+    assert_eq!(frames.known().len(), 3);
+    assert!(frames.known().iter().all(|frame| frame.in_page));
+
+    // A frame that goes away is let go of.
+    probe_eval(&view, "document.querySelectorAll('iframe')[1].remove()");
+    until(|| frames.known().len() == 2);
+
+    drop(view);
+    drop(context);
+    for (stop, server) in [(stop, server), (stop_company, company_server)] {
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        server.join().unwrap();
+    }
     drop(host);
     probe_pump_for(Duration::from_millis(300));
     drop(profile);

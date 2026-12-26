@@ -153,7 +153,10 @@
         onclick={() => void autofill.pickSuggestion(item.id)}
       >
         <span class="text">
-          <span class="primary">{item.primary}</span>
+          <span class="primary">
+            {#each item.badges ?? [] as badge (badge)}<span class="badge">{badge}</span>
+            {/each}{item.primary}
+          </span>
           {#if category === "password"}<span class="dots" aria-hidden="true">••••••••</span>{/if}
           <span class="secondary">
             {#if labelOf(category)}<span class="kind">
@@ -244,6 +247,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .badge {
+    margin-inline-end: 6px;
+    padding: 1px 5px;
+    border-radius: var(--radius-inset);
+    background: var(--color-fill);
+    color: var(--color-muted);
+    font-size: var(--text-caption);
   }
 
   .dots {

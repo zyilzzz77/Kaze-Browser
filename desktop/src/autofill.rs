@@ -1,6 +1,7 @@
 //! Desktop Autofill & Save Manager controller:
 //! - DPAPI encryption at rest (`zephium_credentials::dpapi`) for passwords,
-//!   payment card PANs (**never CVV/CVC**), and general form answers
+//!   payment card numbers, the security codes their owner asked to keep, and
+//!   general form answers
 //! - Space-isolated (`storage_profile`) SQLite vault queries via `SqliteStore`
 //! - Non-blocking Save/Update/Never prompt state + inline suggestion dropdown
 //! - Privileged chrome-only Tauri IPC commands & events
@@ -15,15 +16,16 @@ use tauri_specta::Event;
 use zephium_app::Handle;
 use zephium_core::autofill::{
     classify_card_candidate, classify_login_candidate, normalize_form_field_key,
-    validate_card_nickname, validate_cardholder_name, validate_form_entry, validate_password,
-    validate_username, AutofillNeverCategory, CardBrand, CardExpiry, NormalizedOrigin,
-    SavePromptDecision, ValidatedCardNumber, Zeroizing,
+    validate_card_nickname, validate_cardholder_name, validate_country, validate_form_entry,
+    validate_password, validate_postal_code, validate_security_code, validate_username,
+    AutofillNeverCategory, CardBrand, CardExpiry, CardKind, NormalizedOrigin, SavePromptDecision,
+    ValidatedCardNumber, Zeroizing,
 };
 use zephium_core::ids::{ItemId, ProfileId, SpaceId};
 use zephium_core::ports::store::Store as _;
 use zephium_engine::{
     AutofillFieldRect, AutofillFillOutcome, AutofillFillPayload, AutofillFillRequest,
-    AutofillObservedEvent, AutofillPageSignal,
+    AutofillObservedEvent, AutofillPageSignal, CardDetails,
 };
 use zephium_store::{
     form_entry_dedup_hash, AutofillStoreCall, AutofillStoreReply, SqliteStore, UpsertCardInput,
@@ -36,9 +38,8 @@ mod steps;
 pub(crate) mod transfer;
 
 const PURPOSE_LOGIN: &[u8] = b"autofill-login";
-#[cfg(windows)]
 const PURPOSE_CARD: &[u8] = b"autofill-card";
-#[cfg(windows)]
+const PURPOSE_CODE: &[u8] = b"autofill-card-code";
 const PURPOSE_FORM: &[u8] = b"autofill-form";
 
 const RESOLVE_SPACE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -49,6 +50,9 @@ const BLUR_GRACE: Duration = Duration::from_secs(3);
 /// How long an offer to save outlives the page it came from. A login that
 /// works leaves its page at once, often for another site.
 const PROMPT_AFTER_LEAVING: Duration = Duration::from_secs(120);
+/// How long an offer to save a card waits for an answer, with the security
+/// code in memory all the while.
+const CARD_PROMPT_FOR: Duration = Duration::from_secs(300);
 /// Upper bound on waiting for the page to settle one fill.
 const FILL_TIMEOUT: Duration = Duration::from_secs(4);
 const EVENT_PROMPT: &str = "zephium:autofill-prompt";
@@ -71,6 +75,39 @@ pub(crate) struct AutofillPromptView {
     pub exp_month: u8,
     pub exp_year: u16,
     pub nickname: String,
+    pub card_kind: CardKindView,
+    /// Whether a security code was sent too, which the person may ask to
+    /// keep. What it is stays here.
+    pub has_code: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CardKindView {
+    Virtual,
+    #[default]
+    Credit,
+    Debit,
+}
+
+impl From<CardKind> for CardKindView {
+    fn from(kind: CardKind) -> Self {
+        match kind {
+            CardKind::Virtual => Self::Virtual,
+            CardKind::Credit => Self::Credit,
+            CardKind::Debit => Self::Debit,
+        }
+    }
+}
+
+impl From<CardKindView> for CardKind {
+    fn from(kind: CardKindView) -> Self {
+        match kind {
+            CardKindView::Virtual => Self::Virtual,
+            CardKindView::Credit => Self::Credit,
+            CardKindView::Debit => Self::Debit,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
@@ -100,6 +137,8 @@ pub(crate) struct AutofillSuggestionItemView {
     pub secondary: String,
     /// Saved for another host of the page's site, which `secondary` names.
     pub elsewhere: bool,
+    /// A card's network and, for a virtual one, that it is.
+    pub badges: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -119,6 +158,10 @@ pub(crate) struct AutofillSuggestionsChanged {
 pub(crate) struct AutofillPromptAcceptInput {
     pub username: Option<String>,
     pub nickname: Option<String>,
+    pub card_kind: Option<CardKindView>,
+    /// Keeps the card's security code as well. Off unless asked for.
+    #[serde(default)]
+    pub save_code: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -142,6 +185,17 @@ pub(crate) struct SavedCardView {
     pub exp_month: u8,
     pub exp_year: u16,
     pub updated_at: f64,
+    pub kind: CardKindView,
+    pub has_code: bool,
+    pub billing_postal: String,
+    pub billing_country: String,
+}
+
+/// What a card's owner asked to see. Never logged, and shown but briefly.
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
+pub(crate) struct CardSecretsView {
+    pub number: String,
+    pub code: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -180,8 +234,7 @@ pub(crate) struct AutofillLoginSaveInput {
     pub password: String,
 }
 
-/// Payment card save input. Intentionally has ZERO CVV/CVC fields.
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 pub(crate) struct AutofillCardSaveInput {
     pub id: Option<String>,
     pub space_id: Option<String>,
@@ -191,6 +244,13 @@ pub(crate) struct AutofillCardSaveInput {
     pub pan: Option<String>,
     pub exp_month: u8,
     pub exp_year: u16,
+    pub kind: CardKindView,
+    /// Whether the card's security code is kept at all.
+    pub keep_code: bool,
+    /// The code to keep; `None` leaves the one kept already.
+    pub code: Option<String>,
+    pub billing_postal: String,
+    pub billing_country: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -216,6 +276,13 @@ enum PendingCandidate {
         brand: CardBrand,
         expiry: CardExpiry,
         nickname: String,
+        kind: CardKind,
+        /// As it was sent, only until the person has answered.
+        code: Option<Zeroizing<String>>,
+        /// The code kept with the card already, sealed.
+        kept_code: Option<Vec<u8>>,
+        postal: String,
+        country: String,
     },
 }
 
@@ -253,6 +320,8 @@ impl PendingPromptState {
                 exp_month: 0,
                 exp_year: 0,
                 nickname: String::new(),
+                card_kind: CardKindView::default(),
+                has_code: false,
             },
             PendingCandidate::Card {
                 existing_id,
@@ -261,6 +330,8 @@ impl PendingPromptState {
                 brand,
                 expiry,
                 nickname,
+                kind,
+                code,
                 ..
             } => AutofillPromptView {
                 kind: if existing_id.is_some() {
@@ -280,6 +351,8 @@ impl PendingPromptState {
                 exp_month: expiry.month,
                 exp_year: expiry.year,
                 nickname: nickname.clone(),
+                card_kind: (*kind).into(),
+                has_code: code.is_some(),
             },
         }
     }
@@ -309,6 +382,7 @@ struct ActiveFocusState {
     origin: String,
     epoch: u64,
     field_id: String,
+    field_key: String,
     category: String,
 }
 
@@ -416,6 +490,7 @@ fn pick_target(state: &RuntimeState, generation: u32) -> Option<PickTarget> {
         origin: focus.origin.clone(),
         epoch: focus.epoch,
         field_id: focus.field_id.clone(),
+        field_key: focus.field_key.clone(),
         category: focus.category.clone(),
     })
 }
@@ -426,6 +501,7 @@ struct PickTarget {
     origin: String,
     epoch: u64,
     field_id: String,
+    field_key: String,
     category: String,
 }
 
@@ -617,22 +693,14 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
                 password,
             );
         }
-        AutofillPageSignal::CardSubmit {
-            cardholder_name,
-            pan,
-            exp_month,
-            exp_year,
-        } => {
+        AutofillPageSignal::CardSubmit(card) => {
             handle_card_submit(
                 app,
                 &store,
                 event.tab_id,
                 event.storage_profile,
                 &event.committed_url,
-                cardholder_name,
-                pan,
-                exp_month,
-                exp_year,
+                card,
             );
         }
         AutofillPageSignal::FormSubmit { entries } => {
@@ -740,39 +808,7 @@ fn handle_focus(
             if let AutofillStoreReply::Cards(cards) =
                 store.autofill_call(storage_profile, AutofillStoreCall::ListCards)
             {
-                for card in cards {
-                    let brand = match card.brand.as_str() {
-                        "visa" => "Visa",
-                        "mastercard" => "Mastercard",
-                        "amex" => "Amex",
-                        "discover" => "Discover",
-                        "jcb" => "JCB",
-                        "diners_club" => "Diners",
-                        "unionpay" => "UnionPay",
-                        _ => "Card",
-                    };
-                    let title = if card.nickname.is_empty() {
-                        format!("{brand} •••• {}", card.last4)
-                    } else {
-                        format!("{} ({brand} •••• {})", card.nickname, card.last4)
-                    };
-                    let exp = format!("{:02}/{:02}", card.exp_month, card.exp_year % 100);
-                    let secondary = if card.cardholder_name.is_empty() {
-                        format!("Exp {exp}")
-                    } else {
-                        format!("{} · Exp {exp}", card.cardholder_name)
-                    };
-                    items.push(AutofillSuggestionItemView {
-                        id: card.id,
-                        kind: "payment".to_owned(),
-                        primary: title,
-                        secondary,
-                        elsewhere: false,
-                    });
-                    if items.len() >= 6 {
-                        break;
-                    }
-                }
+                items = card_items(&cards, this_month());
             }
         }
         "form" => {
@@ -809,6 +845,7 @@ fn handle_focus(
                         primary: val.as_str().to_owned(),
                         secondary: norm_key.clone(),
                         elsewhere: false,
+                        badges: Vec::new(),
                     });
                     if items.len() >= 6 {
                         break;
@@ -838,6 +875,7 @@ fn handle_focus(
             origin: origin.as_str().to_owned(),
             epoch,
             field_id,
+            field_key,
             category,
         });
     }
@@ -908,9 +946,77 @@ fn login_items(
                 },
                 secondary: host,
                 elsewhere: login.origin != page.as_str(),
+                badges: Vec::new(),
             }
         })
         .collect()
+}
+
+fn this_month() -> CardExpiry {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    CardExpiry::month_of(now)
+}
+
+/// The rows of the card picker: those that can still be paid with.
+fn card_items(
+    cards: &[zephium_store::StoredCardRecord],
+    now: CardExpiry,
+) -> Vec<AutofillSuggestionItemView> {
+    cards
+        .iter()
+        .filter(|card| {
+            CardExpiry::new(card.exp_month, card.exp_year).is_ok_and(|expiry| !expiry.is_over(now))
+        })
+        .take(8)
+        .map(|card| {
+            let brand = brand_name(&card.brand);
+            let mut badges = vec![brand.to_owned()];
+            if card.kind == CardKind::Virtual {
+                badges.push("VCC".to_owned());
+            }
+            AutofillSuggestionItemView {
+                id: card.id.clone(),
+                kind: "payment".to_owned(),
+                primary: if !card.nickname.is_empty() {
+                    card.nickname.clone()
+                } else if !card.cardholder_name.is_empty() {
+                    card.cardholder_name.clone()
+                } else {
+                    brand.to_owned()
+                },
+                secondary: format!(
+                    "•••• {} · {:02}/{:02}",
+                    card.last4,
+                    card.exp_month,
+                    card.exp_year % 100
+                ),
+                elsewhere: false,
+                badges,
+            }
+        })
+        .collect()
+}
+
+fn brand_name(brand: &str) -> &'static str {
+    match brand {
+        "visa" => "Visa",
+        "mastercard" => "Mastercard",
+        "amex" => "Amex",
+        "discover" => "Discover",
+        "jcb" => "JCB",
+        "diners_club" => "Diners",
+        "unionpay" => "UnionPay",
+        _ => "Card",
+    }
+}
+
+/// Seals a security code, if there is one to keep. `Err` when it could not be
+/// sealed: the card is then not saved as if it had been.
+fn seal_code(code: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+    code.map(|code| seal_secret(code.as_bytes(), PURPOSE_CODE))
+        .transpose()
 }
 
 /// Encrypts and writes one login. False when it could not be saved.
@@ -1055,31 +1161,17 @@ fn handle_login_submit(
     emit_prompt_state(app, &state);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn handle_card_submit(
     app: &AppHandle,
     store: &SqliteStore,
     tab_id: ItemId,
     storage_profile: ProfileId,
     committed_url: &str,
-    raw_cardholder: String,
-    raw_pan: Zeroizing<String>,
-    exp_month: u8,
-    exp_year: u16,
+    sent: CardDetails,
 ) {
     let Ok(origin) = NormalizedOrigin::from_url(committed_url) else {
         return;
     };
-    let Ok(card) = ValidatedCardNumber::parse(raw_pan.as_str()) else {
-        return;
-    };
-    let Ok(expiry) = CardExpiry::new(exp_month, exp_year) else {
-        return;
-    };
-    let Ok(cardholder_name) = validate_cardholder_name(&raw_cardholder) else {
-        return;
-    };
-    let save_enabled = pref_enabled(store, "autofill.save-cards");
     let never_saved = matches!(
         store.autofill_call(
             storage_profile,
@@ -1090,62 +1182,175 @@ fn handle_card_submit(
         ),
         AutofillStoreReply::Bool(true)
     );
-
-    let mut existing_match: Option<(String, String, CardExpiry)> = None;
-    if let AutofillStoreReply::Cards(cards) =
-        store.autofill_call(storage_profile, AutofillStoreCall::ListCards)
-    {
-        for stored in cards {
-            if stored.last4 != card.last4() {
-                continue;
-            }
-            #[cfg(windows)]
-            if let Ok(plain_pan) = unseal_secret(&stored.pan_enc, PURPOSE_CARD) {
-                if plain_pan.as_str() == card.digits() {
-                    if let Ok(stored_exp) = CardExpiry::new(stored.exp_month, stored.exp_year) {
-                        existing_match = Some((stored.id, stored.cardholder_name, stored_exp));
-                        break;
-                    }
-                }
-            }
-            #[cfg(not(windows))]
-            let _ = stored;
-        }
+    if never_saved || !pref_enabled(store, "autofill.save-cards") {
+        return;
     }
-
-    let decision = classify_card_candidate(
-        save_enabled,
-        never_saved,
-        existing_match
+    let Some(candidate) = card_candidate(store, storage_profile, sent, this_month()) else {
+        return;
+    };
+    let since = Instant::now();
+    {
+        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        // Pressed twice, the same card is one offer, even one put aside.
+        if state
+            .prompt
             .as_ref()
-            .map(|(id, holder, exp)| (id.as_str(), holder.as_str(), *exp)),
-        &cardholder_name,
+            .is_some_and(|prompt| prompt.tab_id == tab_id && same_card(prompt, &candidate))
+        {
+            return;
+        }
+        state.prompt = Some(PendingPromptState {
+            tab_id,
+            storage_profile,
+            origin,
+            visible: true,
+            since,
+            candidate,
+        });
+        emit_prompt_state(app, &state);
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(CARD_PROMPT_FOR).await;
+        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        if state
+            .prompt
+            .take_if(|prompt| prompt.since == since)
+            .is_some()
+        {
+            emit_prompt_state(&app, &state);
+        }
+    });
+}
+
+/// Encrypts and writes a card that was sent. Its code goes with it only where
+/// the person asked for that; one kept before stays as it was.
+fn save_card(
+    store: &SqliteStore,
+    vault: ProfileId,
+    candidate: PendingCandidate,
+    new_nickname: Option<String>,
+    new_kind: Option<CardKind>,
+    save_code: bool,
+) -> bool {
+    let PendingCandidate::Card {
+        existing_id,
+        cardholder_name,
+        pan,
+        last4,
+        brand,
         expiry,
-    );
-    let existing_id = match decision {
+        nickname,
+        kind,
+        code,
+        kept_code,
+        postal,
+        country,
+    } = candidate
+    else {
+        return false;
+    };
+    let Ok(pan_enc) = seal_secret(pan.as_bytes(), PURPOSE_CARD) else {
+        return false;
+    };
+    let Ok(new_code) = seal_code(
+        code.as_ref()
+            .filter(|_| save_code)
+            .map(|code| code.as_str()),
+    ) else {
+        return false;
+    };
+    matches!(
+        store.autofill_call(
+            vault,
+            AutofillStoreCall::UpsertCard(UpsertCardInput {
+                id: existing_id,
+                nickname: new_nickname.unwrap_or(nickname),
+                cardholder_name,
+                pan_enc,
+                last4,
+                brand: brand.as_str().to_owned(),
+                exp_month: expiry.month,
+                exp_year: expiry.year,
+                kind: new_kind.unwrap_or(kind),
+                code_enc: new_code.or(kept_code),
+                billing_postal: postal,
+                billing_country: country,
+            }),
+        ),
+        AutofillStoreReply::Id(Some(_))
+    )
+}
+
+fn same_card(prompt: &PendingPromptState, candidate: &PendingCandidate) -> bool {
+    match (&prompt.candidate, candidate) {
+        (
+            PendingCandidate::Card { pan, expiry, .. },
+            PendingCandidate::Card {
+                pan: other,
+                expiry: when,
+                ..
+            },
+        ) => pan.as_str() == other.as_str() && expiry == when,
+        _ => false,
+    }
+}
+
+/// What to offer to save of a card that was sent: a new one, or what changed
+/// of one the vault has. None for one that is no card, is over, or is kept
+/// just so.
+fn card_candidate(
+    store: &SqliteStore,
+    vault: ProfileId,
+    sent: CardDetails,
+    now: CardExpiry,
+) -> Option<PendingCandidate> {
+    let card = ValidatedCardNumber::parse(&sent.pan).ok()?;
+    let expiry = CardExpiry::current(sent.exp_month, sent.exp_year, now).ok()?;
+    let cardholder_name = validate_cardholder_name(&sent.cardholder_name).unwrap_or_default();
+    let code = validate_security_code(&sent.code, card.brand()).ok();
+    let AutofillStoreReply::Cards(cards) = store.autofill_call(vault, AutofillStoreCall::ListCards)
+    else {
+        return None;
+    };
+    let stored = cards.into_iter().find(|stored| {
+        stored.last4 == card.last4()
+            && unseal_secret(&stored.pan_enc, PURPOSE_CARD)
+                .is_ok_and(|number| number.as_str() == card.digits())
+    });
+    let known = stored.as_ref().and_then(|stored| {
+        let expiry = CardExpiry::new(stored.exp_month, stored.exp_year).ok()?;
+        Some((stored.id.as_str(), stored.cardholder_name.as_str(), expiry))
+    });
+    let existing_id = match classify_card_candidate(true, false, known, &cardholder_name, expiry) {
         SavePromptDecision::OfferSave => None,
         SavePromptDecision::OfferUpdate { existing_id } => Some(existing_id),
-        SavePromptDecision::Ignore | SavePromptDecision::Unchanged => return,
+        SavePromptDecision::Ignore | SavePromptDecision::Unchanged => return None,
     };
-
-    let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
-    state.prompt = Some(PendingPromptState {
-        tab_id,
-        storage_profile,
-        origin,
-        visible: true,
-        since: Instant::now(),
-        candidate: PendingCandidate::Card {
-            existing_id,
-            cardholder_name,
-            pan: Zeroizing::new(card.digits().to_owned()),
-            last4: card.last4().to_owned(),
-            brand: card.brand(),
-            expiry,
-            nickname: String::new(),
-        },
-    });
-    emit_prompt_state(app, &state);
+    let sent_postal = validate_postal_code(&sent.postal).unwrap_or_default();
+    let sent_country = validate_country(&sent.country).unwrap_or_default();
+    let or = |new: String, old: Option<&String>| {
+        if new.is_empty() {
+            old.cloned().unwrap_or_default()
+        } else {
+            new
+        }
+    };
+    let stored = stored.as_ref();
+    Some(PendingCandidate::Card {
+        existing_id,
+        cardholder_name: or(cardholder_name, stored.map(|card| &card.cardholder_name)),
+        pan: Zeroizing::new(card.digits().to_owned()),
+        last4: card.last4().to_owned(),
+        brand: card.brand(),
+        expiry,
+        nickname: stored.map(|card| card.nickname.clone()).unwrap_or_default(),
+        kind: stored.map(|card| card.kind).unwrap_or_default(),
+        code,
+        kept_code: stored.and_then(|card| card.code_enc.clone()),
+        postal: or(sent_postal, stored.map(|card| &card.billing_postal)),
+        country: or(sent_country, stored.map(|card| &card.billing_country)),
+    })
 }
 
 fn resolve_space(shell: &Handle, requested: Option<&str>) -> Option<zephium_app::SpaceStorageInfo> {
@@ -1213,51 +1418,19 @@ pub(crate) async fn autofill_prompt_accept(
                     &password,
                 )
             }
-            PendingCandidate::Card {
-                existing_id,
-                cardholder_name,
-                pan,
-                last4,
-                brand,
-                expiry,
-                nickname,
-            } => {
-                let final_nick = match input.nickname.as_deref() {
-                    Some(n) => validate_card_nickname(n).unwrap_or(nickname),
-                    None => nickname,
-                };
-                #[cfg(windows)]
-                let Ok(pan_enc) = seal_secret(pan.as_bytes(), PURPOSE_CARD) else {
-                    return false;
-                };
-                #[cfg(not(windows))]
-                let pan_enc: Vec<u8> = {
-                    let _ = (
-                        existing_id,
-                        cardholder_name,
-                        pan,
-                        last4,
-                        brand,
-                        expiry,
-                        final_nick,
-                    );
-                    return false;
-                };
-                matches!(
-                    store.autofill_call(
-                        pending.storage_profile,
-                        AutofillStoreCall::UpsertCard(UpsertCardInput {
-                            id: existing_id,
-                            nickname: final_nick,
-                            cardholder_name,
-                            pan_enc,
-                            last4,
-                            brand: brand.as_str().to_owned(),
-                            exp_month: expiry.month,
-                            exp_year: expiry.year,
-                        }),
-                    ),
-                    AutofillStoreReply::Id(Some(_))
+            card @ PendingCandidate::Card { .. } => {
+                let nickname = input
+                    .nickname
+                    .as_deref()
+                    .and_then(|name| validate_card_nickname(name).ok());
+                let kind = input.card_kind.map(CardKind::from);
+                save_card(
+                    &store,
+                    pending.storage_profile,
+                    card,
+                    nickname,
+                    kind,
+                    input.save_code,
                 )
             }
         }
@@ -1453,26 +1626,32 @@ fn pick_and_fill(store: &SqliteStore, focus: PickTarget, item_id: String) -> Aut
                     log_unfilled("RecordUnavailable");
                     return AutofillPickOutcome::Failed;
                 };
-                #[cfg(windows)]
                 let Ok(pan) = unseal_secret(&record.pan_enc, PURPOSE_CARD) else {
                     log_unfilled("UnsealFailed");
                     return AutofillPickOutcome::Failed;
                 };
-                #[cfg(not(windows))]
-                let pan: Zeroizing<String> = {
-                    let _ = record;
-                    return AutofillPickOutcome::Failed;
-                };
+                // A code that no longer opens is left for the person to type.
+                let code = record
+                    .code_enc
+                    .as_deref()
+                    .and_then(|code| unseal_secret(code, PURPOSE_CODE).ok())
+                    .unwrap_or_default();
                 let _ = store.autofill_call(
                     focus.storage_profile,
                     AutofillStoreCall::TouchCard { id: item_id },
                 );
                 AutofillFillPayload::Payment {
                     field_id: Some(focus.field_id),
-                    cardholder_name: record.cardholder_name,
-                    pan,
-                    exp_month: record.exp_month,
-                    exp_year: record.exp_year,
+                    in_page: matches!(focus.field_key.as_str(), "cc-number" | "cc-csc"),
+                    card: CardDetails {
+                        cardholder_name: record.cardholder_name,
+                        pan,
+                        exp_month: record.exp_month,
+                        exp_year: record.exp_year,
+                        code,
+                        postal: record.billing_postal,
+                        country: record.billing_country,
+                    },
                 }
             }
             "form" => {
@@ -1603,6 +1782,10 @@ pub(crate) async fn autofill_vault_list(
                     exp_month: r.exp_month,
                     exp_year: r.exp_year,
                     updated_at: r.updated_at as f64,
+                    kind: r.kind.into(),
+                    has_code: r.code_enc.is_some(),
+                    billing_postal: r.billing_postal,
+                    billing_country: r.billing_country,
                 })
                 .collect(),
             _ => Vec::new(),
@@ -1863,170 +2046,150 @@ pub(crate) async fn autofill_card_save(
     caller: WebviewWindow,
     input: AutofillCardSaveInput,
 ) -> AutofillMutationResult {
+    let refused = |error: &str| AutofillMutationResult {
+        ok: false,
+        id: None,
+        error: Some(error.to_owned()),
+    };
     if !authorize(&caller, CallerPolicy::Main, "autofill_card_save")
         || shutdown_started(caller.app_handle())
     {
-        return AutofillMutationResult {
-            ok: false,
-            id: None,
-            error: Some("Unauthorized.".to_owned()),
-        };
+        return refused("Unauthorized.");
     }
-    let Some(store) = APP_STORE.get().cloned() else {
-        return AutofillMutationResult {
-            ok: false,
-            id: None,
-            error: Some("Vault store unavailable.".to_owned()),
-        };
+    let (Some(store), Some(shell)) = (
+        APP_STORE.get().cloned(),
+        caller
+            .app_handle()
+            .try_state::<Handle>()
+            .map(|shell| shell.inner().clone()),
+    ) else {
+        return refused("Vault store unavailable.");
     };
-    let Some(shell_handle) = caller
-        .app_handle()
-        .try_state::<Handle>()
-        .map(|s| s.inner().clone())
-    else {
-        return AutofillMutationResult {
-            ok: false,
-            id: None,
-            error: Some("Shell unavailable.".to_owned()),
-        };
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let space = resolve_space(&shell, input.space_id.as_deref())
+            .ok_or("Active Space could not be resolved.")?;
+        if space.is_private {
+            return Err("Cannot save payment cards in a private window.".to_owned());
+        }
+        write_card(&store, space.storage_profile, input, this_month())
+    })
+    .await;
+    match saved {
+        Ok(Ok(id)) => AutofillMutationResult {
+            ok: true,
+            id: Some(id),
+            error: None,
+        },
+        Ok(Err(error)) => refused(&error),
+        Err(_) => refused("Save task cancelled."),
+    }
+}
+
+/// Judges and writes a card from its form; answers its id, or why not. No
+/// reason says anything of the number or the code.
+fn write_card(
+    store: &SqliteStore,
+    vault: ProfileId,
+    input: AutofillCardSaveInput,
+    now: CardExpiry,
+) -> Result<String, String> {
+    let said = |error: zephium_core::autofill::AutofillError| error.to_string();
+    let number = Zeroizing::new(input.pan.unwrap_or_default());
+    let code = Zeroizing::new(input.code.unwrap_or_default());
+    let existing = match &input.id {
+        Some(id) => match store.autofill_call(vault, AutofillStoreCall::GetCard { id: id.clone() })
+        {
+            AutofillStoreReply::Card(Some(card)) => Some(card),
+            _ => return Err("Card not found.".to_owned()),
+        },
+        None => None,
     };
+    let (pan_enc, last4, brand, kept_code) = if number.trim().is_empty() {
+        let card = existing.ok_or("Card number is required.")?;
+        let brand = [
+            CardBrand::Visa,
+            CardBrand::Mastercard,
+            CardBrand::Amex,
+            CardBrand::Discover,
+            CardBrand::Jcb,
+            CardBrand::DinersClub,
+            CardBrand::UnionPay,
+        ]
+        .into_iter()
+        .find(|brand| brand.as_str() == card.brand)
+        .unwrap_or(CardBrand::Unknown);
+        (card.pan_enc, card.last4, brand, card.code_enc)
+    } else {
+        let card = ValidatedCardNumber::parse(number.trim()).map_err(said)?;
+        let sealed = seal_secret(card.digits().as_bytes(), PURPOSE_CARD)?;
+        // A code belongs to the number it was printed with.
+        (sealed, card.last4().to_owned(), card.brand(), None)
+    };
+    let expiry = CardExpiry::current(input.exp_month, input.exp_year, now).map_err(said)?;
+    let code_enc = if !input.keep_code {
+        None
+    } else if code.trim().is_empty() {
+        kept_code
+    } else {
+        let code = validate_security_code(&code, brand).map_err(said)?;
+        seal_code(Some(&code))?
+    };
+    let reply = store.autofill_call(
+        vault,
+        AutofillStoreCall::UpsertCard(UpsertCardInput {
+            id: input.id,
+            nickname: validate_card_nickname(&input.nickname).map_err(said)?,
+            cardholder_name: validate_cardholder_name(&input.cardholder_name).map_err(said)?,
+            pan_enc,
+            last4,
+            brand: brand.as_str().to_owned(),
+            exp_month: expiry.month,
+            exp_year: expiry.year,
+            kind: input.kind.into(),
+            code_enc,
+            billing_postal: validate_postal_code(&input.billing_postal).map_err(said)?,
+            billing_country: validate_country(&input.billing_country).map_err(said)?,
+        }),
+    );
+    match reply {
+        AutofillStoreReply::Id(Some(id)) => Ok(id),
+        _ => Err("Failed to save card.".to_owned()),
+    }
+}
+
+/// Shows a card's number, and its code where one is kept, to its owner.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn autofill_card_reveal(
+    caller: WebviewWindow,
+    id: String,
+    space_id: Option<String>,
+) -> Option<CardSecretsView> {
+    if !authorize(&caller, CallerPolicy::Main, "autofill_card_reveal") {
+        return None;
+    }
+    let store = APP_STORE.get()?.clone();
+    let shell = caller.app_handle().try_state::<Handle>()?.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(info) = resolve_space(&shell_handle, input.space_id.as_deref()) else {
-            return AutofillMutationResult {
-                ok: false,
-                id: None,
-                error: Some("Active Space could not be resolved.".to_owned()),
-            };
+        let space = resolve_space(&shell, space_id.as_deref()).filter(|space| !space.is_private)?;
+        let AutofillStoreReply::Card(Some(card)) =
+            store.autofill_call(space.storage_profile, AutofillStoreCall::GetCard { id })
+        else {
+            return None;
         };
-        if info.is_private {
-            return AutofillMutationResult {
-                ok: false,
-                id: None,
-                error: Some("Cannot save payment cards in a private window.".to_owned()),
-            };
-        }
-        let nickname = match validate_card_nickname(&input.nickname) {
-            Ok(n) => n,
-            Err(err) => {
-                return AutofillMutationResult {
-                    ok: false,
-                    id: None,
-                    error: Some(err.to_string()),
-                };
-            }
-        };
-        let cardholder_name = match validate_cardholder_name(&input.cardholder_name) {
-            Ok(h) => h,
-            Err(err) => {
-                return AutofillMutationResult {
-                    ok: false,
-                    id: None,
-                    error: Some(err.to_string()),
-                };
-            }
-        };
-        let expiry = match CardExpiry::new(input.exp_month, input.exp_year) {
-            Ok(e) => e,
-            Err(err) => {
-                return AutofillMutationResult {
-                    ok: false,
-                    id: None,
-                    error: Some(err.to_string()),
-                };
-            }
-        };
-
-        let (pan_enc, last4, brand) = match input.pan.as_deref().map(str::trim) {
-            Some(raw) if !raw.is_empty() => {
-                let parsed = match ValidatedCardNumber::parse(raw) {
-                    Ok(c) => c,
-                    Err(err) => {
-                        return AutofillMutationResult {
-                            ok: false,
-                            id: None,
-                            error: Some(err.to_string()),
-                        };
-                    }
-                };
-                #[cfg(windows)]
-                let enc = match seal_secret(parsed.digits().as_bytes(), PURPOSE_CARD) {
-                    Ok(b) => b,
-                    Err(err) => {
-                        return AutofillMutationResult {
-                            ok: false,
-                            id: None,
-                            error: Some(err),
-                        };
-                    }
-                };
-                #[cfg(not(windows))]
-                let enc: Vec<u8> = {
-                    let _ = parsed;
-                    return AutofillMutationResult {
-                        ok: false,
-                        id: None,
-                        error: Some("Windows DPAPI is required.".to_owned()),
-                    };
-                };
-                (
-                    enc,
-                    parsed.last4().to_owned(),
-                    parsed.brand().as_str().to_owned(),
-                )
-            }
-            _ => {
-                let Some(existing_id) = input.id.clone() else {
-                    return AutofillMutationResult {
-                        ok: false,
-                        id: None,
-                        error: Some("Card number is required.".to_owned()),
-                    };
-                };
-                let AutofillStoreReply::Card(Some(existing)) = store.autofill_call(
-                    info.storage_profile,
-                    AutofillStoreCall::GetCard { id: existing_id },
-                ) else {
-                    return AutofillMutationResult {
-                        ok: false,
-                        id: None,
-                        error: Some("Card not found.".to_owned()),
-                    };
-                };
-                (existing.pan_enc, existing.last4, existing.brand)
-            }
-        };
-
-        match store.autofill_call(
-            info.storage_profile,
-            AutofillStoreCall::UpsertCard(UpsertCardInput {
-                id: input.id,
-                nickname,
-                cardholder_name,
-                pan_enc,
-                last4,
-                brand,
-                exp_month: expiry.month,
-                exp_year: expiry.year,
-            }),
-        ) {
-            AutofillStoreReply::Id(Some(id)) => AutofillMutationResult {
-                ok: true,
-                id: Some(id),
-                error: None,
-            },
-            _ => AutofillMutationResult {
-                ok: false,
-                id: None,
-                error: Some("Failed to save payment card.".to_owned()),
-            },
-        }
+        let number = unseal_secret(&card.pan_enc, PURPOSE_CARD).ok()?;
+        let code = card
+            .code_enc
+            .as_deref()
+            .and_then(|code| unseal_secret(code, PURPOSE_CODE).ok());
+        Some(CardSecretsView {
+            number: number.as_str().to_owned(),
+            code: code.map(|code| code.as_str().to_owned()),
+        })
     })
     .await
-    .unwrap_or_else(|_| AutofillMutationResult {
-        ok: false,
-        id: None,
-        error: Some("Save card task cancelled.".to_owned()),
-    })
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -2277,6 +2440,7 @@ mod tests {
             origin: "https://site.example".to_owned(),
             epoch: 3,
             field_id: "f1".to_owned(),
+            field_key: "email".to_owned(),
             category: "form".to_owned(),
         }
     }
@@ -2387,6 +2551,184 @@ mod tests {
         assert!(!may_offer("http://example.com", &page));
     }
 
+    fn sent(pan: &str, code: &str) -> CardDetails {
+        CardDetails {
+            pan: Zeroizing::new(pan.into()),
+            exp_month: 8,
+            exp_year: 2029,
+            code: Zeroizing::new(code.into()),
+            ..CardDetails::default()
+        }
+    }
+
+    const NOW: CardExpiry = CardExpiry {
+        month: 12,
+        year: 2026,
+    };
+
+    fn cards(store: &SqliteStore, vault: ProfileId) -> Vec<zephium_store::StoredCardRecord> {
+        match store.autofill_call(vault, AutofillStoreCall::ListCards) {
+            AutofillStoreReply::Cards(cards) => cards,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_sent_card_s_code_is_kept_only_when_asked_for_and_only_sealed() {
+        let (dir, store, vault) = vault();
+        // No name is needed, as virtual cards and Stripe's forms have none.
+        let offer = card_candidate(&store, vault, sent("4242424242424242", "907"), NOW).unwrap();
+        assert!(save_card(&store, vault, offer, None, None, false));
+        assert_eq!(cards(&store, vault)[0].code_enc, None);
+
+        let offer = card_candidate(&store, vault, sent("378282246310005", "9071"), NOW).unwrap();
+        assert!(save_card(
+            &store,
+            vault,
+            offer,
+            Some("Jago SaaS".into()),
+            Some(CardKind::Virtual),
+            true
+        ));
+        let saved = cards(&store, vault);
+        let amex = saved.iter().find(|card| card.brand == "amex").unwrap();
+        let code = amex.code_enc.as_deref().unwrap();
+        assert!(!code.windows(4).any(|part| part == b"9071"));
+        assert_eq!(unseal_secret(code, PURPOSE_CODE).unwrap().as_str(), "9071");
+        // Sealed for its own purpose: it does not open as a number would.
+        assert!(unseal_secret(code, PURPOSE_CARD).is_err());
+
+        // The same card again is nothing new; a renewed one keeps what it had.
+        assert!(card_candidate(&store, vault, sent("378282246310005", ""), NOW).is_none());
+        let mut renewed = sent("378282246310005", "");
+        renewed.exp_year = 2031;
+        let offer = card_candidate(&store, vault, renewed, NOW).unwrap();
+        assert!(save_card(&store, vault, offer, None, None, false));
+        let saved = cards(&store, vault);
+        assert_eq!(saved.len(), 2);
+        let amex = saved.iter().find(|card| card.brand == "amex").unwrap();
+        assert_eq!(
+            (amex.nickname.as_str(), amex.kind, amex.exp_year),
+            ("Jago SaaS", CardKind::Virtual, 2031)
+        );
+        assert!(amex.code_enc.is_some());
+
+        assert!(store.flush());
+        drop(store);
+        for name in ["meta.sqlite", "meta.sqlite-wal"] {
+            let raw = std::fs::read(dir.path().join(name)).unwrap_or_default();
+            for secret in [&b"378282246310005"[..], b"4242424242424242"] {
+                assert!(!raw.windows(secret.len()).any(|part| part == secret));
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_no_card_or_over_is_never_offered() {
+        let (_dir, store, vault) = vault();
+        for pan in [
+            "4242424242424241",
+            "081234567890",
+            "5105105105105100000",
+            "",
+        ] {
+            assert!(card_candidate(&store, vault, sent(pan, "123"), NOW).is_none());
+        }
+        let mut over = sent("4242424242424242", "123");
+        (over.exp_month, over.exp_year) = (11, 2026);
+        assert!(card_candidate(&store, vault, over, NOW).is_none());
+        // A code that cannot be this card's is dropped, the card still offered.
+        let offer = card_candidate(&store, vault, sent("4242424242424242", "9071"), NOW);
+        assert!(matches!(
+            offer,
+            Some(PendingCandidate::Card { code: None, .. })
+        ));
+    }
+
+    #[test]
+    fn a_card_s_form_keeps_changes_and_forgets_its_code() {
+        let (_dir, store, vault) = vault();
+        let form = |id: Option<String>, pan: &str, keep_code, code: &str| AutofillCardSaveInput {
+            id,
+            space_id: None,
+            nickname: "Wise".into(),
+            cardholder_name: String::new(),
+            pan: Some(pan.into()),
+            exp_month: 8,
+            exp_year: 29,
+            kind: CardKindView::Virtual,
+            keep_code,
+            code: Some(code.into()),
+            billing_postal: "10110".into(),
+            billing_country: "id".into(),
+        };
+        let save = |input| write_card(&store, vault, input, NOW);
+        let id = save(form(None, "4242 4242 4242 4242", true, "123")).unwrap();
+        let code = || cards(&store, vault)[0].code_enc.clone();
+        assert!(code().is_some());
+        assert_eq!(cards(&store, vault)[0].billing_country, "ID");
+        // Edited with neither given again, both stay.
+        save(form(Some(id.clone()), "", true, "")).unwrap();
+        assert!(code().is_some());
+        // Another number leaves the old one's code behind.
+        save(form(Some(id.clone()), "5555555555554444", true, "")).unwrap();
+        assert!(code().is_none());
+        save(form(Some(id.clone()), "", true, "321")).unwrap();
+        assert!(code().is_some());
+        save(form(Some(id.clone()), "", false, "321")).unwrap();
+        assert!(code().is_none());
+        for (input, secret) in [
+            (form(None, "4242424242424242", true, "98765"), "98765"),
+            (
+                form(None, "4242424242424241", false, ""),
+                "4242424242424241",
+            ),
+        ] {
+            assert!(!save(input).unwrap_err().contains(secret));
+        }
+        let mut over = form(Some(id), "", false, "");
+        over.exp_year = 2025;
+        assert!(save(over).unwrap_err().contains("expired"));
+    }
+
+    #[test]
+    fn the_card_picker_tells_a_virtual_card_and_leaves_out_one_that_is_over() {
+        let card = |nickname: &str, kind, exp_year| zephium_store::StoredCardRecord {
+            id: nickname.into(),
+            storage_profile: ProfileId::generate(),
+            nickname: nickname.into(),
+            cardholder_name: String::new(),
+            pan_enc: vec![1],
+            last4: "4242".into(),
+            brand: "visa".into(),
+            exp_month: 8,
+            exp_year,
+            kind,
+            code_enc: Some(vec![1; 16]),
+            billing_postal: String::new(),
+            billing_country: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            last_used_at: None,
+        };
+        let rows = card_items(
+            &[
+                card("Jago SaaS", CardKind::Virtual, 2029),
+                card("", CardKind::Debit, 2030),
+                card("Old", CardKind::Credit, 2025),
+            ],
+            NOW,
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].badges, ["Visa", "VCC"]);
+        assert_eq!(rows[0].primary, "Jago SaaS");
+        assert_eq!(rows[0].secondary, "•••• 4242 · 08/29");
+        assert_eq!(
+            (rows[1].primary.as_str(), rows[1].badges.len()),
+            ("Visa", 1)
+        );
+    }
+
     #[test]
     fn a_prompt_outlives_the_page_the_login_left() {
         let since = Instant::now();
@@ -2446,6 +2788,10 @@ mod tests {
                     brand: "visa".into(),
                     exp_month: 11,
                     exp_year: 2029,
+                    kind: CardKind::Credit,
+                    code_enc: seal_code(Some("9071")).unwrap(),
+                    billing_postal: String::new(),
+                    billing_country: String::new(),
                 }),
             ),
             AutofillStoreReply::Id(Some(_))

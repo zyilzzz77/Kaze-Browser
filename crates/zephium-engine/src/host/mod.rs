@@ -61,6 +61,8 @@ mod page_permissions;
     any(target_os = "macos", target_os = "windows")
 ))]
 pub(crate) mod page_reader;
+#[cfg(target_os = "windows")]
+mod payment_frames;
 pub(crate) mod peek;
 mod permits;
 mod popup_sites;

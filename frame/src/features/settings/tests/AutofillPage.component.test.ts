@@ -70,6 +70,10 @@ beforeEach(() => {
         exp_month: 12,
         exp_year: 2029,
         updated_at: 100,
+        kind: "credit",
+        has_code: false,
+        billing_postal: "",
+        billing_country: "",
       },
     ],
     form_entries: [
@@ -90,21 +94,23 @@ beforeEach(() => {
 });
 
 describe("AutofillPage", () => {
-  it("displays Space-isolated vault, reveals password on demand, shows no-CVV notice, and clears form entries", async () => {
+  it("displays Space-isolated vault, reveals password on demand, keeps no CVV unasked, and clears form entries", async () => {
     const screen = await render(AutofillPage);
     await expect.element(screen.getByText(/Vault: Work/i)).toBeVisible();
     await expect.element(screen.getByText("github.com")).toBeVisible();
-    await expect.element(screen.getByText(/Visa •••• 4242/)).toBeVisible();
+    await expect.element(screen.getByText("•••• 4242")).toBeVisible();
     await expect.element(screen.getByText("alice@work.example")).toBeVisible();
 
     // Explicit click reveals password on demand.
     await screen.getByRole("button", { name: "Reveal" }).click();
     await expect.element(screen.getByText("RevealedPass!99")).toBeVisible();
 
-    // Add card form must NEVER render a CVV/CVC input.
+    // Adding a card, its security code is kept only when that is ticked.
     await screen.getByRole("button", { name: "Add card" }).click();
-    expect(screen.container.innerHTML.toLowerCase()).not.toContain('placeholder="cvv"');
-    expect(screen.container.textContent).toContain("Security code (CVV) is never saved");
+    await expect
+      .element(screen.getByRole("checkbox", { name: /Save security code/ }))
+      .not.toBeChecked();
+    await screen.getByRole("button", { name: "Cancel" }).click();
 
     // Clear saved form answers & remove never-save site.
     await screen.getByRole("button", { name: /Clear saved form answers/i }).click();

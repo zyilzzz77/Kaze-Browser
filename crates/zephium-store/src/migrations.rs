@@ -2204,6 +2204,23 @@ pub static META: &[Migration] = &[
             )
         },
     },
+    Migration {
+        version: 37,
+        up: |tx| {
+            // How a card is issued, where it is billed and, only for a card
+            // whose owner asked for it, its security code, sealed.
+            tx.execute_batch(
+                "ALTER TABLE saved_cards ADD COLUMN kind TEXT NOT NULL DEFAULT 'credit'
+                     CHECK (kind IN ('virtual', 'credit', 'debit'));
+                 ALTER TABLE saved_cards ADD COLUMN code_enc BLOB
+                     CHECK (code_enc IS NULL OR length(code_enc) BETWEEN 16 AND 65536);
+                 ALTER TABLE saved_cards ADD COLUMN billing_postal TEXT NOT NULL DEFAULT ''
+                     CHECK (length(CAST(billing_postal AS BLOB)) <= 16);
+                 ALTER TABLE saved_cards ADD COLUMN billing_country TEXT NOT NULL DEFAULT ''
+                     CHECK (length(CAST(billing_country AS BLOB)) IN (0, 2));",
+            )
+        },
+    },
 ];
 
 fn record_media(tx: &Transaction) -> rusqlite::Result<()> {
@@ -3230,6 +3247,7 @@ mod tests {
         (34, 0x428c1adb031a939c),
         (35, 0x2d4ccbf97beb1cb0),
         (36, 0x4cade1514129b790),
+        (37, 0xa771d3debd18a19a),
     ];
     const PROFILE_SCHEMA_FINGERPRINTS: &[(i64, u64)] = &[
         (1, 0x10b8_b7a3_094f_23d7),
@@ -4137,7 +4155,7 @@ mod tests {
         };
         let before = entries(&conn);
         assert_eq!(before.len(), 2);
-        apply(&mut conn, META).unwrap();
+        apply(&mut conn, &META[..36]).unwrap();
         assert_eq!(entries(&conn), before);
         let one = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!(one("PRAGMA user_version"), 36);
@@ -4170,6 +4188,41 @@ mod tests {
         };
         keep(1).unwrap();
         assert!(keep(1).is_err() && keep(2).is_err());
+    }
+
+    #[test]
+    fn meta_v37_keeps_every_card_and_gives_none_a_security_code() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply(&mut conn, &META[..36]).unwrap();
+        conn.execute(
+            "INSERT INTO saved_cards (id, storage_profile, nickname, cardholder_name, pan_enc,
+                 last4, brand, exp_month, exp_year, created_at, updated_at)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAV', '01ARZ3NDEKTSV4RRFFQ69G5FAW', 'Mine', 'Ann',
+                 x'010203', '4242', 'visa', 8, 2029, 5, 9)",
+            [],
+        )
+        .unwrap();
+        apply(&mut conn, &META[..37]).unwrap();
+        let kept: String = conn
+            .query_row(
+                "SELECT nickname || cardholder_name || hex(pan_enc) || last4 || exp_month
+                     || exp_year || kind || (code_enc IS NULL) || billing_postal || billing_country
+                 FROM saved_cards",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "MineAnn010203424282029credit1");
+        for refused in [
+            "kind = 'gift'",
+            "code_enc = x'313233'",
+            "billing_country = 'IDN'",
+            "billing_postal = '12345678901234567'",
+        ] {
+            assert!(conn
+                .execute(&format!("UPDATE saved_cards SET {refused}"), [])
+                .is_err());
+        }
     }
 
     #[test]

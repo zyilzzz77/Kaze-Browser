@@ -2,6 +2,7 @@
   import * as m from "$shared/i18n/messages";
   import { airspaceCut } from "$session/airspace.svelte";
   import Button from "$shared/ui/Button";
+  import Checkbox from "$shared/ui/Checkbox";
   import Field from "$shared/ui/Field";
   import { autofill } from "../lib/autofill.svelte";
 
@@ -10,6 +11,9 @@
 
   let usernameDraft = $state("");
   let nicknameDraft = $state("");
+  let virtual = $state(false);
+  // Off for every card: its code is kept only where that is asked for.
+  let saveCode = $state(false);
   let showMaskedPreview = $state(false);
   let busy = $state(false);
   let boundKey = "";
@@ -26,6 +30,8 @@
       boundKey = key;
       usernameDraft = p.username;
       nicknameDraft = p.nickname;
+      virtual = p.card_kind === "virtual";
+      saveCode = false;
       showMaskedPreview = false;
     }
   });
@@ -40,10 +46,10 @@
     if (prompt.kind === "update_password") {
       return m.autofill_update_password_title({ host: prompt.host });
     }
-    if (prompt.kind === "update_card") {
-      return m.autofill_update_card_title({ last4: prompt.card_last4 });
-    }
-    return m.autofill_save_card_title({ last4: prompt.card_last4 });
+    const card = { brand: prompt.card_brand, last4: prompt.card_last4 };
+    return prompt.kind === "update_card"
+      ? m.autofill_update_card_title(card)
+      : m.autofill_save_card_title(card);
   });
 
   function onKeydown(event: KeyboardEvent) {
@@ -61,8 +67,20 @@
     busy = true;
     try {
       await autofill.acceptPrompt(
-        isPassword ? usernameDraft.trim() : null,
-        !isPassword ? nicknameDraft.trim() : null,
+        isPassword
+          ? { username: usernameDraft.trim(), nickname: null, card_kind: null, save_code: false }
+          : {
+              username: null,
+              nickname: nicknameDraft.trim(),
+              // Told only when it was changed: a debit card stays one.
+              card_kind:
+                virtual === (prompt.card_kind === "virtual")
+                  ? null
+                  : virtual
+                    ? "virtual"
+                    : "credit",
+              save_code: saveCode,
+            },
       );
     } finally {
       busy = false;
@@ -127,7 +145,18 @@
           autocomplete="off"
           bind:value={nicknameDraft}
         />
-        <p class="cvv-notice">{m.autofill_cvv_notice()}</p>
+        <Checkbox
+          checked={virtual}
+          label={m.card_kind_virtual()}
+          onchange={(checked) => (virtual = checked)}
+        />
+        {#if prompt.has_code}
+          <Checkbox
+            checked={saveCode}
+            label={m.card_save_code_too()}
+            onchange={(checked) => (saveCode = checked)}
+          />
+        {/if}
       {/if}
 
       <div class="save-actions">
@@ -213,12 +242,6 @@
 
   .card-summary span {
     font-size: var(--text-label);
-    color: var(--color-muted);
-  }
-
-  .cvv-notice {
-    margin: 0;
-    font-size: var(--text-caption);
     color: var(--color-muted);
   }
 

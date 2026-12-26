@@ -2296,6 +2296,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             autofill::transfer::autofill_import_discard,
             autofill::transfer::autofill_export,
             autofill::autofill_card_save,
+            autofill::autofill_card_reveal,
             autofill::autofill_card_delete,
             autofill::autofill_form_entry_delete,
             autofill::autofill_form_entries_clear,

@@ -3,27 +3,13 @@
   const KEY = "__ZEPHIUM_AF_KEY__";
   if (Object.prototype.hasOwnProperty.call(globalThis, KEY)) return;
 
-  const apply = Reflect.apply;
+  /*__ZEPHIUM_FIELD_TOOLS__*/
   const defineProperty = Object.defineProperty;
-  const getOwnProp = Object.getOwnPropertyDescriptor;
   const stringify = JSON.stringify;
-  const inputValDesc = getOwnProp(HTMLInputElement.prototype, "value");
-  const inputValGet = inputValDesc && inputValDesc.get;
-  const inputValSet = inputValDesc && inputValDesc.set;
-  const selectValDesc = getOwnProp(HTMLSelectElement.prototype, "value");
-  const selectValGet = selectValDesc && selectValDesc.get;
-  const selectValSet = selectValDesc && selectValDesc.set;
-  const getRect = Element.prototype.getBoundingClientRect;
-  const checkVisible = Element.prototype.checkVisibility;
-  const qsa = Document.prototype.querySelectorAll;
-  const elQsa = Element.prototype.querySelectorAll;
   const addListener = EventTarget.prototype.addEventListener;
-  const dispatchEvt = EventTarget.prototype.dispatchEvent;
-  const NativeEvent = globalThis.Event;
-  const NativeInputEvent = globalThis.InputEvent;
-  const NativeFocusEvent = globalThis.FocusEvent;
+  const docQsa = Document.prototype.querySelectorAll;
+  const frameSrcGet = getOwnProp(HTMLIFrameElement.prototype, "src").get;
   const NativeMutationObserver = globalThis.MutationObserver;
-  const getComputed = globalThis.getComputedStyle;
   const pushStateOrig = History.prototype.pushState;
   const replaceStateOrig = History.prototype.replaceState;
 
@@ -37,22 +23,19 @@
   const derefWeak = NativeWeakRef.prototype.deref;
   let nextId = 1;
   let lastFocusedId = null;
-  // True while a host-driven fill dispatches events, so the page's own input
-  // handlers cannot re-open the suggestion list over the value just written.
-  let filling = false;
   let suppressFocusId = null;
   let suppressFocusUntil = 0;
   let trackedPasswordEl = null;
   let trackedUsernameEl = null;
   let trackedCardForm = null;
+  // The frame the person went into, whose fields only native can look at.
+  let lastFrame = null;
   // The login last told of, whole: a changed password may be as long as the old.
   let lastLogin = null;
   // Fields that were a password once. A page that shows one turns it into a
   // text field, which is a password all the same.
   const secret = new WeakSet();
-  let lastSubmittedCardSig = "";
 
-  const CVV_RE = /\b(cvv|cvc|csc|cid|cc-csc|security[-_\s]?code|card[-_\s]?code)\b/i;
   // What a login asks for beside the password, in the words sites use.
   const IDENTIFIER_RE =
     /(e-?mail|user|login|log[-_\s]?in|phone|\btel\b|mobile|ponsel|\bhp\b|no[-_\s]?hp|nomor|account|akun|identifier|\bnip\b|member[-_\s]?id)/i;
@@ -63,98 +46,13 @@
   const NOT_SUBMIT_RE =
     /(show|hide|reveal|toggle|forgot|reset|lihat|tampil|sembunyi|lupa|close|cancel|batal|tutup|back|kembali)/i;
   const SUBMIT_RE =
-    /(log[-_\s]?in|sign[-_\s]?in|sign[-_\s]?up|log[-_\s]?on|next|continue|submit|register|create|save|change|update|masuk|lanjut|berikut|daftar|kirim|simpan|ubah)/i;
+    /(pay|bayar|check[-_\s]?out|order|pesan|purchase|buy|beli|subscribe|langgan|start|confirm|konfirmasi|add|tambah|log[-_\s]?in|sign[-_\s]?in|sign[-_\s]?up|log[-_\s]?on|next|continue|submit|register|create|save|change|update|masuk|lanjut|berikut|daftar|kirim|simpan|ubah)/i;
   const SENSITIVE_FORM_RE =
     /(password|passwd|pwd|passcode|cc-|cc_|cardnumber|card[-_]?number|cardno|cvv|cvc|csc|cid|security[-_]?code|otp|2fa|mfa|totp|one[-_]?time|pin|captcha|csrf|xsrf|token|nonce|secret|ssn|nik|ktp|npwp|iban|search|query)/i;
 
   function enqueue(evt) {
     if (queue.length >= MAX_QUEUE) queue.shift();
     queue.push(evt);
-  }
-
-  function valOf(el) {
-    try {
-      if (el instanceof HTMLInputElement && inputValGet) return String(apply(inputValGet, el, []));
-      if (el instanceof HTMLSelectElement && selectValGet) return String(apply(selectValGet, el, []));
-    } catch (_) {}
-    return "";
-  }
-
-  function setVal(el, value) {
-    const text = String(value);
-    filling = true;
-    try {
-      focusEvents(el, "focus", "focusin");
-      if (el instanceof HTMLInputElement && inputValSet) {
-        apply(inputValSet, el, [text]);
-      } else if (el instanceof HTMLSelectElement && selectValSet) {
-        apply(selectValSet, el, [text]);
-      } else {
-        return false;
-      }
-      let inputEvent;
-      try {
-        inputEvent = NativeInputEvent
-          ? new NativeInputEvent("input", {
-              bubbles: true,
-              composed: true,
-              inputType: "insertReplacementText",
-              data: text,
-            })
-          : new NativeEvent("input", { bubbles: true, composed: true });
-      } catch (_) {
-        inputEvent = new NativeEvent("input", { bubbles: true, composed: true });
-      }
-      apply(dispatchEvt, el, [inputEvent]);
-      apply(dispatchEvt, el, [new NativeEvent("change", { bubbles: true })]);
-      focusEvents(el, "blur", "focusout");
-      return true;
-    } catch (_) {
-      return false;
-    } finally {
-      filling = false;
-    }
-  }
-
-  // Frameworks check a field as it is left, and some take its value only then.
-  // The real focus stays where it is, on the field the person chose.
-  function focusEvents(el, own, bubbling) {
-    apply(dispatchEvt, el, [new NativeFocusEvent(own, { composed: true })]);
-    apply(dispatchEvt, el, [new NativeFocusEvent(bubbling, { bubbles: true, composed: true })]);
-  }
-
-  function isVisibleInput(el) {
-    if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return false;
-    if (!el.isConnected || el.disabled) return false;
-    if (el instanceof HTMLInputElement && (el.readOnly || el.type === "hidden")) return false;
-    try {
-      const style = getComputed(el);
-      if (!style || style.display === "none" || style.visibility === "hidden") return false;
-      if (Number.parseFloat(style.opacity || "1") <= 0.01) return false;
-      const rect = apply(getRect, el, []);
-      if (!rect || rect.width < 2 || rect.height < 2) return false;
-      // Hidden by what it stands in, or put where no scrolling reaches: a page
-      // would collect there what the person cannot see being filled.
-      if (checkVisible && !apply(checkVisible, el, [{ opacityProperty: true, visibilityProperty: true }])) return false;
-      if (rect.right + globalThis.scrollX <= 0 || rect.bottom + globalThis.scrollY <= 0) return false;
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  function fieldHint(el) {
-    const ac = (el.getAttribute("autocomplete") || "").trim().toLowerCase();
-    const name = (el.getAttribute("name") || "").trim().toLowerCase();
-    const id = (el.getAttribute("id") || "").trim().toLowerCase();
-    const ph = (el.getAttribute("placeholder") || "").trim().toLowerCase();
-    const aria = (el.getAttribute("aria-label") || "").trim().toLowerCase();
-    return { ac, name, id, ph, aria, combined: `${ac} ${name} ${id} ${ph} ${aria}` };
-  }
-
-  function isCvvField(el) {
-    const h = fieldHint(el);
-    return h.ac.includes("cc-csc") || CVV_RE.test(h.combined);
   }
 
   function ensureId(el) {
@@ -175,15 +73,6 @@
   function fieldById(id) {
     const ref = byId.get(id);
     return ref ? apply(derefWeak, ref, []) : undefined;
-  }
-
-  function inputsIn(root) {
-    if (!root) return [];
-    try {
-      return Array.from(apply(elQsa, root, ["input, select"]));
-    } catch (_) {
-      return [];
-    }
   }
 
   function isTextual(el) {
@@ -227,6 +116,15 @@
     if (el.form) return el.form;
     const wants = isPassword(el) ? isIdentifier : isPassword;
     let steps = 0;
+    if (ofCard(cardRole(el))) {
+      for (let box = el.parentElement; box && steps < 16; box = box.parentElement, steps += 1) {
+        const roles = inputsIn(box).filter(isVisibleInput).map(cardRole);
+        const dated = roles.includes("cc-exp") || roles.includes("cc-exp-year");
+        if (roles.includes("cc-number") && dated) return box;
+        if (box === document.body) break;
+      }
+      steps = 0;
+    }
     for (let box = el.parentElement; box && steps < 12; box = box.parentElement, steps += 1) {
       if (inputsIn(box).some((c) => c !== el && isVisibleInput(c) && wants(c))) return box;
       if (box === document.body || box.tagName === "FORM") break;
@@ -288,60 +186,24 @@
     enqueue({ kind: "login_submit", username, password });
   }
 
-  function classifyCardRole(el) {
-    if (isCvvField(el)) return "cvv_ignore";
-    const h = fieldHint(el);
-    if (h.ac.includes("cc-number") || /(card[-_\s]?num|cc[-_\s]?num|pan\b)/i.test(h.combined)) return "cc-number";
-    if (h.ac.includes("cc-name") || /(card[-_\s]?holder|name[-_\s]?on[-_\s]?card|cc[-_\s]?name)/i.test(h.combined)) return "cc-name";
-    if (h.ac.includes("cc-exp-month") || /(exp[-_\s]?month|card[-_\s]?month|mm\b)/i.test(h.combined)) return "cc-exp-month";
-    if (h.ac.includes("cc-exp-year") || /(exp[-_\s]?year|card[-_\s]?year|yyyy\b)/i.test(h.combined)) return "cc-exp-year";
-    if (h.ac.includes("cc-exp") || /(expir|mm\s*\/\s*yy|cc[-_\s]?exp)/i.test(h.combined)) return "cc-exp";
-    return null;
-  }
-
-  function luhnValid(raw) {
-    const digits = raw.replace(/[\s-]+/g, "");
-    if (!/^\d{13,19}$/.test(digits)) return false;
-    let sum = 0;
-    let dbl = false;
-    for (let i = digits.length - 1; i >= 0; i--) {
-      let d = digits.charCodeAt(i) - 48;
-      if (dbl) {
-        d *= 2;
-        if (d > 9) d -= 9;
-      }
-      sum += d;
-      dbl = !dbl;
-    }
-    return sum % 10 === 0;
-  }
-
-  function parseExpiry(raw) {
-    const m = String(raw || "").trim().match(/^(\d{1,2})\s*[/\-]\s*(\d{2,4})$/);
-    if (!m) return null;
-    const month = Number.parseInt(m[1], 10);
-    let year = Number.parseInt(m[2], 10);
-    if (year < 100) year += 2000;
-    if (month < 1 || month > 12 || year < 2000 || year > 2100) return null;
-    return { month, year };
-  }
-
   function classifyInput(el) {
     if (!(el instanceof HTMLInputElement) || !isVisibleInput(el)) return null;
-    if (isCvvField(el)) return null;
     const type = (el.type || "text").toLowerCase();
     const h = fieldHint(el);
+    if (cardRole(el) === "cc-csc") {
+      trackedCardForm = containerOf(el);
+      return { category: "payment", fieldKey: "cc-csc" };
+    }
     if (isPassword(el)) {
       trackedPasswordEl = el;
       trackedUsernameEl = findUsernamePeer(el);
       return { category: "password", fieldKey: "password" };
     }
     if (type === "password") return null;
-    const cardRole = classifyCardRole(el);
-    if (cardRole === "cvv_ignore") return null;
-    if (cardRole) {
+    const role = cardRole(el);
+    if (ofCard(role)) {
       trackedCardForm = containerOf(el);
-      return { category: "payment", fieldKey: cardRole };
+      return { category: "payment", fieldKey: role };
     }
     if (type === "email" || type === "text" || type === "tel") {
       const pw = canIdentify(el) ? findPasswordPeer(el) : null;
@@ -367,12 +229,8 @@
     return rawKey.slice(0, 64);
   }
 
-  function rectOf(el) {
-    const r = apply(getRect, el, []);
-    return { x: r.left, y: r.top, width: r.width, height: r.height };
-  }
-
   function emitFocus(el) {
+    lastFrame = null;
     const info = classifyInput(el);
     if (!info) {
       if (lastFocusedId !== null) {
@@ -383,7 +241,7 @@
     }
     const id = ensureId(el);
     lastFocusedId = id;
-    const prefix = info.category === "password" && info.fieldKey === "password" ? "" : valOf(el).slice(0, 64);
+    const prefix = info.category === "payment" || info.fieldKey === "password" ? "" : valOf(el).slice(0, 64);
     enqueue({
       kind: "focus",
       fieldId: id,
@@ -393,6 +251,28 @@
       rect: rectOf(el),
       query: prefix,
     });
+  }
+
+  // The addresses of the frames the person can see: large enough to use, and
+  // under nothing. One that stands on the page hidden as well is left out, for
+  // native could not tell the two apart.
+  function shownFrames() {
+    const shown = new Set();
+    const hidden = new Set();
+    for (const frame of apply(docQsa, document, ["iframe"])) {
+      const rect = apply(getRect, frame, []);
+      const usable = isShown(frame) && rect.width >= 30 && rect.height >= 10 && !isCovered(frame);
+      (usable ? shown : hidden).add(apply(frameSrcGet, frame, []));
+    }
+    return [...shown].filter((src) => src !== "" && !hidden.has(src));
+  }
+
+  let lastCard = "";
+  function tellCard(kind, card) {
+    const whole = stringify(card);
+    if (kind === "card_submit" && whole === lastCard) return;
+    lastCard = whole;
+    enqueue({ kind, ...card });
   }
 
   function captureContainer(root) {
@@ -411,48 +291,14 @@
       if (name !== "" && name.length <= 256) enqueue({ kind: "login_identifier", username: name });
     }
 
-    // 2. Payment card candidate (EXPLICITLY NEVER reading CVV/CVC!)
-    let pan = "";
-    let cardholder = "";
-    let expMonth = 0;
-    let expYear = 0;
-    for (const c of controls) {
-      if (isCvvField(c)) continue;
-      const role = classifyCardRole(c);
-      const v = valOf(c).trim();
-      if (!v) continue;
-      if (role === "cc-number" && luhnValid(v)) pan = v;
-      else if (role === "cc-name") cardholder = v;
-      else if (role === "cc-exp") {
-        const parsed = parseExpiry(v);
-        if (parsed) {
-          expMonth = parsed.month;
-          expYear = parsed.year;
-        }
-      } else if (role === "cc-exp-month") {
-        const m = Number.parseInt(v, 10);
-        if (m >= 1 && m <= 12) expMonth = m;
-      } else if (role === "cc-exp-year") {
-        let y = Number.parseInt(v, 10);
-        if (y > 0 && y < 100) y += 2000;
-        if (y >= 2000 && y <= 2100) expYear = y;
-      } else if (!pan && c instanceof HTMLInputElement && (c.type === "text" || c.type === "tel") && luhnValid(v)) {
-        pan = v;
-      }
-    }
-    if (pan && expMonth >= 1 && expMonth <= 12 && expYear >= 2000) {
-      const digits = pan.replace(/[\s-]+/g, "");
-      const sig = `${digits.slice(-4)}:${expMonth}:${expYear}:${cardholder}`;
-      if (sig !== lastSubmittedCardSig) {
-        lastSubmittedCardSig = sig;
-        enqueue({
-          kind: "card_submit",
-          cardholderName: cardholder,
-          pan: digits,
-          expMonth,
-          expYear,
-        });
-      }
+    // 2. A card. One whose fields stand in the frames of the company that takes
+    // the payment leaves here only its owner and where they are billed.
+    const card = readCard(controls);
+    if (card.pan !== "" && card.month > 0 && card.year > 0) {
+      tellCard("card_submit", card);
+    } else {
+      const frames = shownFrames();
+      if (frames.length > 0) tellCard("frames_sent", { ...card, frames: frames.slice(0, 32) });
     }
 
     // 3. General reusable form answers (strictly excluding sensitive fields)
@@ -460,7 +306,7 @@
     for (const c of controls) {
       if (!(c instanceof HTMLInputElement) || !isVisibleInput(c)) continue;
       if (isCvvField(c) || c.type === "password" || secret.has(c)) continue;
-      if (classifyCardRole(c)) continue;
+      if (ofCard(cardRole(c))) continue;
       const type = (c.type || "text").toLowerCase();
       if (type !== "text" && type !== "email" && type !== "tel" && type !== "url") continue;
       const h = fieldHint(c);
@@ -512,6 +358,22 @@
     true,
   ]);
 
+  // Going into a frame, the window loses the focus and the frame's element is
+  // the active one. Which frames matter is for native to say.
+  apply(addListener, window, [
+    "blur",
+    () => {
+      setTimeout(() => {
+        const frame = document.activeElement;
+        if (!(frame instanceof HTMLIFrameElement) || frame === lastFrame || !isShown(frame)) return;
+        lastFrame = frame;
+        lastFocusedId = "frame";
+        enqueue({ kind: "frame_focus", rect: rectOf(frame), frames: [apply(frameSrcGet, frame, [])] });
+      });
+    },
+    false,
+  ]);
+
   apply(addListener, document, [
     "input",
     (e) => {
@@ -546,7 +408,12 @@
     (e) => {
       const target =
         e.target instanceof Element ? e.target.closest('button, input[type="submit"], [role="button"]') : null;
-      if (target && sends(target)) captureContainer(sentBy(target));
+      if (!target || !sends(target)) return;
+      const root = sentBy(target);
+      captureContainer(root);
+      // A pay button often stands apart from the card it pays with.
+      const card = trackedCardForm;
+      if (card && card.isConnected && !root.contains(card)) captureContainer(card);
     },
     true,
   ]);
@@ -610,6 +477,14 @@
 
   function fill(payload) {
     if (!payload || typeof payload !== "object") return "rejected_field";
+    if (payload.kind === "payment" && payload.beside) {
+      // The card's own fields are in a frame: only its owner and where they
+      // are billed belong here, in the form that frame is part of.
+      const field = payload.fieldId ? fieldById(payload.fieldId) : null;
+      const from = field || (lastFrame && lastFrame.isConnected ? lastFrame : null);
+      const root = from ? from.closest("form") || from.closest('[role="dialog"], main, section') : null;
+      return root && fillCard(inputsIn(root), payload, true) ? "filled" : "rejected_field";
+    }
     // A named field must still be the one the user saw; never guess another.
     const target = payload.fieldId ? fieldById(payload.fieldId) : document.activeElement;
     if (!(target instanceof HTMLInputElement) || !isVisibleInput(target)) return "stale_target";
@@ -645,25 +520,8 @@
 
     if (payload.kind === "payment") {
       const root = containerOf(target);
-      const controls = inputsIn(root);
-      let ok = false;
-      const mm = String(payload.expMonth || "").padStart(2, "0");
-      const yyyy = String(payload.expYear || "");
-      const yy = yyyy.slice(-2);
-      for (const c of controls) {
-        if (!isVisibleInput(c) || isCvvField(c)) continue;
-        const role = classifyCardRole(c);
-        if (role === "cc-number" && payload.pan) ok = setVal(c, payload.pan) || ok;
-        else if (role === "cc-name" && payload.cardholderName) ok = setVal(c, payload.cardholderName) || ok;
-        else if (role === "cc-exp" && mm && yy) ok = setVal(c, `${mm}/${yy}`) || ok;
-        else if (role === "cc-exp-month" && mm) ok = setVal(c, mm) || ok;
-        else if (role === "cc-exp-year" && yyyy) {
-          const maxLen = c instanceof HTMLInputElement ? c.maxLength : -1;
-          ok = setVal(c, maxLen === 2 ? yy : yyyy) || ok;
-        }
-      }
-      if (!ok && payload.pan && !isCvvField(target)) ok = setVal(target, payload.pan);
-      return ok ? "filled" : "rejected_field";
+      if (fillCard(inputsIn(root), payload, false)) return "filled";
+      return "rejected_field";
     }
 
     if (payload.kind === "form" && typeof payload.value === "string") {
@@ -681,7 +539,7 @@
   }
 
   defineProperty(globalThis, KEY, {
-    value: Object.freeze({ drain, fill }),
+    value: Object.freeze({ drain, fill, frames: () => stringify(shownFrames()) }),
     writable: false,
     configurable: false,
     enumerable: false,

@@ -1,13 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { installPageScript, type PageScript, type Told } from "./script-source";
 
-const scripts = import.meta.glob<string>(
-  "../../../../../crates/zephium-engine/src/host/autofill_script.js",
-  { query: "?raw", import: "default", eager: true },
-);
-const raw = Object.values(scripts)[0] ?? "";
-
-type Told = Record<string, unknown> & { kind: string };
-let api: { drain: () => string; fill: (payload: Record<string, unknown>) => string };
+let api: PageScript;
 let installed = 0;
 let page: HTMLElement;
 
@@ -26,9 +20,7 @@ function show(html: string) {
 
 beforeEach(() => {
   // Every script installed on this page keeps listening; each test reads its own.
-  const key = `__zephium_af_login_${++installed}__`;
-  new Function(raw.replace("__ZEPHIUM_AF_KEY__", key))();
-  api = (globalThis as Record<string, unknown>)[key] as typeof api;
+  api = installPageScript(`__zephium_af_login_${++installed}__`);
   page = document.createElement("div");
   document.body.append(page);
 });

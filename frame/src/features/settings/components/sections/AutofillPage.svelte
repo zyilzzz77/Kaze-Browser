@@ -1,12 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import * as m from "$shared/i18n/messages";
-  import {
-    commands,
-    type AutofillVaultView,
-    type SavedCardView,
-    type SavedLoginView,
-  } from "$shared/ipc/bindings";
+  import { commands, type AutofillVaultView, type SavedLoginView } from "$shared/ipc/bindings";
   import { preferences } from "$domain/preferences";
   import { tabs } from "$domain/tabs";
   import Badge from "$shared/ui/Badge";
@@ -16,6 +11,9 @@
   import SettingsRow from "$shared/ui/SettingsRow";
   import Switch from "$shared/ui/Switch";
   import PasswordTransfer from "../PasswordTransfer.svelte";
+  import LazyView from "$shared/ui/LazyView";
+
+  const loadPaymentCards = () => import("../PaymentCards.svelte");
 
   let vault = $state<AutofillVaultView | null>(null);
   let loading = $state(true);
@@ -32,15 +30,6 @@
   let loginOrigin = $state("");
   let loginUsername = $state("");
   let loginPassword = $state("");
-
-  // Payment Cards add/edit form (ZERO CVV input or storage!)
-  let showCardForm = $state(false);
-  let editingCardId = $state<string | null>(null);
-  let cardNickname = $state("");
-  let cardholderName = $state("");
-  let cardPan = $state("");
-  let cardExpMonth = $state("");
-  let cardExpYear = $state("");
 
   let activeSpaceId = $derived(tabs.activeSpace()?.id ?? null);
   let activeSpaceName = $derived(vault?.space_name ?? tabs.activeSpace()?.name ?? "Current Space");
@@ -182,69 +171,6 @@
     }
   }
 
-  function startAddCard() {
-    editingCardId = null;
-    cardNickname = "";
-    cardholderName = "";
-    cardPan = "";
-    cardExpMonth = "";
-    cardExpYear = "";
-    showCardForm = true;
-    error = null;
-  }
-
-  function startEditCard(card: SavedCardView) {
-    editingCardId = card.id;
-    cardNickname = card.nickname;
-    cardholderName = card.cardholder_name;
-    cardPan = "";
-    cardExpMonth = String(card.exp_month).padStart(2, "0");
-    cardExpYear = String(card.exp_year);
-    showCardForm = true;
-    error = null;
-  }
-
-  async function submitCard(event: SubmitEvent) {
-    event.preventDefault();
-    if (busy) return;
-    busy = true;
-    error = null;
-    try {
-      const month = Number.parseInt(cardExpMonth.trim(), 10) || 0;
-      const year = Number.parseInt(cardExpYear.trim(), 10) || 0;
-      const res = await commands.autofillCardSave({
-        id: editingCardId,
-        space_id: activeSpaceId,
-        nickname: cardNickname.trim(),
-        cardholder_name: cardholderName.trim(),
-        pan: cardPan.trim().length > 0 ? cardPan.trim() : null,
-        exp_month: month,
-        exp_year: year,
-      });
-      if (!res.ok) {
-        error = res.error ?? "Could not save payment card.";
-        return;
-      }
-      cardPan = "";
-      showCardForm = false;
-      await refresh();
-      clearNoticeLater("Payment card saved.");
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function deleteCard(id: string) {
-    if (busy) return;
-    busy = true;
-    try {
-      await commands.autofillCardDelete(id, activeSpaceId);
-      await refresh();
-    } finally {
-      busy = false;
-    }
-  }
-
   async function deleteFormEntry(id: string) {
     await commands.autofillFormEntryDelete(id, activeSpaceId);
     await refresh();
@@ -286,27 +212,6 @@
   async function removeNeverSave(origin: string, category: string) {
     await commands.autofillNeverSaveRemove(origin, category, activeSpaceId);
     await refresh();
-  }
-
-  function brandLabel(brand: string): string {
-    switch (brand) {
-      case "visa":
-        return "Visa";
-      case "mastercard":
-        return "Mastercard";
-      case "amex":
-        return "Amex";
-      case "discover":
-        return "Discover";
-      case "jcb":
-        return "JCB";
-      case "diners_club":
-        return "Diners Club";
-      case "unionpay":
-        return "UnionPay";
-      default:
-        return "Card";
-    }
   }
 </script>
 
@@ -479,90 +384,20 @@
     {/if}
   </SettingsGroup>
 
-  <SettingsGroup title={m.autofill_group_cards()} description={m.autofill_cvv_notice()}>
-    <div class="group-toolbar">
-      <span class="cvv-banner">{m.autofill_cvv_notice()}</span>
-      <Button variant="secondary" disabled={loading || vault?.is_private} onclick={startAddCard}>
-        Add card
-      </Button>
-    </div>
-
-    {#if showCardForm}
-      <form class="editor-card" onsubmit={(e) => void submitCard(e)}>
-        <div class="editor-grid">
-          <Field
-            label="Nickname (optional)"
-            placeholder="Personal, Work…"
-            maxlength={64}
-            autocomplete="off"
-            bind:value={cardNickname}
-          />
-          <Field
-            label="Cardholder name"
-            placeholder="Alice Example"
-            autocomplete="off"
-            bind:value={cardholderName}
-          />
-          <Field
-            label={editingCardId ? "Card number (leave blank to keep)" : "Card number"}
-            placeholder="4242 4242 4242 4242"
-            inputmode="numeric"
-            autocomplete="off"
-            bind:value={cardPan}
-          />
-          <div class="expiry-pair">
-            <Field label="Month (MM)" placeholder="12" maxlength={2} bind:value={cardExpMonth} />
-            <Field label="Year (YYYY)" placeholder="2029" maxlength={4} bind:value={cardExpYear} />
-          </div>
-        </div>
-        <p class="cvv-banner">{m.autofill_cvv_notice()}</p>
-        <div class="editor-actions">
-          <Button type="submit" variant="primary" pending={busy}>Save card</Button>
-          <Button
-            variant="ghost"
-            onclick={() => {
-              showCardForm = false;
-              cardPan = "";
-            }}
-          >
-            Cancel
-          </Button>
-        </div>
-      </form>
-    {/if}
-
-    {#if (vault?.cards ?? []).length === 0}
-      <p class="empty-copy">{loading ? "Loading…" : "No saved payment cards in this Space."}</p>
-    {:else}
-      <div class="vault-list">
-        {#each vault?.cards ?? [] as card (card.id)}
-          <div class="vault-row">
-            <div class="vault-row-main">
-              <strong>
-                {brandLabel(card.brand)} •••• {card.last4}
-                {#if card.nickname}
-                  <span class="vault-meta"> · {card.nickname}</span>
-                {/if}
-              </strong>
-              <span class="vault-meta">
-                {#if card.cardholder_name}{card.cardholder_name} ·
-                {/if}
-                Exp {String(card.exp_month).padStart(2, "0")}/{String(card.exp_year).slice(-2)}
-              </span>
-            </div>
-            <div class="vault-row-actions">
-              <Button variant="ghost" size="compact" onclick={() => startEditCard(card)}>
-                Edit
-              </Button>
-              <Button variant="danger" size="compact" onclick={() => void deleteCard(card.id)}>
-                Delete
-              </Button>
-            </div>
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </SettingsGroup>
+  <LazyView
+    loader={loadPaymentCards}
+    loadingLabel={m.surface_loading()}
+    failureLabel={m.surface_render_failed()}
+    retryLabel={m.surface_retry()}
+  >
+    {#snippet children(PaymentCards)}<PaymentCards
+        cards={vault?.cards ?? []}
+        space={activeSpaceId}
+        disabled={vault?.is_private}
+        {loading}
+        onchanged={() => void refresh()}
+      />{/snippet}
+  </LazyView>
 
   <SettingsGroup title={m.autofill_group_forms()}>
     <div class="group-toolbar">
@@ -666,8 +501,7 @@
   }
 
   .vault-hint,
-  .vault-meta,
-  .cvv-banner {
+  .vault-meta {
     margin: 0;
     font-size: var(--text-label);
     color: var(--color-muted);
@@ -707,12 +541,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     gap: 10px;
-  }
-
-  .expiry-pair {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
   }
 
   .editor-actions {

@@ -1,4 +1,5 @@
 export { autofill } from "./lib/autofill.svelte";
-export { default as AutofillSavePopover } from "./components/AutofillSavePopover.svelte";
-export { default as AutofillSuggestionDropdown } from "./components/AutofillSuggestionDropdown.svelte";
+export const loadAutofillSavePopover = () => import("./components/AutofillSavePopover.svelte");
+export const loadAutofillSuggestions = () =>
+  import("./components/AutofillSuggestionDropdown.svelte");
 export { default as AutofillIndicatorButton } from "./components/AutofillIndicatorButton.svelte";

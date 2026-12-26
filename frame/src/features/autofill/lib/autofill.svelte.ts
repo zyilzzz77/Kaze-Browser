@@ -2,6 +2,7 @@ import * as m from "$shared/i18n/messages";
 import {
   commands,
   type AutofillPickOutcome,
+  type AutofillPromptAcceptInput,
   type AutofillPromptView,
   type AutofillRectView,
   type AutofillSuggestionsView,
@@ -77,8 +78,8 @@ export const autofill = {
     stops = [];
   },
 
-  async acceptPrompt(username: string | null, nickname: string | null) {
-    const ok = await commands.autofillPromptAccept({ username, nickname });
+  async acceptPrompt(answer: AutofillPromptAcceptInput) {
+    const ok = await commands.autofillPromptAccept(answer);
     if (ok) {
       currentPrompt = null;
       currentIndicator = null;
