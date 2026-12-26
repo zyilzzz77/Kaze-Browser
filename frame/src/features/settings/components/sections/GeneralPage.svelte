@@ -5,6 +5,8 @@
   import ExportBrowserData from "../ExportBrowserData.svelte";
   import LoginItemRow from "../LoginItemRow.svelte";
   import LanguageRow from "../LanguageRow.svelte";
+  import TranslateRows from "../TranslateRows.svelte";
+  import { IS_WINDOWS } from "$shared/platform";
   import StartupPages from "../StartupPages.svelte";
   import HomePageRow from "../HomePageRow.svelte";
   import ProxyRows from "../ProxyRows.svelte";
@@ -66,7 +68,9 @@
   />{#if preferences.value("tabs.startup") === "pages"}<StartupPages />{/if}<HomePageRow />
 </SettingsGroup>
 <SettingsGroup title={m.network_group()}><ProxyRows /></SettingsGroup>
-<SettingsGroup title={m.section_languages()}><LanguageRow /></SettingsGroup>
+<SettingsGroup title={m.section_languages()}>
+  <LanguageRow />{#if IS_WINDOWS}<TranslateRows />{/if}
+</SettingsGroup>
 <SettingsGroup title={m.general_data_group()}>
   <ImportBrowserData />
   <ExportBrowserData />

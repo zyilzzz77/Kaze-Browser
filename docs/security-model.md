@@ -1629,6 +1629,40 @@ are never observed.
   are left out. An export is written as plain text after a warning, to the place
   chosen in the system's dialog. Neither is logged.
 
+### Page translation (Windows)
+
+`zephium-translate` finds a page's language and speaks to the translation service,
+`zephium-engine/src/host/translate.rs` reads and writes page text, and
+`desktop/src/translate.rs` keeps what each tab is doing.
+
+- **What leaves the device, and when.** Whether to offer is decided here, from about
+  1,200 characters read once as a visible page has loaded. No text goes to a service
+  before the person asks, from the address bar, the page menu or the selection. Then
+  the visible text goes to the service named in Settings: Google's public endpoint by
+  default, DeepL, or the person's own LibreTranslate or Ollama. Text in form fields,
+  editable areas, code and parts a page marks `translate="no"` is not read. A page's
+  own secrets shown as plain text are text like any other.
+- **Private windows.** Their pages are never looked at, offered or remembered, and show
+  no button. An explicit choice in the page menu does send that text to the service.
+- **In the page.** One script runs in an isolated world, in the top document only, as
+  nobody's click and only while the tab is in sight. It leaves no listener. The page
+  cannot see it or call it, only that its text changed. Every step names the document
+  it is for, by navigation epoch, and is refused in any other.
+- **Answers are data.** What a page returns is checked for count, ids and size. A
+  service's answer is capped at 1 MiB, must hold exactly as many texts as were sent, and
+  is written through `Text.data`, never as markup. Page text sent to a model is marked
+  as data; a model can still be talked into a wrong translation, and that is all it
+  can do.
+- **Addresses and the proxy.** Redirects are refused. Plain HTTP is accepted for this
+  device and private address literals only, and a key travels over HTTPS or to this
+  device only. A Space's proxy carries its requests; if it cannot, or is a proxy
+  script, nothing is sent.
+- **Keys.** DeepL and LibreTranslate keys are sealed with DPAPI, each for a purpose of its
+  own, in a setting the interface can neither read nor write. It is told only whether
+  one is kept. DPAPI does not protect them from another process of the same user.
+- **Memory.** Translations are kept in memory for reuse, at most 2 MiB, and dropped five
+  minutes after the last use. Nothing is written to disk or logged.
+
 ## Inherited engine properties and non-guarantees
 
 Same-Origin Policy, CORS, CSP enforcement, cookie semantics, certificate validation,

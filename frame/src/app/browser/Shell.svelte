@@ -38,6 +38,13 @@
   import { loadMediaPlayer } from "$features/media";
   import { browserMcp } from "$domain/browser-mcp";
   import { loadMcpAsks, loadMcpPanel, McpButton, mcpMenu } from "$features/browser-mcp";
+  import {
+    loadSelectionPanel,
+    loadTranslatePanel,
+    translate,
+    TranslateButton,
+    translateMenu,
+  } from "$features/translate";
   import { mediaPlayer } from "$domain/media-player";
   import { UpdateNotice } from "$features/updates";
   import { EssentialsRail } from "$features/essentials";
@@ -168,6 +175,7 @@
   // The sidebar's own menu stands where the engine would offer Reload.
   onMount(() => installAirspaceCuts());
   onMount(() => autofill.init());
+  onMount(() => translate.init());
   onMount(() =>
     installChromeMenu((event) => {
       if (!(event.target instanceof Element) || !event.target.closest(".browser-sidebar")) return;
@@ -878,6 +886,7 @@
             <AddressField compact={false} sidebarVisible={true} storeAction={false}>
               {#snippet trailing(page)}
                 <AutofillIndicatorButton />
+                <TranslateButton />
                 <StarButton />
                 <UtilityTray
                   label={page === null
@@ -1027,6 +1036,7 @@
               <AddressField {compact} {sidebarVisible}>
                 {#snippet trailing(page)}
                   <AutofillIndicatorButton />
+                  <TranslateButton />
                   <StarButton />
                   <UtilityTray
                     label={page === null
@@ -1217,6 +1227,10 @@
 {#if mcpMenu.open}{#await loadMcpPanel() then { default: McpPanel }}<McpPanel
       onsettings={openMcpSettings}
     />{/await}{/if}
+{#if translateMenu.open}{#await loadTranslatePanel() then { default: TranslatePanel }}<TranslatePanel
+    />{/await}{/if}
+{#if translate.selection()}{#await loadSelectionPanel() then { default: SelectionPanel }}{@const selection =
+      translate.selection()}{#if selection}<SelectionPanel {selection} />{/if}{/await}{/if}
 {#if browserMcp.signingIn() || browserMcp.asks().length > 0}{#await loadMcpAsks() then { default: McpAsks }}<McpAsks
     />{/await}{/if}
 {#if ClearSiteData}<ClearSiteData />{/if}
