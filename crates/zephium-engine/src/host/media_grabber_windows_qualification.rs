@@ -73,7 +73,7 @@ fn quietly(view: &WebView, script: &str) -> String {
 
 /// Answers for `host` from a folder, so a page has a real address and nothing
 /// leaves this computer.
-fn serve(view: &WebView, host: &str, folder: &std::path::Path) {
+pub(super) fn serve(view: &WebView, host: &str, folder: &std::path::Path) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_3, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW,
     };

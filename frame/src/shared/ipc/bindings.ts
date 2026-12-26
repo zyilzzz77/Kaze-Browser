@@ -807,6 +807,32 @@ export const commands = {
 	/**  Adds a site no login is ever offered to be saved for. */
 	autofillNeverSaveAdd: (site: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_never_save_add", { site, spaceId }),
 	autofillNeverSaveRemove: (origin: string, category: string, spaceId: string | null) => __TAURI_INVOKE<boolean>("autofill_never_save_remove", { origin, category, spaceId }),
+	/**
+	 *  Translates the page of a tab that has an offer or a translation, into
+	 *  `target` if one is named. True when the work began.
+	 */
+	translatePage: (tab: string, target: string | null) => __TAURI_INVOKE<boolean>("translate_page", { tab, target }),
+	/**  Shows a page's translation or its own text. */
+	translateShow: (tab: string, translated: boolean) => __TAURI_INVOKE<boolean>("translate_show", { tab, translated }),
+	/**
+	 *  Translates the selection asked about into another language, or forgets it
+	 *  when none is named.
+	 */
+	translateSelection: (request: number, target: string | null) => __TAURI_INVOKE<boolean>("translate_selection", { request, target }),
+	translateServiceGet: () => __TAURI_INVOKE<{
+	/**  `"google"` | `"deepl"` | `"libre"` | `"ollama"` */
+	provider: string,
+	deepl_key_saved: boolean,
+	libre_url: string,
+	libre_key_saved: boolean,
+	ollama_url: string,
+	ollama_model: string,
+} | null>("translate_service_get"),
+	/**  Saves who translates, and answers with what is stored then. */
+	translateServiceSet: (input: TranslateServiceInput) => __TAURI_INVOKE<{
+	service: TranslateServiceView,
+	refusal: TranslateServiceRefusal | null,
+} | null>("translate_service_set", { input }),
 	peekAction: (action: PeekIntent) => __TAURI_INVOKE<OperationAdmission>("peek_action", { action }),
 	/**
 	 *  Follows the person's hand on the preview's bar or edge: its card within the
@@ -1074,6 +1100,8 @@ export const events = {
 	screenshotTaken: makeEvent<ScreenshotTaken>("screenshot-taken"),
 	searchChanged: makeEvent<SearchChanged>("search-changed"),
 	tabChanged: makeEvent<TabChanged>("tab-changed"),
+	translateChanged: makeEvent<TranslateChanged>("translate-changed"),
+	translateSelectionChanged: makeEvent<TranslateSelectionChanged>("translate-selection-changed"),
 	uiCommand: makeEvent<UiCommand>("ui-command"),
 	webExtensionAccessRequested: makeEvent<WebExtensionAccessRequested>("web-extension-access-requested"),
 	webExtensionStoreClicked: makeEvent<WebExtensionStoreClicked>("web-extension-store-clicked"),
@@ -5092,6 +5120,85 @@ export type ToolsView = {
 	ffmpeg: ToolView,
 	ffprobe: ToolView,
 };
+
+/**  What a tab's translation is doing now. Languages are tags. */
+export type TranslateChanged = {
+	tab: string,
+	state: TranslateStateView,
+	/**  The site as "Never translate" would keep it, if it can. */
+	site: string | null,
+	source: string | null,
+	target: string,
+	/**  `"google"` | `"deepl"` | `"libre"` | `"ollama"` */
+	service: string,
+	reason: TranslateReasonView | null,
+};
+
+export type TranslateReasonView = "offline" | "timed_out" | "busy" | "quota" | "bad_key" | "bad_address" | "unsupported" |
+/**  The service answered in a way that cannot be used. */
+"service" | "page" | "nothing" | "same" | "long";
+
+export type TranslateRectView = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+};
+
+export type TranslateSelectionChanged = TranslateSelectionView | null;
+
+export type TranslateSelectionView = {
+	request: number,
+	tab: string,
+	rect: TranslateRectView,
+	text: string,
+	/**  `None` while it is on its way, or with a `reason` why it is not. */
+	translated: string | null,
+	source: string | null,
+	target: string,
+	service: string,
+	reason: TranslateReasonView | null,
+};
+
+/**  A key left out is kept or forgotten, as `keep` says. */
+export type TranslateServiceInput = {
+	provider: string,
+	deepl_key: string | null,
+	keep_deepl_key: boolean,
+	libre_url: string,
+	libre_key: string | null,
+	keep_libre_key: boolean,
+	ollama_url: string,
+	ollama_model: string,
+};
+
+export type TranslateServiceRefusal =
+/**  Not an address a service can be reached at. */
+"address" |
+/**  Not a key, or the system could not seal it. */
+"key" | "model" |
+/**  The settings could not be saved. */
+"store";
+
+export type TranslateServiceReply = {
+	service: TranslateServiceView,
+	refusal: TranslateServiceRefusal | null,
+};
+
+/**  What settings show. Whether a key is kept, never the key. */
+export type TranslateServiceView = {
+	/**  `"google"` | `"deepl"` | `"libre"` | `"ollama"` */
+	provider: string,
+	deepl_key_saved: boolean,
+	libre_url: string,
+	libre_key_saved: boolean,
+	ollama_url: string,
+	ollama_model: string,
+};
+
+export type TranslateStateView =
+/**  The tab has nothing to translate, or is no longer there. */
+"gone" | "offered" | "working" | "translated" | "partial" | "original" | "failed";
 
 export type TriggerChange = { type: "applied"; trigger: LauncherTrigger } | { type: "rejected"; reason: Rejection; trigger: LauncherTrigger };
 

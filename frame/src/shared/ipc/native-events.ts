@@ -7,6 +7,8 @@ import type {
   AccountChanged,
   AutofillPromptChanged,
   AutofillSuggestionsChanged,
+  TranslateChanged,
+  TranslateSelectionView,
   BrowserMcpChanged,
   ClipboardChanged,
   PrismJobChanged,
@@ -92,6 +94,8 @@ export const nativeEventNames = {
   browserCredentialCapabilityChanged: "zephium:browser-credential-capability",
   autofillPromptChanged: "zephium:autofill-prompt",
   autofillSuggestionsChanged: "zephium:autofill-suggestions",
+  translateChanged: "zephium:translate",
+  translateSelection: "zephium:translate-selection",
   clipboardChanged: "zephium:clipboard-changed",
   browserMcpChanged: "zephium:browser-mcp-changed",
   prismJobChanged: "zephium:prism-job",
@@ -165,6 +169,10 @@ export const events = {
   prismNotice: scopedEvent<PrismNotice>(nativeEventNames.prismNotice),
   autofillSuggestionsChanged: scopedEvent<AutofillSuggestionsChanged>(
     nativeEventNames.autofillSuggestionsChanged,
+  ),
+  translateChanged: scopedEvent<TranslateChanged>(nativeEventNames.translateChanged),
+  translateSelection: scopedEvent<TranslateSelectionView | null>(
+    nativeEventNames.translateSelection,
   ),
   itemsChanged: scopedEvent<ItemsChanged>(nativeEventNames.itemsChanged),
   tabChanged: scopedEvent<TabChanged>(nativeEventNames.tabChanged),

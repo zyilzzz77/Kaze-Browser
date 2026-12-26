@@ -526,6 +526,7 @@ impl EngineHost {
                     if !self.hidden.contains(id) {
                         self.sync_autofill_for_visible_tab(*id, region);
                         self.sync_media_grabber_for_visible_tab(*id);
+                        self.translate_shown(*id);
                     }
                 }
             }

@@ -258,6 +258,7 @@ impl EngineHost {
         crate::platform::imp::page_glow::forget(id);
         #[cfg(target_os = "windows")]
         self.autofill_view_closed(id);
+        self.translate_left(id);
         let removed = self.views.remove(&id);
         self.navigation_snapshots.remove(&id);
         self.partitions.remove(&id);

@@ -182,7 +182,7 @@ pub(crate) fn page_floats(id: ItemId) -> bool {
 /// Adds an item of the browser's own to a page's menu, at `index` or at the
 /// end. `chosen` hears of it at most once.
 #[cfg(target_os = "windows")]
-fn add_to_menu(
+pub(super) fn add_to_menu(
     controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
     label: &str,

@@ -144,6 +144,7 @@ mod tab_previews;
 mod tab_switcher;
 #[cfg(all(target_os = "windows", feature = "work-product"))]
 mod taskbar_badge;
+mod translate;
 mod updates;
 mod voice;
 mod webext;
@@ -2302,6 +2303,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             autofill::autofill_form_entries_clear,
             autofill::autofill_never_save_add,
             autofill::autofill_never_save_remove,
+            translate::translate_page,
+            translate::translate_show,
+            translate::translate_selection,
+            translate::translate_service_get,
+            translate::translate_service_set,
             mini::peek_action,
             mini::peek_place,
             screenshot::peek_backdrop,
@@ -2382,6 +2388,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             browser_credentials::BrowserCredentialCapabilityChanged,
             autofill::AutofillPromptChanged,
             autofill::AutofillSuggestionsChanged,
+            translate::TranslateChanged,
+            translate::TranslateSelectionChanged,
             clipboard::ClipboardChanged,
             browser_mcp::BrowserMcpChanged,
             prism_downloads::PrismJobChanged,
@@ -7943,6 +7951,7 @@ fn finish_browser_setup(
         .set(engine.clone())
         .map_err(|_| std::io::Error::other("runtime engine callback slot already set"))?;
     autofill::attach_engine(&engine);
+    translate::attach_engine(&engine);
     prism_downloads::attach_engine(&engine);
     #[cfg(target_os = "windows")]
     clipboard::attach_engine(&engine);
@@ -8143,6 +8152,7 @@ fn finish_browser_setup(
                 clipboard::preference_changed(key, value);
                 browser_mcp::preference_changed(key, value);
                 mini::peek_preference_changed(key, value);
+                translate::preference_changed(key, value);
                 if material::theme_changed(key, value) {
                     reinstall_native_materials(&emit_handle);
                 }
@@ -8150,6 +8160,7 @@ fn finish_browser_setup(
                     let language = key == "ui.language" && menu_text::set_language(Some(value));
                     if language {
                         mini::name_peek_menu();
+                        translate::name_menu(Some((key, value)));
                     }
                     if keymap.follow_preference(key, value) || language {
                         keymap.rebuild_menu_bar(&emit_handle);
@@ -9232,6 +9243,7 @@ pub fn run() {
                 })?;
                 network::init(&store);
                 autofill::init(app.handle().clone());
+                translate::init(app.handle().clone());
                 prism_downloads::init(app.handle().clone(), &data_dir);
                 screenshot::init(app.handle().clone());
                 clipboard::init(app.handle().clone(), store.clone(), &data_dir);

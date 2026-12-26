@@ -244,6 +244,8 @@ struct ObservedView {
     scriptlet: scriptlets::ViewScriptlet,
     #[cfg(target_os = "windows")]
     smooth_scroll: smooth_scroll::SmoothScrollSlot,
+    #[cfg(target_os = "windows")]
+    translate: translate::TranslateSlot,
     // The DevTools window id of this exact controller, which never changes:
     // asked once instead of on every extension toolbar refresh.
     #[cfg(target_os = "windows")]
@@ -894,3 +896,4 @@ pub(crate) mod anonymous_session_probe;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod tab_preview;
+pub(crate) mod translate;

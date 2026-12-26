@@ -98,13 +98,13 @@ pub(crate) use page_memory::{main_frame_id, sample_renderers};
 #[allow(dead_code)]
 mod semantic_screenshot;
 mod stage;
-pub(crate) use stage::effective_scale;
 #[cfg(test)]
 pub(crate) use stage::scale_of as stage_scale;
 pub use stage::{
     chrome_text_scale, forget_window_caption_offset, set_chrome_text_scale,
     set_window_caption_offset, IndicatorCut,
 };
+pub(crate) use stage::{effective_scale, scale_of};
 #[cfg(feature = "agentic-browser")]
 mod work_rendering;
 pub(crate) use native_paths::{webview2_download_path, webview2_user_data_path};

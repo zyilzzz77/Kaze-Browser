@@ -1758,6 +1758,15 @@ impl EngineHost {
                         args,
                     );
                     menu_save.menu(&menu_navigation, args, admitted);
+                    if admitted && !super::peek::page_floats(menu_item.get()) {
+                        // Without the offer the menu is as it always was.
+                        let _ = super::translate::offer_in_menu(
+                            controller,
+                            args,
+                            menu_item.get(),
+                            &menu_navigation,
+                        );
+                    }
                     if admitted {
                         let (permit, sink) = (menu_permit.clone(), menu_sink.clone());
                         let item = menu_item.get();
@@ -2229,6 +2238,7 @@ impl EngineHost {
                             &event.url,
                         );
                         queue_navigation_commit(id, &load_permit, &load_navigation, epoch);
+                        let _ = super::try_with(move |host| host.translate_left(id));
                     }
                 }
                 NavigationTransition::Finished(epoch) => {
@@ -2240,6 +2250,7 @@ impl EngineHost {
                         // an attribution shortcut: the queued host task emits
                         // or verifies the exact committed URL before reveal.
                         queue_navigation_completion(id, &load_permit, &load_navigation, epoch);
+                        let _ = super::try_with(move |host| host.translate_loaded(id));
                     }
                 }
                 NavigationTransition::Failed {
@@ -3134,6 +3145,8 @@ impl EngineHost {
             scriptlet,
             #[cfg(target_os = "windows")]
             smooth_scroll: Default::default(),
+            #[cfg(target_os = "windows")]
+            translate: Default::default(),
             #[cfg(target_os = "windows")]
             extension_window: Cell::new(None),
             #[cfg(target_os = "windows")]

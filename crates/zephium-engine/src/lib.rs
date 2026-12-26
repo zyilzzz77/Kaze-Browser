@@ -86,6 +86,12 @@ pub fn set_autofill_observer(observer: AutofillObserver) {
     host::autofill::set_observer(observer);
 }
 
+pub use host::translate::{
+    set_translate_menu, set_translate_observer, set_translate_offer, PageSample, TranslateDone,
+    TranslateMenu, TranslateObserved, TranslateObserver, TranslateOp, TranslatePage, TranslateRect,
+    TranslateRefusal, TranslateReply, TranslateSignal,
+};
+
 #[cfg(any(target_os = "windows", test))]
 mod replay_witness;
 #[cfg(any(target_os = "windows", test))]
@@ -2615,6 +2621,23 @@ impl WebviewEngine {
         {
             let _ = request;
             done(AutofillFillOutcome::Unavailable);
+        }
+    }
+
+    /// Reads or writes a page's text for translation on the UI thread, and
+    /// answers once. Refused when the document it is meant for is no longer
+    /// the one there, or its tab is out of sight.
+    pub fn translate_page(&self, page: TranslatePage, op: TranslateOp, done: TranslateDone) {
+        #[cfg(target_os = "windows")]
+        self.answer_on_host(
+            done,
+            |done| done(Err(TranslateRefusal::Unavailable)),
+            move |host, done| host.perform_translate(page, op, done),
+        );
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (page, op);
+            done(Err(TranslateRefusal::Unavailable));
         }
     }
 
