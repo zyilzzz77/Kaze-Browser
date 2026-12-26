@@ -262,6 +262,20 @@ fn queue_final_discard(
     }
 }
 
+/// The views of `ids` that may be asked to hold little memory: hidden, and
+/// not `asleep` or on their way there.
+#[cfg(any(target_os = "windows", test))]
+fn low_memory_views(
+    ids: &[ItemId],
+    hidden: &std::collections::HashSet<ItemId>,
+    asleep: impl Fn(ItemId) -> bool,
+) -> std::collections::HashSet<ItemId> {
+    ids.iter()
+        .copied()
+        .filter(|id| hidden.contains(id) && !asleep(*id))
+        .collect()
+}
+
 #[cfg(any(target_os = "windows", test))]
 fn suspend_result_matches(current: Option<&EventPermit>, requested: &EventPermit) -> bool {
     current.is_some_and(|current| {
@@ -1554,6 +1568,42 @@ impl EngineHost {
         );
     }
 
+    /// Asks hidden views that keep running to hold little physical memory,
+    /// and gives the rest theirs back. It pages their memory out and frees
+    /// none, so the shell names only pages that may not sleep.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn set_low_memory(&mut self, ids: Vec<ItemId>) {
+        let next = low_memory_views(&ids, &self.hidden, |id| {
+            self.desired_dormant.contains(&id)
+                || self.dormant.contains(&id)
+                || self.suspending.contains(&id)
+                || self.suspend_uncertain.contains(&id)
+        });
+        let restored: Vec<ItemId> = self.low_memory.difference(&next).copied().collect();
+        for id in restored {
+            self.restore_memory(id);
+        }
+        for id in next {
+            let asked = !self.low_memory.contains(&id)
+                && self
+                    .views
+                    .get(&id)
+                    .is_some_and(|view| crate::platform::imp::set_low_memory(&view.view, true));
+            if asked {
+                self.low_memory.insert(id);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn restore_memory(&mut self, id: ItemId) {
+        if self.low_memory.remove(&id) {
+            if let Some(view) = self.views.get(&id) {
+                let _ = crate::platform::imp::set_low_memory(&view.view, false);
+            }
+        }
+    }
+
     /// Suspends hidden views: WebView2 `TrySuspend` on Windows, WebKit's
     /// suspend scheduling policy on macOS. Neither is reported as proof that
     /// a renderer stopped; macOS still runs audible or capturing pages.
@@ -1587,6 +1637,10 @@ impl EngineHost {
                 .collect();
             for id in cancelled {
                 self.cancel_suspend_guard(id);
+            }
+            // One on its way to sleep holds its usual memory target again.
+            for id in &next {
+                self.restore_memory(*id);
             }
             self.desired_dormant = next;
             self.pump_suspends();
@@ -2142,6 +2196,16 @@ mod tests {
         assert!(
             !ReplaySafety::new(false, true).replayable(),
             "a new generation still needs authoritative native GET evidence"
+        );
+    }
+
+    #[test]
+    fn only_hidden_views_that_stay_awake_are_asked_to_hold_little_memory() {
+        let [shown, awake, asleep] = [(); 3].map(|()| ItemId::generate());
+        let hidden = [awake, asleep].into_iter().collect();
+        assert_eq!(
+            super::low_memory_views(&[shown, awake, asleep], &hidden, |id| id == asleep),
+            std::iter::once(awake).collect()
         );
     }
 

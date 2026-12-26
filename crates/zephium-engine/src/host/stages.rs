@@ -517,6 +517,7 @@ impl EngineHost {
                 self.pause_media_grabber_poll(id);
             }
             for id in woken {
+                self.restore_memory(id);
                 self.cancel_suspend_guard(id);
                 self.refresh_missed_styles(id);
                 self.resume_store_button_poll(id);

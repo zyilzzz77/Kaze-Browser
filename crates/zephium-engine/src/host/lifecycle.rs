@@ -265,6 +265,7 @@ impl EngineHost {
         #[cfg(target_os = "windows")]
         {
             self.hidden.remove(&id);
+            self.low_memory.remove(&id);
             self.dormant.remove(&id);
             self.desired_dormant.remove(&id);
             self.suspending.remove(&id);

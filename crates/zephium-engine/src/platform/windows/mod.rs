@@ -2403,6 +2403,30 @@ pub fn resume(view: &wry::WebView) {
     let _ = unsafe { v3.Resume() };
 }
 
+/// Asks a view that keeps running to hold little physical memory, or gives it
+/// back its usual measure. False when this runtime cannot.
+pub fn set_low_memory(view: &wry::WebView, low: bool) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let controller = view.controller();
+    // SAFETY: a live view's core on its own UI thread.
+    unsafe {
+        controller
+            .CoreWebView2()
+            .and_then(|core| core.cast::<ICoreWebView2_19>())
+            .and_then(|core| core.SetMemoryUsageTargetLevel(level))
+    }
+    .is_ok()
+}
+
 /// The DevTools protocol's reload with the cache ignored is what Edge's own
 /// hard reload does, and it leaves cookies and site data alone.
 pub fn reload_ignoring_cache(view: &wry::WebView) -> bool {

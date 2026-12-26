@@ -1147,6 +1147,11 @@ pub trait Engine {
     /// cannot be suspended is reported with `EngineEvent::DormancyRefused`,
     /// naming the `request` it answered; requests are numbered upward.
     fn set_dormant(&self, _ids: Vec<ItemId>, _request: u64) {}
+    /// Replaces the hidden pages that keep running and should hold as little
+    /// physical memory as they can. It frees none of what they own, so it is
+    /// for pages that may not sleep; one that is shown, or in the dormant set,
+    /// is left as it is.
+    fn set_low_memory(&self, _ids: Vec<ItemId>) {}
     /// Drops speculative resources during OS pressure; never evicts user work.
     fn set_memory_pressure(&self, _pressure: MemoryPressure) {}
     /// Requests `EngineEvent::PageMemory` for these live pages where the

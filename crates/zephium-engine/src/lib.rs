@@ -3112,6 +3112,15 @@ impl Engine for WebviewEngine {
         self.run(|| host::best_effort_with(|host| host.release_spare()));
     }
 
+    fn set_low_memory(&self, ids: Vec<ItemId>) {
+        #[cfg(target_os = "windows")]
+        self.run(move || {
+            host::best_effort_with(move |host| host.set_low_memory(ids));
+        });
+        #[cfg(not(target_os = "windows"))]
+        let _ = ids;
+    }
+
     fn set_dormant(&self, ids: Vec<ItemId>, request: u64) {
         // `set_dormant` replaces the host's desired set. Once any profile is
         // retired, even an empty or filtered replacement could resume one of

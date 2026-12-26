@@ -786,6 +786,10 @@ pub(crate) struct EngineHost {
     // to suspend.
     #[cfg(target_os = "windows")]
     hidden: std::collections::HashSet<ItemId>,
+    /// Hidden views asked to hold little memory. Never one that is suspended
+    /// or about to be: the two states exclude each other.
+    #[cfg(target_os = "windows")]
+    low_memory: std::collections::HashSet<ItemId>,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     dormant: std::collections::HashSet<ItemId>,
     #[cfg(target_os = "windows")]

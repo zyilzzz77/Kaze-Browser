@@ -1071,6 +1071,10 @@ impl Engine for FakeEngine {
             item.map_or_else(|| "all".into(), |id| id.to_string())
         ));
     }
+    fn set_low_memory(&self, ids: Vec<ItemId>) {
+        let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        self.log(format!("low-memory {}", ids.join(",")));
+    }
     fn set_dormant(&self, ids: Vec<ItemId>, _request: u64) {
         if self
             .suspends_hidden

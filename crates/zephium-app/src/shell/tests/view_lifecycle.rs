@@ -2155,3 +2155,103 @@ fn refusals_are_counted_by_code_once_for_each_page() {
         .bytes()
         .all(|byte| byte.is_ascii_lowercase() || byte == b'_')));
 }
+
+fn last_low_memory(engine: &FakeEngine) -> Option<String> {
+    engine
+        .calls()
+        .iter()
+        .rev()
+        .find_map(|call| call.strip_prefix("low-memory ").map(str::to_owned))
+}
+
+#[test]
+fn a_hidden_page_that_may_not_sleep_holds_little_memory_until_it_is_used() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let kept = active_id(&screen);
+    navigate_and_commit(&mut shell, kept, "kept.example");
+    shell.handle(Command::SetAppSetting {
+        key: "performance.exceptions".into(),
+        value: "kept.example".into(),
+    });
+    shell.handle(Command::Open);
+    let ordinary = active_id(&screen);
+    navigate_and_commit(&mut shell, ordinary, "ordinary.example");
+    shell.handle(Command::Open);
+    let front = active_id(&screen);
+    navigate_and_commit(&mut shell, front, "front.example");
+
+    // Just left, it may be gone back to at once.
+    shell.handle(Command::Tick);
+    assert_eq!(last_low_memory(&engine), None);
+
+    // One that may sleep will do that instead, and free more by it.
+    shell.residency.low_memory_min = std::time::Duration::ZERO;
+    shell.handle(Command::Tick);
+    assert_eq!(last_low_memory(&engine), Some(kept.to_string()));
+    let asked = engine.calls().len();
+    shell.handle(Command::Tick);
+    assert!(!engine.calls()[asked..]
+        .iter()
+        .any(|call| call.starts_with("low-memory")));
+
+    // Heard, it needs what it has.
+    shell.handle(Command::Engine(EngineEvent::AudioChanged {
+        id: kept,
+        audible: true,
+    }));
+    assert_eq!(last_low_memory(&engine), Some(String::new()));
+    shell.silence_tab_audio(kept);
+    shell.handle(Command::Tick);
+    assert_eq!(last_low_memory(&engine), Some(kept.to_string()));
+
+    shell.handle(Command::Activate(kept));
+    assert_eq!(last_low_memory(&engine), Some(String::new()));
+}
+
+#[test]
+fn a_page_asleep_is_never_asked_to_hold_little_memory_as_well() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let first = active_id(&screen);
+    navigate_and_commit(&mut shell, first, "first.example");
+    shell.handle(Command::Open);
+    let front = active_id(&screen);
+    navigate_and_commit(&mut shell, front, "front.example");
+    shell.residency.low_memory_min = std::time::Duration::ZERO;
+    shell.residency.dormant_min = std::time::Duration::ZERO;
+    shell.handle(Command::Tick);
+    assert_eq!(shell.residency.dormant_sent, [first]);
+    assert!(shell.residency.low_memory_sent.is_empty());
+
+    // Refused, it goes on running, and then it is.
+    let request = shell.residency.dormant_request;
+    let profile = shell.storage_profile_of_item(first).unwrap();
+    shell.handle(Command::Engine(EngineEvent::DormancyRefused {
+        id: first,
+        profile,
+        request,
+    }));
+    shell.handle(Command::Tick);
+    assert!(shell.residency.dormant_sent.is_empty());
+    assert_eq!(last_low_memory(&engine), Some(first.to_string()));
+}
+
+#[test]
+fn a_minimized_windows_page_holds_little_memory_at_once_unless_it_is_heard() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let front = active_id(&screen);
+    navigate_and_commit(&mut shell, front, "front.example");
+    shell.handle(Command::SetWindowVisible(false));
+    assert_eq!(last_low_memory(&engine), Some(front.to_string()));
+    shell.handle(Command::SetWindowVisible(true));
+    assert_eq!(last_low_memory(&engine), Some(String::new()));
+
+    shell.handle(Command::Engine(EngineEvent::AudioChanged {
+        id: front,
+        audible: true,
+    }));
+    shell.handle(Command::SetWindowVisible(false));
+    assert_eq!(last_low_memory(&engine), Some(String::new()));
+}

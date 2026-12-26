@@ -19,6 +19,9 @@ pub(super) const MAX_CONCURRENT_DISCARD_PROBES: usize = 4;
 pub(super) const DISCARD_IDLE_GRACE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 // Throttle hidden pages for five minutes before requesting suspension.
 const DORMANT_GRACE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How long a hidden page that may not sleep keeps its memory in place: long
+/// enough that going back and forth between tabs never pages it out and in.
+pub(super) const LOW_MEMORY_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 // A system memory warning can last for hours on small machines; a short
 // grace keeps tabs the user is actively switching between from reloading.
 const WARNING_IDLE_GRACE: std::time::Duration = std::time::Duration::from_secs(2 * 60);
@@ -210,6 +213,8 @@ pub(super) struct ResidencyState {
     last_shown: std::collections::HashSet<ItemId>,
     pub(super) dormant_min: std::time::Duration,
     pub(super) dormant_sent: Vec<ItemId>,
+    pub(super) low_memory_min: std::time::Duration,
+    pub(super) low_memory_sent: Vec<ItemId>,
     /// The number of the last desired set sent, and the one each page in it
     /// was first asked under: a refusal answering an older ask is stale.
     pub(super) dormant_request: u64,
@@ -258,6 +263,8 @@ impl Default for ResidencyState {
             last_shown: std::collections::HashSet::new(),
             dormant_min: DORMANT_GRACE,
             dormant_sent: Vec::new(),
+            low_memory_min: LOW_MEMORY_GRACE,
+            low_memory_sent: Vec::new(),
             dormant_request: 0,
             dormant_asked: std::collections::HashMap::new(),
             suspend_refused: std::collections::HashSet::new(),
@@ -945,6 +952,20 @@ impl Shell {
         if dormant != self.residency.dormant_sent {
             self.send_dormant(dormant);
         }
+        let mut low: Vec<ItemId> = self
+            .items
+            .view_ids()
+            .into_iter()
+            .filter(|id| {
+                self.stays_awake_idle(*id, &shown)
+                    && (!self.window_visible || self.idle_for(*id, self.residency.low_memory_min))
+            })
+            .collect();
+        low.sort();
+        if low != self.residency.low_memory_sent {
+            self.residency.low_memory_sent = low.clone();
+            self.engine.set_low_memory(low);
+        }
         // The grace is short next to the maintenance tick: wake when the next
         // hidden page is due rather than up to a tick late.
         if let Some(queue) = &self.self_queue {
@@ -953,14 +974,17 @@ impl Shell {
                 .items
                 .view_ids()
                 .into_iter()
-                .filter(|id| {
-                    self.may_sleep(*id, &shown)
-                        && !self.residency.dormant_sent.contains(id)
-                        && !self.residency.suspend_refused.contains(id)
-                })
                 .filter_map(|id| {
-                    self.last_view_activity(id)
-                        .map(|at| *at + self.residency.dormant_min)
+                    let grace = if self.stays_awake_idle(id, &shown) {
+                        self.residency.low_memory_min
+                    } else if self.may_sleep(id, &shown)
+                        && !self.residency.dormant_sent.contains(&id)
+                    {
+                        self.residency.dormant_min
+                    } else {
+                        return None;
+                    };
+                    self.last_view_activity(id).map(|at| *at + grace)
                 })
                 .filter(|due| *due > now)
                 .min();
@@ -1479,6 +1503,23 @@ impl Shell {
             && !self.outside_agent_uses(id)
             && !shown.contains(&id)
             && !self.minimized_active_page(id)
+            && !self.residency.discard_probes.contains_key(&id)
+            && self
+                .items
+                .tab(id)
+                .is_some_and(|tab| tab.has_view() && !tab.loading && tab.url.is_some())
+    }
+
+    /// Whether a page out of sight goes on running with nobody hearing or
+    /// using it: one kept awake, one the engine could not suspend, or the one
+    /// in front of a minimized window.
+    fn stays_awake_idle(&self, id: ItemId, shown: &std::collections::HashSet<ItemId>) -> bool {
+        !shown.contains(&id)
+            && (self.residency.suspend_refused.contains(&id) || !self.may_sleep(id, shown))
+            && !self.residency.dormant_sent.contains(&id)
+            && !self.keeps_running(id)
+            && !self.outside_agent_uses(id)
+            && self.residency.picker != Some(id)
             && !self.residency.discard_probes.contains_key(&id)
             && self
                 .items

@@ -547,6 +547,8 @@ pub(crate) fn install(
             windows_extensions: Default::default(),
             #[cfg(target_os = "windows")]
             hidden: std::collections::HashSet::new(),
+            #[cfg(target_os = "windows")]
+            low_memory: std::collections::HashSet::new(),
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             dormant: std::collections::HashSet::new(),
             #[cfg(target_os = "windows")]
