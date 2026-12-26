@@ -35,6 +35,10 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
     const NAVIGATE_MS = 10000;
     // How long YouTube has to answer a reload. Until then nothing is judged, however slow the line.
     const ANSWER_MS = 7000;
+    // The least a marker asked with again is given, once held on data no marker reached.
+    const AGAIN_MS = 3000;
+    // Where the marker that last played is kept, for this tab's next page.
+    const KEPT = 'player-marker';
     // The least time between two reloads.
     const SPACING_MS = 500;
     // Reloads per video: one with each marker and one with none, and never more than this many,
@@ -47,10 +51,37 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
     const SUCCEEDED = 'SUCCEEDED';
     const EXCLUDED_CAPTCHA = 'EXCLUDED_CAPTCHA';
     const GAVE_UP = 'GAVE_UP';
+    // The marker an earlier page of this tab last played with, or the first.
+    // It is kept only once one other than the first has played, in the tab's
+    // own storage: the site reads there no more than the name its client and
+    // requests carried, and it goes with the tab. What is read back only picks
+    // among `names`, whoever wrote it.
+    const recall = () => {
+        try {
+            return Math.max(0, names.indexOf(sessionStorage.getItem(KEPT)));
+        } catch (e) {
+            return 0;
+        }
+    };
     // The marker in use, by its place in `names`; below zero none is.
-    let current = 0;
+    let current = recall();
     // The one that last played, which the next video is asked for with.
-    let proven = 0;
+    let proven = current;
+    // The one kept for the next page.
+    let kept = current;
+    const keep = () => {
+        if (kept === current) {
+            return;
+        }
+        kept = current;
+        try {
+            if (kept === 0) {
+                sessionStorage.removeItem(KEPT);
+            } else {
+                sessionStorage.setItem(KEPT, names[kept]);
+            }
+        } catch (e) {}
+    };
     // Whether a video on this page has really played: once one has, a hidden
     // page keeps playing the next, so a hold there is a real one.
     let played = false;
@@ -274,16 +305,27 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
             mark();
         }
     };
+    // How long a marker asked with again has to be answered. The page's own
+    // load shows how slow the line is; where it does not, the whole time.
+    const againMs = () => {
+        try {
+            const { requestStart, responseStart } = performance.getEntriesByType('navigation')[0];
+            const took = responseStart - requestStart;
+            return requestStart > 0 && took > 0 ? Math.min(ANSWER_MS, Math.max(AGAIN_MS, 4 * took)) : ANSWER_MS;
+        } catch (e) {
+            return ANSWER_MS;
+        }
+    };
     // Asks YouTube for the video again. What it said before is remembered
     // first: the answer is whatever the player holds that is not that.
-    const ask = (player, response, state, event, status) => {
+    const ask = (player, response, state, event, status, limit = ANSWER_MS) => {
         visit.attempts += 1;
         visit.told = false;
         visit.heldSince = undefined;
         visit.lastAt = Date.now();
         visit.state = state;
         since = visit.lastAt;
-        visit.flight = { marker: current, at: visit.lastAt, before: response };
+        visit.flight = { marker: current, at: visit.lastAt, before: response, limit };
         mark();
         note(event, status);
         try {
@@ -314,8 +356,11 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
             return;
         }
         if (visit.queue.length > 0) {
-            current = visit.queue.shift();
-            ask(player, response, AWAITING_RESPONSE, 'marker_try', status);
+            const next = visit.queue.shift();
+            // Held, not refused, with the marker in use on data it never reached.
+            const again = visit.attempts === 0 && next === current && status === 'OK';
+            current = next;
+            ask(player, response, AWAITING_RESPONSE, 'marker_try', status, again ? againMs() : ANSWER_MS);
             return;
         }
         visit.fallback = true;
@@ -388,7 +433,7 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
             // The player drops what it held as it asks again, and a new
             // object is the answer; the old one, still there, says nothing.
             if (response === null || typeof response !== 'object' || response === flight.before) {
-                if (Date.now() - flight.at >= ANSWER_MS) {
+                if (Date.now() - flight.at >= flight.limit) {
                     visit.flight = undefined;
                     tell('marker_timeout', 'TIMEOUT');
                     advance(player, response, 'TIMEOUT');
@@ -428,6 +473,10 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
             }
             if (current >= 0) {
                 proven = current;
+                // Only data its request was edited for speaks for a marker.
+                if (edited(response)) {
+                    keep();
+                }
             }
             visit.state = SUCCEEDED;
             visit.playable = false;

@@ -611,7 +611,7 @@ const playerText = () => JSON.stringify({
   const ok = (tagged) => ({ playabilityStatus: { status: 'OK' }, playbackTracking: { videostatsPlaybackUrl: { baseUrl: `https://www.youtube.com/api/stats/playback?referrer=https%3A%2F%2Fwww.youtube.com%2F${tagged ? '%23reloadxhr' : ''}` } } });
   const unplayable = (more = {}) => ({ playabilityStatus: { status: 'UNPLAYABLE', reason: "This content isn't available, try again later.", errorScreen: { playerErrorMessageRenderer: { subreason: { runs: [{ url: 'https://support.google.com/youtube/answer/3037019' }] } } }, ...more } });
   const EVENT = 'onSnackbarMessage';
-  const youtube = ({ premium = 'ytInitialData.logo=PREMIUM', readyState = 'complete', prelude = '', pathname = '/watch', markers = MARKERS } = {}) => {
+  const youtube = ({ premium = 'ytInitialData.logo=PREMIUM', readyState = 'complete', prelude = '', pathname = '/watch', markers = MARKERS, globals = {} } = {}) => {
     const listeners = {};
     const intervals = new Map();
     let intervalId = 0;
@@ -644,6 +644,7 @@ const playerText = () => JSON.stringify({
       setInterval: (handler, delay) => { assert.ok(delay === 250 || delay === 50, String(delay)); intervals.set(++intervalId, { handler, delay }); return intervalId; },
       clearInterval: (id) => { intervals.delete(id); },
       clock: 0,
+      ...globals,
     };
     vm.createContext(context);
     vm.runInContext(files.map(source).join('\n'), context);
@@ -738,6 +739,91 @@ const playerText = () => JSON.stringify({
   assert.ok(!dead.watching());
   assert.equal(dead.notes.at(-1).event, 'gave_up');
   assert.equal(dead.notes.at(-1).status, 'TIMEOUT');
+
+  // Held on data no marker reached, the one in use is asked with again and
+  // given less than the seven seconds, by how slow the page's own load was;
+  // the whole time where that is not known, after a refusal, and for every
+  // other marker.
+  const line = (took) => ({ performance: { getEntriesByType: (type) => (type === 'navigation' ? [{ requestStart: 50, responseStart: 50 + took }] : []) } });
+  const silent = (options) => {
+    const site = served({ answer: () => null, ...options });
+    const times = [];
+    const load = site.player.loadVideoById;
+    site.player.loadVideoById = function (...args) { times.push(site.context.clock); load.apply(this, args); };
+    site.run(60000);
+    assert.deepEqual(site.asked, [...MARKERS, 'none']);
+    assert.equal(site.notes.at(-1).event, 'gave_up');
+    return times.slice(1).map((time, i) => time - times[i]);
+  };
+  assert.deepEqual(silent({ globals: line(200) }), [3000, 7000, 7000]);
+  assert.deepEqual(silent({ globals: line(1500) }), [6000, 7000, 7000]);
+  assert.deepEqual(silent({ globals: line(9000) }), [7000, 7000, 7000]);
+  assert.deepEqual(silent({ globals: line(200), first: 'refused' }), [7000, 7000, 7000]);
+  for (const globals of [{}, line(0), line(-5), line(NaN), { performance: { getEntriesByType: () => [] } }]) {
+    assert.deepEqual(silent({ globals }), [7000, 7000, 7000]);
+  }
+  // A line that answers in time, slow or not, loses no marker to it.
+  for (const latency of [200, 1500, 5000]) {
+    const waited = served({ answer: only('channel'), latency, globals: line(latency) });
+    waited.run(20000);
+    assert.deepEqual(waited.asked, ['channel'], `${latency} ms`);
+  }
+
+  // The marker that last played is the first a later page of the tab asks
+  // with. Nothing is kept while the first is the one that plays.
+  const tab = (entries = {}) => {
+    const kept = new Map(Object.entries(entries));
+    return { kept, globals: { sessionStorage: {
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => { kept.set(key, value); },
+      removeItem: (key) => { kept.delete(key); },
+    } } };
+  };
+  const stay = tab();
+  served({ answer: only('channel'), globals: stay.globals }).run(20000);
+  assert.equal(stay.kept.size, 0);
+  const settled = served({ answer: only('eafg'), globals: stay.globals });
+  settled.run(20000);
+  assert.deepEqual(settled.asked, MARKERS);
+  assert.deepEqual([...stay.kept], [['player-marker', 'eafg']]);
+  const reopened = served({ answer: only('eafg'), globals: stay.globals });
+  assert.equal(reopened.agent(), marked('eafg'));
+  reopened.run(20000);
+  assert.deepEqual(reopened.asked, ['eafg']);
+  // One that no longer plays gives way to the others, in the same budget, and
+  // the first is again kept by keeping nothing.
+  const changed = served({ answer: only('channel'), globals: stay.globals });
+  changed.run(20000);
+  assert.deepEqual(changed.asked, ['eafg', 'channel']);
+  assert.equal(stay.kept.size, 0);
+  // Neither a refusal of all, nor a video that plays with no marker or on data
+  // no marker reached, says anything of one.
+  for (const answer of [() => unplayable, only('none')]) {
+    const same = tab({ 'player-marker': 'oaeb' });
+    const site = served({ answer, globals: same.globals });
+    site.run(30000);
+    assert.deepEqual(site.asked, ['oaeb', 'eafg', 'channel', 'none']);
+    assert.deepEqual([...same.kept], [['player-marker', 'oaeb']]);
+  }
+  const unreached = tab({ 'player-marker': 'gone' });
+  const inlined = youtube({ globals: unreached.globals });
+  assert.equal(inlined.agent(), marked('channel'));
+  inlined.at(0);
+  Object.assign(inlined.player, { state: 1, time: 1, stats: PLAYING });
+  inlined.at(250);
+  assert.ok(!inlined.watching());
+  assert.deepEqual([...unreached.kept], [['player-marker', 'gone']]);
+  // What a page put there is only ever one of the names, or nothing.
+  for (const value of ['yaf4', 'oaeb) evil', '', '1', '__proto__']) {
+    assert.equal(youtube({ globals: tab({ 'player-marker': value }).globals }).agent(), marked('channel'), value);
+  }
+  // A Premium page is not marked with it, and a tab without storage is as before.
+  assert.equal(youtube({ prelude: 'var ytInitialData = { logo: "PREMIUM" };', globals: tab({ 'player-marker': 'eafg' }).globals }).agent(), AGENT);
+  const refuse = () => { throw new DOMException('denied', 'SecurityError'); };
+  const barred = served({ answer: only('oaeb'), globals: { sessionStorage: { getItem: refuse, setItem: refuse, removeItem: refuse } } });
+  barred.run(20000);
+  assert.deepEqual(barred.asked, ['channel', 'oaeb']);
+  assert.ok(!barred.watching());
 
   // The quick fixes' newest marker is asked with too.
   const newest = served({ answer: only('eafg') });

@@ -404,9 +404,19 @@ reported upstream when it applies there.
     alone. The next video is asked for with the marker that last played on the
     page, or the first, and has its own budget, as does the same video opened
     again.
+  - The next page of the same tab starts with that marker too. A scriptlet has
+    nothing of its own that outlives a page, so once a marker other than the
+    first has played, on data its request was edited for, its name is kept in
+    the tab's `sessionStorage`. The site can read it there, as it already can
+    in its client's user agent; it is not sent on its own, no other site sees
+    it, and it goes with the tab. A cookie, `localStorage` or `window.name`
+    would last longer or reach further. A new tab starts with the first marker.
   - Nothing is judged while a reload is unanswered. The player drops the old
     response as it asks, and the answer is a new object; seven seconds without
-    one count as a failure. Where answers take long, the hold is given twice that,
+    one count as a failure. Only the first reload after a hold on data no marker
+    reached, which asks with the marker in use, gets less: four times what the
+    page's own load took to answer, from three to seven seconds, or all seven
+    where that is not known. Where answers take long, the hold is given twice that,
     up to four seconds.
   - A hold is the player's stats, or its `onSnackbarMessage` event with those
     stats, once per video. A refusal is an `UNPLAYABLE` or `ERROR` status that
