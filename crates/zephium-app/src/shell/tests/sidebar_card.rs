@@ -280,3 +280,50 @@ fn a_hidden_card_is_resized_from_a_guide_at_its_own_edge() {
         .rfind(|call| call.starts_with("resize-guide@"))
         .is_some_and(|call| call.contains(&format!("x: {:?}", padding + 300.0 - 2.0))));
 }
+
+#[test]
+fn switching_layouts_from_settings_leaves_no_card_and_every_tab_opens() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let first = active_id(&screen);
+    navigate_and_commit(&mut shell, first, "first.example");
+    shell.handle(Command::Open);
+    let second = active_id(&screen);
+    navigate_and_commit(&mut shell, second, "second.example");
+    raise_hidden_card(&mut shell);
+    let top = layout::TOP_BAR_HEIGHT;
+
+    for (value, page) in [
+        ("horizontal", Rect::new(8.0, top, 1184.0, 800.0 - top - 8.0)),
+        ("vertical", Rect::new(8.0, 8.0, 1184.0, 784.0)),
+        ("horizontal", Rect::new(8.0, top, 1184.0, 800.0 - top - 8.0)),
+    ] {
+        shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::Settings)));
+        shell.operation_set_app_setting("ui.tab-layout".into(), value.into());
+        if value == "horizontal" {
+            assert!(!shell.windows.focused().unwrap().sidebar_peek);
+            assert!(!engine.chrome_raises.lock().unwrap().last().unwrap().raised);
+            // A peek still on its way from the sidebar that just left.
+            engine.chrome_raises.lock().unwrap().clear();
+            shell.handle(Command::PeekSidebar {
+                peek: true,
+                slide: true,
+            });
+            assert!(!shell.windows.focused().unwrap().sidebar_peek);
+            assert!(engine.chrome_raises.lock().unwrap().is_empty());
+        }
+        for id in [first, second] {
+            shell.handle_operation(Command::Activate(id));
+            assert_eq!(shell.active_browser_page(), None);
+            assert_eq!(active_id(&screen), id);
+            assert_eq!(
+                *engine.layout_regions.lock().unwrap().last().unwrap(),
+                Some(page)
+            );
+        }
+        shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::Settings)));
+        shell.handle_operation(Command::Open);
+        assert_eq!(shell.active_browser_page(), None);
+        assert!(![first, second].contains(&active_id(&screen)));
+    }
+}

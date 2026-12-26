@@ -30,7 +30,13 @@ impl Shell {
         let Some(win) = self.windows.focused() else {
             return;
         };
-        if peek && (!win.metrics.sidebar_hidden || !self.window_visible) {
+        // The top bar has no card to bring out: a peek the sidebar asked for
+        // just before the switch would lay one over the page.
+        if peek
+            && (win.mode == layout::Mode::TopBar
+                || !win.metrics.sidebar_hidden
+                || !self.window_visible)
+        {
             if win.sidebar_peek {
                 self.peek_sidebar(false, false);
             }

@@ -572,8 +572,13 @@
     const profile = tabs.profile();
     bookmarksChrome.setProfile(profile && profile.kind !== "incognito" ? profile.id : null);
   });
-  let topPinned = $derived.by(() =>
-    tree.pinned.flatMap((entry) => (entry.kind === "tab" ? [entry.tab] : [])),
+  // Every tab the strip's own list leaves out: Essentials, then pinned tabs, a
+  // folder's among them. Native shows a page, and leaves a browser page, only
+  // once it finds the current tab's row, so none may go undrawn here.
+  let topPinned = $derived(
+    [...tree.favorites, ...tree.pinned].flatMap((entry) =>
+      entry.kind === "tab" ? [entry.tab] : [],
+    ),
   );
   function openHistoryMenu(forward: boolean, anchor: DOMRect) {
     const id = tabs.activeId();
@@ -919,6 +924,9 @@
               <button
                 type="button"
                 class="top-pin"
+                data-zephium-tab-id={tab.id}
+                data-zephium-tab-url={tab.url ?? ""}
+                data-zephium-projection-revision={tab.projection_revision}
                 class:active={tab.id === tabs.shownActiveId()}
                 title={tab.title}
                 aria-label={tab.title}
@@ -936,6 +944,7 @@
                   size={16}
                   lit={tab.id === tabs.shownActiveId()}
                 />
+                <span data-zephium-tab-label class="sr-only">{tab.title}</span>
                 <span class="top-pin-dot" aria-hidden="true"></span>
               </button>
             {/each}
