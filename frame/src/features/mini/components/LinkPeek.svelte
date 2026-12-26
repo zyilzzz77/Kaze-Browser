@@ -56,6 +56,21 @@
   const GROUND = "peek";
   /** The same area while the card moves: it hides the page as well. */
   const COVER = "peek-cover";
+  /** What may lie over the preview, by its cut, and takes Escape for itself.
+   *  A passing word about a field takes no key. */
+  const OVER = [
+    "dialog[open]",
+    ...[
+      "screenshot",
+      "autofill-save",
+      "clipboard-panel",
+      "mcp-asks",
+      "prism-picker",
+      "translate-panel",
+      "translate-selection",
+    ].map((key) => `[data-airspace-key="${key}"]`),
+    '[data-airspace-key="autofill-suggest"]:not(.autofill-notice)',
+  ].join();
   /** The longest the page beneath may keep the preview waiting. */
   const BACKDROP_MS = 450;
   /** The longest native may take to lay the page where it was let go. */
@@ -512,8 +527,9 @@
 
   function keydown(event: KeyboardEvent) {
     if (!live || event.key !== "Escape" || event.isComposing) return;
-    // What lies over the preview answers Escape first.
-    if (document.querySelector("dialog[open], [data-airspace-key='screenshot']")) return;
+    // What lies over the preview answers Escape first. It may have done so
+    // already, and be gone.
+    if (event.defaultPrevented || document.querySelector(OVER)) return;
     event.preventDefault();
     event.stopPropagation();
     act("close");

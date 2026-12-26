@@ -181,7 +181,9 @@
     position: fixed;
     top: 52px;
     right: 16px;
-    z-index: 40;
+
+    /* Over a link preview's card, and the suggestions of the same form. */
+    z-index: 61;
     width: min(336px, calc(100vw - 24px));
     padding: 14px;
     border-radius: var(--radius-card);

@@ -116,7 +116,9 @@
   .mcp-asks {
     position: fixed;
     inset-inline-end: 20px;
-    z-index: 40;
+
+    /* Over a link preview's card. */
+    z-index: 61;
     box-sizing: border-box;
     width: min(360px, calc(100vw - 40px));
     border-radius: var(--radius-control);

@@ -480,6 +480,13 @@ fn expire_blurred(state: &mut RuntimeState, generation: u32) -> bool {
     expired
 }
 
+/// Forgets the field a form was just sent from: its suggestions are over, and
+/// would stand beside the offer to save. Another tab's stay. True when there
+/// was one.
+fn sent_from(state: &mut RuntimeState, tab: ItemId) -> bool {
+    state.focus.take_if(|focus| focus.tab_id == tab).is_some()
+}
+
 /// The pick target for `generation`, or `None` when that focus is gone or
 /// superseded. Does not consume the focus: only a settled fill does.
 fn pick_target(state: &RuntimeState, generation: u32) -> Option<PickTarget> {
@@ -564,6 +571,17 @@ fn emit_prompt_state(app: &AppHandle, state: &RuntimeState) {
 fn emit_suggestions(app: &AppHandle, suggestions: Option<AutofillSuggestionsView>) {
     let payload = AutofillSuggestionsChanged { suggestions };
     emit_to_privileged(app, MAIN_LABEL, EVENT_SUGGESTIONS, &payload);
+}
+
+/// Takes down the suggestions of a tab whose form was sent.
+fn end_suggestions(app: &AppHandle, tab: ItemId) {
+    let ended = {
+        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        sent_from(&mut state, tab)
+    };
+    if ended {
+        emit_suggestions(app, None);
+    }
 }
 
 /// Registers the engine observer so host-verified page focus/submit signals
@@ -683,6 +701,7 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
             );
         }
         AutofillPageSignal::LoginSubmit { username, password } => {
+            end_suggestions(app, event.tab_id);
             handle_login_submit(
                 app,
                 &store,
@@ -694,6 +713,7 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
             );
         }
         AutofillPageSignal::CardSubmit(card) => {
+            end_suggestions(app, event.tab_id);
             handle_card_submit(
                 app,
                 &store,
@@ -2485,6 +2505,20 @@ mod tests {
         mark_blurred(&mut state, Instant::now());
         assert!(expire_blurred(&mut state, 6));
         assert!(state.focus.is_none());
+    }
+
+    #[test]
+    fn a_sent_form_ends_the_suggestions_of_its_own_tab_only() {
+        let mut state = RuntimeState {
+            focus: Some(focus_state(4)),
+            ..RuntimeState::default()
+        };
+        let tab = state.focus.as_ref().map(|focus| focus.tab_id).unwrap();
+        assert!(!sent_from(&mut state, ItemId::generate()));
+        assert!(pick_target(&state, 4).is_some());
+        assert!(sent_from(&mut state, tab));
+        assert!(pick_target(&state, 4).is_none());
+        assert!(!sent_from(&mut state, tab));
     }
 
     #[test]

@@ -496,7 +496,9 @@
     position: fixed;
     top: 52px;
     right: 16px;
-    z-index: 41;
+
+    /* Over a link preview's card. */
+    z-index: 62;
     display: grid;
 
     /* The header and the Download button stay; only the middle scrolls. A

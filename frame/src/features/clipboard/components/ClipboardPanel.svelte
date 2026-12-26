@@ -137,7 +137,9 @@
     position: fixed;
     top: 52px;
     right: 16px;
-    z-index: 41;
+
+    /* Over a link preview's card. */
+    z-index: 62;
     display: grid;
 
     /* The heading and the way to Settings stay; only the middle scrolls. */

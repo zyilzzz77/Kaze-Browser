@@ -198,7 +198,9 @@
 <style>
   .autofill-suggestions {
     position: fixed;
-    z-index: 39;
+
+    /* Over the card of a link preview, whose page may be the one asking. */
+    z-index: 60;
     display: grid;
     gap: 2px;
     box-sizing: border-box;
