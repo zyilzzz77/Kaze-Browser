@@ -22,7 +22,16 @@ use zephium_core::ids::ProfileId;
 use zephium_core::network::{NetworkConfig, ProxyMode};
 use zephium_core::proxy::ProxyServer;
 
-const BASE_WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+/// What every page environment is started with. Zephium warms one page view of
+/// its own, so WebView2 keeps no spare renderer beside it.
+///
+/// Two arguments that look as if they saved memory were measured and left out
+/// (`native_windows_page_arguments_probe`): naming `BackForwardCache` with a
+/// size turns that cache on, which WebView2 has off, and held 89 MiB for one
+/// page gone back from; `--disable-background-networking` and its like saved
+/// nothing, and may stop the lists that dangerous sites are checked against.
+const BASE_WEBVIEW2_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess";
 
 pub type ProxySecretDecryptor = Arc<dyn Fn(&[u8]) -> Option<Zeroizing<Vec<u8>>> + Send + Sync>;
 
@@ -427,12 +436,12 @@ mod tests {
         set(None);
         assert_eq!(
             browser_arguments(),
-            "--disable-features=msWebOOUI,msPdfOOUI"
+            "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess"
         );
         set(from_settings("socks5", "127.0.0.1:9050"));
         assert_eq!(
             browser_arguments(),
-            "--disable-features=msWebOOUI,msPdfOOUI --proxy-server=socks5://127.0.0.1:9050"
+            "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess --proxy-server=socks5://127.0.0.1:9050"
         );
         reset_state();
         assert_eq!(current(), None);
@@ -450,6 +459,14 @@ mod tests {
             assert!(!arguments.contains("networkserviceinprocess"));
             assert!(!arguments.contains("--enable-features"));
             assert!(!arguments.contains("single-process"));
+            // Nor anything that was measured to cost memory, or that keeps
+            // the lists of dangerous sites and protected media from updating.
+            assert!(!arguments.contains("backforwardcache"));
+            assert!(!arguments.contains("--disable-background-networking"));
+            assert!(!arguments.contains("--disable-component-update"));
+            assert!(!arguments.contains("smartscreen"));
+            // WebView2 keeps only the last of a repeated feature switch.
+            assert_eq!(arguments.matches("--disable-features=").count(), 1);
         }
         reset_state();
     }
@@ -487,7 +504,7 @@ mod tests {
 
         assert_eq!(
             browser_arguments_for(space1),
-            "--disable-features=msWebOOUI,msPdfOOUI"
+            "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess"
         );
         assert!(browser_arguments_for(space2).contains("--proxy-server=http://127.0.0.1:8080"));
 
