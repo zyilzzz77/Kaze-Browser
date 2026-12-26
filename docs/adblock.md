@@ -418,6 +418,10 @@ reported upstream when it applies there.
     page's own load took to answer, from three to seven seconds, or all seven
     where that is not known. Where answers take long, the hold is given twice that,
     up to four seconds.
+  - What plays is left to play. A reload that is never answered ends as soon as
+    the video runs by itself, logged as `plays_unanswered`, and a video that has
+    played is not reloaded when it stalls later. A reload goes on from where the
+    video is, or from where it was to start.
   - A hold is the player's stats, or its `onSnackbarMessage` event with those
     stats, once per video. A refusal is an `UNPLAYABLE` or `ERROR` status that
     links YouTube's help page for blockers or says to try again later (read in
@@ -434,9 +438,9 @@ reported upstream when it applies there.
     ever written. Private tabs write nothing.
   - An unstarted player whose video was asked to play counts as held too: a
     consent prompt answered on the watch page leaves the player that way. A
-    video in a playlist the player holds is reloaded through the playlist,
-    which keeps the player's list and place; a mix has no list in the player
-    and is reloaded as a video. No global function is wrapped: a wrapped
+    video in a playlist or a mix is reloaded as a video: on 2026-12-26 the
+    player ignored `loadPlaylist` for the list it was in, 3 of 3 lists, and
+    forgot the list, while `loadVideoById` was answered in half a second. No global function is wrapped: a wrapped
     `Map.prototype.has` would show in its `toString`. A navigation that never
     finishes stops guarding the player after 10 s, or when playback is asked
     for again.

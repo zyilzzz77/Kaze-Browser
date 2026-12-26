@@ -181,6 +181,8 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
         heldSince: undefined,
         hold: wait,
         hastened: false,
+        // It has played: a stall from here on is the line's, never a hold.
+        ran: false,
         // What became of the last request was told.
         told: false,
         notes: 0,
@@ -266,20 +268,9 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
             return false;
         }
     };
-    // A playlist's video is reloaded through the playlist, which keeps the
-    // player's list and place; a mix, which the player holds no list for, and
-    // any player that cannot, reload the video alone.
-    const reload = (player, id, at) => {
-        try {
-            const list = player.getPlaylistId?.();
-            const index = player.getPlaylistIndex?.();
-            if (typeof list === 'string' && list !== '' && player.getPlaylist?.()?.[index] === id) {
-                player.loadPlaylist({ list, index, startSeconds: at });
-                return;
-            }
-        } catch (e) {}
-        player.loadVideoById(id, at);
-    };
+    // Whether the video is running: its time has moved on from where it was to
+    // start, and nothing holds it. What runs is never asked for again.
+    const runs = (now, stats, state) => state === 1 && now - visit.base > 0.1 && !holds(stats);
     let timer;
     let since;
     let navigating;
@@ -329,7 +320,11 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
         mark();
         note(event, status);
         try {
-            reload(player, visit.id, Math.max(0, Math.floor(visit.base)));
+            // The video alone, in a playlist too: the player ignores
+            // `loadPlaylist` for the list it is in, and forgets the list. It
+            // goes on from where it is, or from where it was to start.
+            const now = Number(player.getCurrentTime?.());
+            player.loadVideoById(visit.id, Math.max(0, Math.floor(now > visit.base ? now : visit.base)));
         } catch (e) {
             finish(GAVE_UP, 'gave_up', 'ERROR');
         }
@@ -433,6 +428,16 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
             // The player drops what it held as it asks again, and a new
             // object is the answer; the old one, still there, says nothing.
             if (response === null || typeof response !== 'object' || response === flight.before) {
+                // The reload may never be answered while the video it was for
+                // gets past the hold by itself: that ends it, and says
+                // nothing of the marker.
+                if (runs(now, stats, state)) {
+                    played = true;
+                    visit.ran = true;
+                    visit.playable = false;
+                    finish(SUCCEEDED, 'plays_unanswered', 'OK');
+                    return;
+                }
                 if (Date.now() - flight.at >= flight.limit) {
                     visit.flight = undefined;
                     tell('marker_timeout', 'TIMEOUT');
@@ -468,6 +473,7 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
         // A seek moves the time too; only a player no longer held has started.
         if (now - visit.base > 0.1 && !holds(stats)) {
             played ||= state === 1;
+            visit.ran ||= state === 1;
             if (visit.attempts > 0 || (current >= 0 && edited(response))) {
                 tell('marker_ok', 'OK');
             }
@@ -484,7 +490,7 @@ function zephiumPlayerMarker(markers, hold, excuse, holdMs, premium, blockText, 
             return;
         }
         // Asked for plainly, the video is YouTube's to start when it will.
-        if (visit.fallback) {
+        if (visit.fallback || visit.ran) {
             return;
         }
         if (!(trying(player, state) && holds(stats))) {

@@ -1122,14 +1122,15 @@ const playerText = () => JSON.stringify({
     assert.deepEqual(stopped.player.loads, paused ? [] : [['v1', 0]], `paused ${paused}`);
   }
 
-  // A seek during a hold moves the time but has not started the video.
+  // A seek during a hold moves the time but has not started the video, which
+  // is asked for again from where the person put it.
   const sought = youtube();
   sought.at(0);
   sought.player.time = 30;
   sought.at(250);
   assert.ok(sought.watching());
   sought.at(1250);
-  assert.deepEqual(sought.player.loads, [['v1', 0]]);
+  assert.deepEqual(sought.player.loads, [['v1', 30]]);
 
   // Playback asked for after watching ended is watched again, from where it is.
   const late = youtube();
@@ -1359,34 +1360,71 @@ const playerText = () => JSON.stringify({
   ahead.run(8000);
   assert.deepEqual(ahead.asked, ['channel', 'oaeb', 'oaeb']);
 
-  // A playlist's video is reloaded through the playlist, so the player keeps
-  // its list and place; a mix, which the player holds no list for, a list
-  // whose place is another video, and a player that cannot reload a playlist
-  // reload the video alone.
-  const inList = (list, index, items, loadPlaylist) => {
-    const site = youtube();
-    site.player.time = 7;
-    Object.assign(site.player, {
-      playlists: [],
-      getPlaylistId() { return list; },
-      getPlaylistIndex() { return index; },
-      getPlaylist() { return items; },
-      loadPlaylist: loadPlaylist ?? function (options) { this.playlists.push(options); this.response = ok(true); },
-    });
-    site.at(0);
-    site.at(1000);
-    return site.player;
-  };
-  const playlist = inList('PL1', 1, ['v0', 'v1', 'v2']);
-  assert.equal(JSON.stringify(playlist.playlists), JSON.stringify([{ list: 'PL1', index: 1, startSeconds: 7 }]));
-  assert.deepEqual(playlist.loads, []);
-  for (const alone of [
-    inList(null, 0, null),
-    inList('PL1', 1, ['v0', 'v9']),
-    inList('PL1', 1, ['v0', 'v1'], () => { throw new Error('no list'); }),
-  ]) {
-    assert.deepEqual(alone.loads, [['v1', 7]]);
-    assert.deepEqual(alone.playlists, []);
+  // A playlist's or a mix's video is reloaded alone: the player ignores
+  // `loadPlaylist` for the list it is in, and forgets the list.
+  const listed = youtube();
+  listed.player.time = 7;
+  Object.assign(listed.player, {
+    getPlaylistId() { return 'RDv1'; },
+    getPlaylistIndex() { return 1; },
+    getPlaylist() { return ['v0', 'v1', 'v2']; },
+    loadPlaylist() { assert.fail('the player ignores it'); },
+  });
+  listed.at(0);
+  listed.at(1000);
+  assert.deepEqual(listed.player.loads, [['v1', 7]]);
+
+  // A reload the player never answers while the video gets past its hold by
+  // itself: what plays is left to play, whenever it began, and is not taken
+  // back to its start when the answer's time is up.
+  for (const response of ['same', 'none']) {
+    for (const begins of [1500, 4000, 6750]) {
+      const site = youtube({ globals: line(200) });
+      const { player } = site;
+      player.loadVideoById = function (id, start) {
+        this.loads.push([id, start]);
+        if (response === 'none') { this.response = null; }
+      };
+      let before;
+      for (let ms = 0; ms <= 60000; ms += 250) {
+        if (ms >= begins) {
+          before ??= player.loads.length;
+          Object.assign(player, { state: 1, time: (ms - begins) / 1000 + 0.2, stats: PLAYING });
+        }
+        site.at(ms);
+      }
+      assert.ok(before >= 1);
+      assert.equal(player.loads.length, before, `${response}, plays from ${begins} ms`);
+      assert.ok(!site.watching());
+      assert.equal(site.notes.at(-1).event, 'plays_unanswered');
+    }
+  }
+
+  // A video that plays is never asked for again, whatever stalls it later:
+  // a stall is not a hold once it has played.
+  const steady = youtube();
+  steady.find();
+  for (let ms = 0; ms <= 15000; ms += 250) {
+    Object.assign(steady.player, { state: 1, time: ms / 1000, stats: PLAYING });
+    steady.at(ms);
+  }
+  assert.deepEqual(steady.player.loads, []);
+  steady.fire('play');
+  Object.assign(steady.player, { state: 3, stats: { ...HOLD } });
+  for (let ms = 15250; ms <= 40000; ms += 250) { steady.at(ms); }
+  steady.signal();
+  assert.deepEqual(steady.player.loads, []);
+
+  // From one video to the next on the same page: each is held once, asked for
+  // once, and then plays on.
+  const walk = served({ answer: only('channel') });
+  for (const id of ['v1', 'v2', 'v3']) {
+    walk.fire('yt-navigate-start');
+    Object.assign(walk.player, { id, time: 0, state: 3, stats: { ...HOLD }, response: ok(false) });
+    walk.fire('yt-navigate-finish');
+    walk.run(walk.context.clock + 12000);
+    assert.equal(walk.player.loads.filter(([asked]) => asked === id).length, 1, id);
+    assert.ok(!walk.watching());
   }
 
   // A server-inserted ad and a started video are never reloaded.
