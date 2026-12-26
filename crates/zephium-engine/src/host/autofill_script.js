@@ -10,6 +10,8 @@
   const docQsa = Document.prototype.querySelectorAll;
   const frameSrcGet = getOwnProp(HTMLIFrameElement.prototype, "src").get;
   const NativeMutationObserver = globalThis.MutationObserver;
+  const observeChanges = NativeMutationObserver && NativeMutationObserver.prototype.observe;
+  const stopObserving = NativeMutationObserver && NativeMutationObserver.prototype.disconnect;
   const pushStateOrig = History.prototype.pushState;
   const replaceStateOrig = History.prototype.replaceState;
 
@@ -28,6 +30,17 @@
   let trackedPasswordEl = null;
   let trackedUsernameEl = null;
   let trackedCardForm = null;
+  // Watches the page's changes, and only while a password that was typed has
+  // not been told of: an app may take its field away without a word.
+  const observer = NativeMutationObserver
+    ? new NativeMutationObserver(() => {
+        if (trackedPasswordEl && !trackedPasswordEl.isConnected) {
+          captureTrackedPending();
+          track(null, null);
+        }
+      })
+    : null;
+  let watched = false;
   // The frame the person went into, whose fields only native can look at.
   let lastFrame = null;
   // The login last told of, whole: a changed password may be as long as the old.
@@ -186,6 +199,20 @@
     enqueue({ kind: "login_submit", username, password });
   }
 
+  function watch(on) {
+    if (!observer || watched === on) return;
+    watched = on;
+    if (on) apply(observeChanges, observer, [document, { childList: true, subtree: true }]);
+    else apply(stopObserving, observer, []);
+  }
+
+  /** The password being typed, and the name it is for. */
+  function track(password, username) {
+    trackedPasswordEl = password;
+    trackedUsernameEl = username;
+    watch(password !== null);
+  }
+
   function classifyInput(el) {
     if (!(el instanceof HTMLInputElement) || !isVisibleInput(el)) return null;
     const type = (el.type || "text").toLowerCase();
@@ -195,8 +222,7 @@
       return { category: "payment", fieldKey: "cc-csc" };
     }
     if (isPassword(el)) {
-      trackedPasswordEl = el;
-      trackedUsernameEl = findUsernamePeer(el);
+      track(el, findUsernamePeer(el));
       return { category: "password", fieldKey: "password" };
     }
     if (type === "password") return null;
@@ -208,8 +234,7 @@
     if (type === "email" || type === "text" || type === "tel") {
       const pw = canIdentify(el) ? findPasswordPeer(el) : null;
       if (pw) {
-        trackedPasswordEl = pw;
-        trackedUsernameEl = el;
+        track(pw, el);
         return { category: "password", fieldKey: "username" };
       }
       // A login that asks for the password on its next step. Where no account
@@ -285,6 +310,8 @@
       const userEl = findUsernamePeer(first) || (trackedPasswordEl === pwEl ? trackedUsernameEl : null);
       const username = (userEl && valOf(userEl).trim()) || carriedName(root);
       tellLogin(username, valOf(pwEl));
+      // Typed again, it is tracked again.
+      if (pwEl === trackedPasswordEl) watch(false);
     } else {
       const named = controls.filter((c) => isVisibleInput(c) && isIdentifier(c) && valOf(c).trim() !== "");
       const name = named.length === 1 ? valOf(named[0]).trim() : "";
@@ -338,6 +365,7 @@
     if (trackedPasswordEl && valOf(trackedPasswordEl).length > 0) {
       const username = trackedUsernameEl ? valOf(trackedUsernameEl).trim() : "";
       tellLogin(username, valOf(trackedPasswordEl));
+      watch(false);
     }
     if (trackedCardForm) {
       captureContainer(trackedCardForm);
@@ -444,7 +472,14 @@
     false,
   ]);
 
-  apply(addListener, window, ["pagehide", () => captureTrackedPending(), true]);
+  apply(addListener, window, [
+    "pagehide",
+    () => {
+      captureTrackedPending();
+      watch(false);
+    },
+    true,
+  ]);
 
   if (pushStateOrig) {
     History.prototype.pushState = function (...args) {
@@ -457,22 +492,6 @@
       captureTrackedPending();
       return apply(replaceStateOrig, this, args);
     };
-  }
-
-  if (NativeMutationObserver) {
-    const observer = new NativeMutationObserver(() => {
-      if (trackedPasswordEl && !trackedPasswordEl.isConnected) {
-        captureTrackedPending();
-        trackedPasswordEl = null;
-      }
-    });
-    const startObs = () => {
-      if (document.documentElement) {
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-      }
-    };
-    if (document.documentElement) startObs();
-    else apply(addListener, document, ["DOMContentLoaded", startObs, { once: true }]);
   }
 
   function fill(payload) {

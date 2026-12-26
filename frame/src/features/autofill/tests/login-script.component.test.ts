@@ -204,3 +204,71 @@ test("a step with only a name takes the name, and no field out of sight is fille
     expect(at("#p").value, style).toBe("");
   }
 });
+
+test("the page is watched only while a password waits to be sent", async () => {
+  const Native = globalThis.MutationObserver;
+  const watching = new Set<MutationObserver>();
+  let heard = 0;
+  globalThis.MutationObserver = class extends Native {
+    constructor(callback: MutationCallback) {
+      super((records, observer) => {
+        heard += 1;
+        callback(records, observer);
+      });
+    }
+    override observe(target: Node, options?: MutationObserverInit) {
+      watching.add(this);
+      super.observe(target, options);
+    }
+    override disconnect() {
+      watching.delete(this);
+      super.disconnect();
+    }
+  };
+  try {
+    api = installPageScript(`__zephium_af_login_${++installed}__`);
+  } finally {
+    globalThis.MutationObserver = Native;
+  }
+  const changed = async () => {
+    page.append(document.createElement("i"));
+    await new Promise((done) => setTimeout(done));
+  };
+
+  // A page without a login, or on the step that asks for a name, is let be.
+  show(`<input id="q" type="search"><form><input id="u" type="email" name="email"></form>`);
+  at("#q").focus();
+  type("#u", "ann@example.com");
+  await changed();
+  expect([watching.size, heard]).toEqual([0, 0]);
+
+  // Its next step asks for the password.
+  show(`<form><input id="p" type="password"><button id="go">Next</button></form>`);
+  at<HTMLFormElement>("form").addEventListener("submit", (event) => event.preventDefault());
+  type("#p", "wrong");
+  expect(watching.size).toBe(1);
+  at("#go").click();
+  expect(told("login_submit").at(-1)).toMatchObject({ password: "wrong" });
+  // Told, there is nothing left to wait for.
+  expect(watching.size).toBe(0);
+  heard = 0;
+  await changed();
+  expect(heard).toBe(0);
+
+  // Refused and typed again, it is waited for again, until the page takes it.
+  at("#p").value = "right";
+  at("#p").dispatchEvent(new Event("input", { bubbles: true }));
+  expect(watching.size).toBe(1);
+  at("form").remove();
+  await new Promise((done) => setTimeout(done));
+  expect(told("login_submit")).toMatchObject([{ password: "right" }]);
+  expect(watching.size).toBe(0);
+
+  // Leaving the page ends it as well.
+  show(`<form><input id="p" type="password"></form>`);
+  type("#p", "last");
+  expect(watching.size).toBe(1);
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  expect(told("login_submit")).toMatchObject([{ password: "last" }]);
+  expect(watching.size).toBe(0);
+});
