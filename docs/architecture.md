@@ -46,6 +46,7 @@ These groups locate work; they do not define a dependency graph.
 | Account and credentials | `zephium-account`, `zephium-credentials` |
 | Sidebar assistance and voice | `zephium-page-assist`, `zephium-voice`, desktop adapters |
 | Search map | `zephium-map` (pure logic, depends only on `zephium-core`), `zephium-public-fetch` (anonymous public reads and the public-address guard), `zephium-map-driver` (runs one search session over a results source and the anonymous reader, and projects it for the interface) |
+| Page translation | `zephium-translate` (language table, local detection, batching, services and sealed keys; no window and no browser), `zephium-engine/src/host/translate.rs`, `desktop/src/translate.rs` |
 | External protocol integration | `zephium-mcp` |
 | Outside agents in live tabs | `zephium-browser-mcp`, `zephium-app/src/shell/outside_agent.rs`, `zephium-engine/src/page_agent.rs`, `desktop/src/browser_mcp/`; see [Browser MCP server](browser-mcp.md) |
 | Development and qualification | `xtask`, `scripts/`, `zephium-terra-macos-probe` |

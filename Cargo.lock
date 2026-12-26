@@ -8262,6 +8262,7 @@ dependencies = [
  "zephium-notes",
  "zephium-prism",
  "zephium-store",
+ "zephium-translate",
  "zephium-voice",
  "zephium-webext",
  "zephium-webext-macos",
@@ -8505,6 +8506,21 @@ dependencies = [
  "zephium-private-fs",
  "zephium-store",
  "zephium-work-composition",
+]
+
+[[package]]
+name = "zephium-translate"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "zephium-core",
+ "zephium-credentials",
 ]
 
 [[package]]

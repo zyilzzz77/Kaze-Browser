@@ -1,0 +1,20 @@
+[package]
+name = "zephium-translate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+reqwest = { version = "=0.13.4", default-features = false, features = ["http2", "rustls", "socks", "system-proxy"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+url.workspace = true
+zephium-credentials.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+zephium-core.workspace = true

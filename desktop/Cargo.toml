@@ -138,6 +138,7 @@ zephium-prism.workspace = true
 zephium-notes.workspace = true
 zephium-import.workspace = true
 zephium-browser-mcp.workspace = true
+zephium-translate.workspace = true
 zephium-blocker-service = { workspace = true, features = ["official-https"] }
 tauri-plugin-single-instance.workspace = true
 window-vibrancy = "=0.8.1"

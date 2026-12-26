@@ -79,6 +79,10 @@ pub const KEYS: &[&str] = &[
     "autofill.auto-save-passwords",
     "autofill.save-cards",
     "autofill.save-forms",
+    "translate.offer",
+    "translate.target",
+    "translate.never-languages",
+    "translate.never-sites",
     "download-indicator.visibility",
     "download-indicator.completion",
     "download-indicator.show-percentage",
@@ -224,6 +228,9 @@ pub const LANGUAGES: &[&str] = &[
     "uk", "vi", "zh-CN", "zh-TW",
 ];
 
+/// Languages "Never translate" may hold.
+const MAX_NEVER_LANGUAGES: usize = 64;
+
 /// Monospaced faces for code, by id. The system's own on each platform, or
 /// one the person has installed; the frame offers only those it can find.
 pub const CODE_FONTS: &[&str] = &[
@@ -339,6 +346,16 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         "ui.newtab-clock-format" => matches!(value, "system" | "12h" | "24h"),
         "ui.tab-layout" => matches!(value, "vertical" | "horizontal"),
         "ui.language" => LANGUAGES.contains(&value),
+        "translate.target" => LANGUAGES.contains(&value),
+        // Languages the person reads as they are, one tag per line.
+        "translate.never-languages" => {
+            let tags: Vec<&str> = value.lines().collect();
+            tags.len() <= MAX_NEVER_LANGUAGES
+                && !value.ends_with('\n')
+                && tags.iter().enumerate().all(|(index, tag)| {
+                    *tag != "system" && LANGUAGES.contains(tag) && !tags[..index].contains(tag)
+                })
+        }
         "ui.density" => matches!(value, "comfortable" | "compact"),
         // Retired for `ui.font-size`; still read once, by `migrations`.
         "ui.text-size" => matches!(value, "small" | "default" | "large"),
@@ -393,7 +410,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         "performance.after" => matches!(value, "5" | "15" | "30" | "60"),
         "performance.memory" => matches!(value, "balanced" | "save-memory" | "keep-ready"),
         // One site per line, each already in the form the shell matches on.
-        "focus.blocked" | "performance.exceptions" => {
+        "focus.blocked" | "performance.exceptions" | "translate.never-sites" => {
             let sites: Vec<&str> = value.lines().collect();
             sites.len() <= crate::time::MAX_BLOCKED_SITES
                 && !value.ends_with('\n')
@@ -484,6 +501,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "autofill.auto-save-passwords"
         | "autofill.save-cards"
         | "autofill.save-forms"
+        | "translate.offer"
         | "clipboard.enabled"
         | "clipboard.record-source"
         | "screenshot.auto-save"
@@ -516,6 +534,37 @@ mod tests {
         for value in ["", "top", "left", "horizontal ", "Vertical", "sidebar"] {
             assert!(!value_allowed("ui.tab-layout", value));
         }
+    }
+
+    #[test]
+    fn translation_takes_a_switch_a_language_and_two_lists() {
+        for key in [
+            "translate.offer",
+            "translate.target",
+            "translate.never-languages",
+            "translate.never-sites",
+        ] {
+            assert!(KEYS.contains(&key));
+        }
+        assert!(value_allowed("translate.offer", "false"));
+        assert!(!value_allowed("translate.offer", ""));
+        for value in ["system", "id", "zh-TW"] {
+            assert!(value_allowed("translate.target", value));
+        }
+        for value in ["", "xx", "ID", "zh"] {
+            assert!(!value_allowed("translate.target", value));
+        }
+        for value in ["", "en", "en\npt-BR"] {
+            assert!(value_allowed("translate.never-languages", value));
+        }
+        for value in ["system", "en\n", "en\nen", "en\n\nid", "xx"] {
+            assert!(!value_allowed("translate.never-languages", value));
+        }
+        assert!(value_allowed("translate.never-sites", "example.com\nx.org"));
+        assert!(!value_allowed(
+            "translate.never-sites",
+            "https://example.com"
+        ));
     }
 
     #[test]
