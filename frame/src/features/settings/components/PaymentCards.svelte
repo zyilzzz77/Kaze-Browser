@@ -7,10 +7,19 @@
     type SavedCardView,
   } from "$shared/ipc/bindings";
   import * as m from "$shared/i18n/messages";
+  import {
+    Add01Icon,
+    CreditCardIcon,
+    Delete02Icon,
+    PencilEdit02Icon,
+    ViewIcon,
+    ViewOffSlashIcon,
+  } from "@hugeicons/core-free-icons";
   import Badge from "$shared/ui/Badge";
   import Button from "$shared/ui/Button";
   import Checkbox from "$shared/ui/Checkbox";
   import Field from "$shared/ui/Field";
+  import Icon from "$shared/ui/Icon";
   import SegmentedControl from "$shared/ui/SegmentedControl";
   import SettingsGroup from "$shared/ui/SettingsGroup";
   import {
@@ -22,6 +31,7 @@
     validCode,
     validNumber,
   } from "../lib/card-model";
+  import VaultAction from "./VaultAction.svelte";
 
   let {
     cards,
@@ -199,13 +209,17 @@
 
 <svelte:window onblur={hide} />
 
-<SettingsGroup title={m.autofill_group_cards()} description={m.card_group_help()}>
-  <div class="bar">
-    {#if error && editing === null}<p class="error" role="alert">{error}</p>{/if}
-    <Button variant="secondary" disabled={disabled || loading} onclick={() => edit("new")}>
-      {m.card_add()}
+<SettingsGroup
+  title={m.autofill_group_cards()}
+  description={m.card_group_help()}
+  count={String(cards.length)}
+>
+  {#snippet actions()}
+    <Button variant="primary" disabled={disabled || loading} onclick={() => edit("new")}>
+      <Icon icon={Add01Icon} size={14} />{m.card_add()}
     </Button>
-  </div>
+  {/snippet}
+  {#if error && editing === null}<p class="error alone" role="alert">{error}</p>{/if}
 
   {#if editing !== null}
     <form class="editor" autocomplete="off" onsubmit={(event) => void save(event)}>
@@ -301,7 +315,8 @@
     <ul class="list">
       {#each cards as card (card.id)}
         {@const secrets = shown?.id === card.id ? shown.secrets : null}
-        <li>
+        <li class="vault-row">
+          <span class="mark" aria-hidden="true"><Icon icon={CreditCardIcon} size={16} /></span>
           <div class="main">
             <span class="name">
               <Badge>{brandName(card.brand)}</Badge>
@@ -316,20 +331,24 @@
             </span>
           </div>
           <div class="actions">
-            <Button variant="ghost" size="compact" onclick={() => void reveal(card)}>
-              {secrets ? m.card_hide() : m.card_show()}
-            </Button>
-            <Button variant="ghost" size="compact" onclick={() => edit(card)}>
-              {m.card_edit()}
-            </Button>
-            <Button
-              variant="danger"
-              size="compact"
+            <VaultAction
+              icon={secrets ? ViewOffSlashIcon : ViewIcon}
+              label={secrets ? m.card_hide_number() : m.card_show_number()}
+              pressed={secrets !== null}
+              onclick={() => void reveal(card)}
+            />
+            <VaultAction
+              icon={PencilEdit02Icon}
+              label={m.card_edit_card()}
+              onclick={() => edit(card)}
+            />
+            <VaultAction
+              icon={Delete02Icon}
+              label={m.card_delete_card()}
+              danger
               disabled={busy}
               onclick={() => void remove(card)}
-            >
-              {m.card_delete()}
-            </Button>
+            />
           </div>
         </li>
       {/each}
@@ -338,27 +357,22 @@
 </SettingsGroup>
 
 <style>
-  .bar,
   .actions,
   .name,
   .meta {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
   }
 
-  .bar {
-    justify-content: flex-end;
-    padding: 10px 14px;
+  .vault-row > .actions {
+    gap: 0;
   }
 
   .editor {
     display: grid;
     gap: 12px;
-    margin: 0 14px 12px;
-    padding: 12px;
-    border-radius: var(--radius-row);
+    padding: 14px 16px;
     background: var(--color-fill);
   }
 
@@ -391,38 +405,73 @@
     color: var(--color-danger);
   }
 
-  .bar .error {
-    flex: 1;
+  .error.alone {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--color-border);
   }
 
   .empty {
-    padding: 10px 14px 14px;
+    padding: 18px 16px;
   }
 
   .list {
-    display: grid;
     margin: 0;
-    padding: 0;
+    padding: 4px 0;
     list-style: none;
   }
 
-  .list > li {
-    display: flex;
-    flex-wrap: wrap;
+  /* The passwords' own tracks and insets, so the two cards read as one page. */
+  .vault-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 14px;
-    border-top: 1px solid var(--color-border);
+    column-gap: 12px;
+    min-height: 52px;
+    padding: 6px 12px 6px 16px;
+    transition: background-color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .vault-row:is(:hover, :focus-within) {
+    background: var(--row-hover);
+  }
+
+  .vault-row + .vault-row::before {
+    content: "";
+    position: absolute;
+    inset-inline: 56px 0;
+    top: 0;
+    height: 1px;
+    background: var(--color-border);
+  }
+
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-inset);
+    background: var(--color-fill);
+    color: var(--color-muted);
   }
 
   .main {
     display: grid;
-    gap: 4px;
+    gap: 2px;
     min-width: 0;
   }
 
+  .meta {
+    min-height: 18px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
   .name strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-text);
     font-size: var(--text-body);
     font-weight: 500;

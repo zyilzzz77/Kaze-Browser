@@ -7,26 +7,33 @@
   } from "$shared/ipc/bindings";
   import * as notices from "$session/notice.svelte";
   import * as m from "$shared/i18n/messages";
+  import { MoreHorizontalIcon } from "@hugeicons/core-free-icons";
   import Button from "$shared/ui/Button";
+  import Icon from "$shared/ui/Icon";
   import AccountDialog from "./account/AccountDialog.svelte";
+
+  // The menu weighs more than the page it stands on.
+  const loadMenu = () => import("$shared/ui/Menu");
 
   let {
     space,
     disabled = false,
     canExport,
+    onproblem,
     onimported,
   }: {
     /** The Space whose vault is meant. */
     space: string | null;
     disabled?: boolean;
     canExport: boolean;
+    /** What went wrong, for the list to say; null once it is tried again. */
+    onproblem: (problem: string | null) => void;
     onimported: () => void;
   } = $props();
 
   let running = $state<"read" | "import" | "export" | null>(null);
   let preview = $state.raw<PasswordImportPreview | null>(null);
   let confirmingExport = $state(false);
-  let error = $state<string | null>(null);
 
   const problems: Record<PasswordTransferProblem, () => string> = {
     private: m.password_transfer_private,
@@ -59,13 +66,13 @@
   async function read() {
     if (running) return;
     running = "read";
-    error = null;
+    onproblem(null);
     try {
       const answer = await commands.autofillImportRead(space);
       if (answer.kind === "ready") preview = answer.preview;
-      else if (answer.kind === "problem") error = problems[answer.problem]();
+      else if (answer.kind === "problem") onproblem(problems[answer.problem]());
     } catch {
-      error = m.password_transfer_failed();
+      onproblem(m.password_transfer_failed());
     } finally {
       running = null;
     }
@@ -79,14 +86,16 @@
       const outcome = await commands.autofillImportConfirm(read.ticket);
       if (outcome.kind === "saved") {
         notices.show(m.password_import_done({ count: outcome.saved }), "data");
-        if (outcome.left_out > 0) error = m.password_import_left_out({ count: outcome.left_out });
+        if (outcome.left_out > 0)
+          onproblem(m.password_import_left_out({ count: outcome.left_out }));
         onimported();
       } else {
-        error =
-          outcome.kind === "expired" ? m.password_import_expired() : m.password_transfer_failed();
+        onproblem(
+          outcome.kind === "expired" ? m.password_import_expired() : m.password_transfer_failed(),
+        );
       }
     } catch {
-      error = m.password_transfer_failed();
+      onproblem(m.password_transfer_failed());
     } finally {
       preview = null;
       running = null;
@@ -96,17 +105,18 @@
   async function confirmExport() {
     if (running) return;
     running = "export";
-    error = null;
+    onproblem(null);
     try {
       const outcome = await commands.autofillExport(space);
       if (outcome.kind === "saved") {
         notices.show(m.password_export_done({ count: outcome.saved }), "data");
-        if (outcome.left_out > 0) error = m.password_export_left_out({ count: outcome.left_out });
+        if (outcome.left_out > 0)
+          onproblem(m.password_export_left_out({ count: outcome.left_out }));
       } else if (outcome.kind === "problem") {
-        error = problems[outcome.problem]();
+        onproblem(problems[outcome.problem]());
       }
     } catch {
-      error = m.password_transfer_failed();
+      onproblem(m.password_transfer_failed());
     } finally {
       confirmingExport = false;
       running = null;
@@ -114,25 +124,36 @@
   }
 </script>
 
-<div class="transfer">
-  <Button
-    pending={running === "read"}
-    disabled={disabled || running !== null}
-    onclick={() => void read()}
-  >
-    {m.password_import_button()}
-  </Button>
-  <Button
-    disabled={disabled || !canExport || running !== null}
-    onclick={() => {
-      error = null;
-      confirmingExport = true;
+{#await loadMenu() then { default: Menu }}
+  <Menu
+    label={m.vault_more()}
+    triggerClass="ui-control ui-control-icon ui-shine ui-shine-press"
+    align="end"
+    entries={[
+      {
+        kind: "item",
+        id: "import",
+        label: m.password_import_button(),
+        disabled: disabled || running !== null,
+      },
+      {
+        kind: "item",
+        id: "export",
+        label: m.password_export_button(),
+        disabled: disabled || !canExport || running !== null,
+      },
+    ]}
+    onselect={(id) => {
+      if (id === "import") void read();
+      else {
+        onproblem(null);
+        confirmingExport = true;
+      }
     }}
   >
-    {m.password_export_button()}
-  </Button>
-</div>
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#snippet trigger()}<Icon icon={MoreHorizontalIcon} size={16} />{/snippet}
+  </Menu>
+{/await}
 
 <AccountDialog
   bind:open={
@@ -201,25 +222,10 @@
 </AccountDialog>
 
 <style>
-  .transfer {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .error,
-  .left {
-    margin: 0;
-    font-size: var(--text-label);
-  }
-
-  .error {
-    flex-basis: 100%;
-    color: var(--color-danger);
-  }
-
   .left {
     display: grid;
+    margin: 0;
+    font-size: var(--text-label);
     gap: 4px;
     padding: 0;
     color: var(--color-muted);

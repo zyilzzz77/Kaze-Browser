@@ -10,7 +10,10 @@
   import SettingsGroup from "$shared/ui/SettingsGroup";
   import SettingsRow from "$shared/ui/SettingsRow";
   import Switch from "$shared/ui/Switch";
-  import PasswordTransfer from "../PasswordTransfer.svelte";
+  import { Cancel01Icon, Delete02Icon } from "@hugeicons/core-free-icons";
+  import * as notices from "$session/notice.svelte";
+  import SavedPasswords from "../SavedPasswords.svelte";
+  import VaultAction from "../VaultAction.svelte";
   import LazyView from "$shared/ui/LazyView";
 
   const loadPaymentCards = () => import("../PaymentCards.svelte");
@@ -19,18 +22,11 @@
   let loading = $state(true);
   let busy = $state(false);
   let error = $state<string | null>(null);
-  let notice = $state<string | null>(null);
 
-  // Saved Passwords search, reveal, and add/edit form
-  let loginSearch = $state("");
-  let revealedId = $state<string | null>(null);
-  let revealedPassword = $state<string | null>(null);
-  let showLoginForm = $state(false);
-  let editingLoginId = $state<string | null>(null);
-  let loginOrigin = $state("");
-  let loginUsername = $state("");
-  let loginPassword = $state("");
-
+  // One empty list for as long as there is none, so nothing seems to change.
+  const none: SavedLoginView[] = [];
+  let answers = $derived(vault?.form_entries ?? []);
+  let never = $derived(vault?.never_save ?? []);
   let activeSpaceId = $derived(tabs.activeSpace()?.id ?? null);
   let activeSpaceName = $derived(vault?.space_name ?? tabs.activeSpace()?.name ?? "Current Space");
   let savePasswordsPref = $derived(preferences.value("autofill.save-passwords") !== "false");
@@ -38,30 +34,9 @@
   let saveCardsPref = $derived(preferences.value("autofill.save-cards") !== "false");
   let saveFormsPref = $derived(preferences.value("autofill.save-forms") !== "false");
 
-  let filteredLogins = $derived.by(() => {
-    const items = vault?.logins ?? [];
-    const q = loginSearch.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.host.toLowerCase().includes(q) ||
-        item.origin.toLowerCase().includes(q) ||
-        item.username.toLowerCase().includes(q),
-    );
-  });
-
-  function clearNoticeLater(message: string) {
-    notice = message;
-    setTimeout(() => {
-      if (notice === message) notice = null;
-    }, 3000);
-  }
-
   async function refresh() {
     loading = true;
     error = null;
-    revealedId = null;
-    revealedPassword = null;
     try {
       vault = await commands.autofillVaultList(activeSpaceId);
     } catch {
@@ -80,97 +55,6 @@
     void refresh();
   });
 
-  function startAddLogin() {
-    editingLoginId = null;
-    loginOrigin = "";
-    loginUsername = "";
-    loginPassword = "";
-    showLoginForm = true;
-    error = null;
-  }
-
-  function startEditLogin(item: SavedLoginView) {
-    editingLoginId = item.id;
-    loginOrigin = item.origin;
-    loginUsername = item.username;
-    loginPassword = "";
-    showLoginForm = true;
-    error = null;
-  }
-
-  async function submitLogin(event: SubmitEvent) {
-    event.preventDefault();
-    if (busy) return;
-    busy = true;
-    error = null;
-    try {
-      const res = await commands.autofillLoginSave({
-        id: editingLoginId,
-        space_id: activeSpaceId,
-        origin: loginOrigin.trim(),
-        username: loginUsername.trim(),
-        password: loginPassword,
-      });
-      if (!res.ok) {
-        error = res.error ?? "Could not save login.";
-        return;
-      }
-      loginPassword = "";
-      showLoginForm = false;
-      await refresh();
-      clearNoticeLater("Password saved.");
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function toggleReveal(id: string) {
-    if (revealedId === id) {
-      revealedId = null;
-      revealedPassword = null;
-      return;
-    }
-    const plain = await commands.autofillLoginReveal(id, activeSpaceId);
-    if (plain !== null) {
-      revealedId = id;
-      revealedPassword = plain;
-    }
-  }
-
-  async function copyUsername(username: string) {
-    try {
-      await navigator.clipboard.writeText(username);
-      clearNoticeLater("Username copied to clipboard.");
-    } catch {
-      error = "Could not copy username.";
-    }
-  }
-
-  async function copyPassword(id: string) {
-    const plain = await commands.autofillLoginReveal(id, activeSpaceId);
-    if (plain === null) {
-      error = "Could not decrypt password.";
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(plain);
-      clearNoticeLater("Password copied to clipboard.");
-    } catch {
-      error = "Could not copy password.";
-    }
-  }
-
-  async function deleteLogin(id: string) {
-    if (busy) return;
-    busy = true;
-    try {
-      await commands.autofillLoginDelete(id, activeSpaceId);
-      await refresh();
-    } finally {
-      busy = false;
-    }
-  }
-
   async function deleteFormEntry(id: string) {
     await commands.autofillFormEntryDelete(id, activeSpaceId);
     await refresh();
@@ -182,7 +66,7 @@
     try {
       await commands.autofillFormEntriesClear(activeSpaceId);
       await refresh();
-      clearNoticeLater("Saved form answers cleared.");
+      notices.show(m.vault_answers_cleared(), "data");
     } finally {
       busy = false;
     }
@@ -221,9 +105,6 @@
       <Badge tone="accent" dot>Vault: {activeSpaceName}</Badge>
       <span class="vault-hint">Isolated to this Space · Encrypted with Windows DPAPI</span>
     </div>
-    {#if notice}
-      <p class="vault-notice" role="status">{notice}</p>
-    {/if}
     {#if error}
       <p class="vault-error" role="alert">{error}</p>
     {/if}
@@ -282,107 +163,13 @@
     </SettingsRow>
   </SettingsGroup>
 
-  <SettingsGroup title={m.autofill_group_passwords()}>
-    <div class="group-toolbar">
-      <Field
-        label="Search passwords"
-        labelHidden
-        placeholder="Search by site or username…"
-        bind:value={loginSearch}
-      />
-      <Button variant="secondary" disabled={loading || vault?.is_private} onclick={startAddLogin}>
-        Add password
-      </Button>
-      <PasswordTransfer
-        space={activeSpaceId}
-        disabled={loading || vault?.is_private}
-        canExport={(vault?.logins ?? []).length > 0}
-        onimported={() => void refresh()}
-      />
-    </div>
-
-    {#if showLoginForm}
-      <form class="editor-card" onsubmit={(e) => void submitLogin(e)}>
-        <div class="editor-grid">
-          <Field
-            label="Website (https://…)"
-            placeholder="https://example.com"
-            autocomplete="off"
-            spellcheck={false}
-            bind:value={loginOrigin}
-          />
-          <Field
-            label="Username"
-            placeholder="alice@example.com"
-            autocomplete="off"
-            spellcheck={false}
-            bind:value={loginUsername}
-          />
-          <Field
-            label="Password"
-            type="password"
-            autocomplete="new-password"
-            bind:value={loginPassword}
-          />
-        </div>
-        <div class="editor-actions">
-          <Button type="submit" variant="primary" pending={busy}>Save</Button>
-          <Button
-            variant="ghost"
-            onclick={() => {
-              showLoginForm = false;
-              loginPassword = "";
-            }}
-          >
-            Cancel
-          </Button>
-        </div>
-      </form>
-    {/if}
-
-    {#if filteredLogins.length === 0}
-      <p class="empty-copy">{loading ? "Loading…" : "No saved passwords in this Space."}</p>
-    {:else}
-      <div class="vault-list">
-        {#each filteredLogins as item (item.id)}
-          <div class="vault-row">
-            <div class="vault-row-main">
-              <strong>{item.host}</strong>
-              <span class="vault-meta">{item.username || "(no username)"}</span>
-              {#if revealedId === item.id && revealedPassword !== null}
-                <code class="revealed-secret">{revealedPassword}</code>
-              {:else}
-                <span class="masked-secret">••••••••••••</span>
-              {/if}
-            </div>
-            <div class="vault-row-actions">
-              <Button variant="ghost" size="compact" onclick={() => void toggleReveal(item.id)}>
-                {revealedId === item.id ? "Hide" : "Reveal"}
-              </Button>
-              {#if item.username}
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  onclick={() => void copyUsername(item.username)}
-                >
-                  Copy user
-                </Button>
-              {/if}
-              <Button variant="ghost" size="compact" onclick={() => void copyPassword(item.id)}>
-                Copy pass
-              </Button>
-              <Button variant="ghost" size="compact" onclick={() => startEditLogin(item)}>
-                Edit
-              </Button>
-              <Button variant="danger" size="compact" onclick={() => void deleteLogin(item.id)}>
-                Delete
-              </Button>
-            </div>
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </SettingsGroup>
+  <SavedPasswords
+    logins={vault?.logins ?? none}
+    space={activeSpaceId}
+    disabled={vault?.is_private}
+    {loading}
+    onchanged={() => void refresh()}
+  />
 
   <LazyView
     loader={loadPaymentCards}
@@ -399,47 +186,36 @@
       />{/snippet}
   </LazyView>
 
-  <SettingsGroup title={m.autofill_group_forms()}>
-    <div class="group-toolbar">
-      <span class="vault-meta">
-        {(vault?.form_entries ?? []).length} saved answers in this Space
-      </span>
-      <Button
-        variant="danger"
-        disabled={busy || (vault?.form_entries ?? []).length === 0}
-        onclick={() => void clearAllFormEntries()}
-      >
+  <SettingsGroup title={m.autofill_group_forms()} count={String(answers.length)}>
+    {#snippet actions()}
+      <Button disabled={busy || answers.length === 0} onclick={() => void clearAllFormEntries()}>
         {m.autofill_clear_forms()}
       </Button>
-    </div>
-
-    {#if (vault?.form_entries ?? []).length === 0}
-      <p class="empty-copy">{loading ? "Loading…" : "No saved form answers yet."}</p>
+    {/snippet}
+    {#if answers.length === 0}
+      <p class="empty-copy">{loading ? m.surface_loading() : m.vault_answers_empty()}</p>
     {:else}
-      <div class="vault-list">
-        {#each vault?.form_entries ?? [] as entry (entry.id)}
-          <div class="vault-row">
+      <ul class="vault-list">
+        {#each answers as entry (entry.id)}
+          <li class="vault-row">
             <div class="vault-row-main">
               <strong>{entry.value}</strong>
               <span class="vault-meta">{entry.field_key}</span>
             </div>
-            <div class="vault-row-actions">
-              <Button
-                variant="danger"
-                size="compact"
-                onclick={() => void deleteFormEntry(entry.id)}
-              >
-                Delete
-              </Button>
-            </div>
-          </div>
+            <VaultAction
+              icon={Delete02Icon}
+              label={m.vault_delete_answer()}
+              danger
+              onclick={() => void deleteFormEntry(entry.id)}
+            />
+          </li>
         {/each}
-      </div>
+      </ul>
     {/if}
   </SettingsGroup>
 
-  <SettingsGroup title={m.autofill_group_never()}>
-    <form class="group-toolbar" onsubmit={(event) => void addNeverSave(event)}>
+  <SettingsGroup title={m.autofill_group_never()} count={String(never.length)}>
+    <form class="site-form" onsubmit={(event) => void addNeverSave(event)}>
       <Field
         label={m.autofill_never_add_label()}
         labelHidden
@@ -452,28 +228,24 @@
         {m.autofill_never_add_button()}
       </Button>
     </form>
-    {#if (vault?.never_save ?? []).length === 0}
+    {#if never.length === 0}
       <p class="empty-copy">{m.autofill_never_empty()}</p>
     {:else}
-      <div class="vault-list">
-        {#each vault?.never_save ?? [] as item (`${item.origin}:${item.category}`)}
-          <div class="vault-row">
+      <ul class="vault-list">
+        {#each never as item (`${item.origin}:${item.category}`)}
+          <li class="vault-row">
             <div class="vault-row-main">
               <strong>{item.origin}</strong>
-              <Badge>{item.category}</Badge>
+              <span class="vault-meta">{item.category}</span>
             </div>
-            <div class="vault-row-actions">
-              <Button
-                variant="ghost"
-                size="compact"
-                onclick={() => void removeNeverSave(item.origin, item.category)}
-              >
-                Remove
-              </Button>
-            </div>
-          </div>
+            <VaultAction
+              icon={Cancel01Icon}
+              label={m.vault_remove_site()}
+              onclick={() => void removeNeverSave(item.origin, item.category)}
+            />
+          </li>
         {/each}
-      </div>
+      </ul>
     {/if}
   </SettingsGroup>
 </div>
@@ -507,97 +279,73 @@
     color: var(--color-muted);
   }
 
-  .vault-notice {
-    margin: 0;
-    font-size: var(--text-label);
-    color: var(--color-success);
-  }
-
   .vault-error {
     margin: 0;
     font-size: var(--text-label);
     color: var(--color-danger);
   }
 
-  .group-toolbar {
-    display: flex;
-    flex-wrap: wrap;
+  .site-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
-    padding: 10px 14px;
-  }
-
-  .editor-card {
-    display: grid;
-    gap: 10px;
-    margin: 0 14px 12px;
-    padding: 12px;
-    border-radius: var(--radius-row);
-    background: var(--color-fill);
-  }
-
-  .editor-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 10px;
-  }
-
-  .editor-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
+    padding: 10px 12px 10px 16px;
+    border-bottom: 1px solid var(--color-border);
   }
 
   .empty-copy {
     margin: 0;
-    padding: 10px 14px 14px;
+    padding: 18px 16px;
     font-size: var(--text-label);
     color: var(--color-muted);
   }
 
   .vault-list {
-    display: grid;
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
   }
 
   .vault-row {
-    display: flex;
-    flex-wrap: wrap;
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 14px;
-    border-top: 1px solid var(--color-border);
+    column-gap: 12px;
+    min-height: 48px;
+    padding: 6px 12px 6px 16px;
+    transition: background-color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .vault-row:is(:hover, :focus-within) {
+    background: var(--row-hover);
+  }
+
+  .vault-row + .vault-row::before {
+    content: "";
+    position: absolute;
+    inset-inline: 16px 0;
+    top: 0;
+    height: 1px;
+    background: var(--color-border);
   }
 
   .vault-row-main {
     display: grid;
-    gap: 2px;
     min-width: 0;
+  }
+
+  .vault-row-main > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .vault-row-main strong {
     font-size: var(--text-body);
     font-weight: 500;
+    line-height: 18px;
     color: var(--color-text);
-  }
-
-  .vault-row-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .revealed-secret {
-    font-family: var(--font-mono);
-    font-size: var(--text-label);
-    color: var(--color-text);
-  }
-
-  .masked-secret {
-    font-family: var(--font-mono);
-    font-size: var(--text-caption);
-    color: var(--color-faint);
   }
 </style>

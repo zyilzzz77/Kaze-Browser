@@ -111,7 +111,7 @@ test("a number and code are shown only on a click, and hide by themselves", asyn
 
 test("editing keeps the number and code unless they are given again", async () => {
   await show([card({ has_code: true })]);
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit card" }).click();
   await page.getByRole("textbox", { name: /Nickname/ }).fill("Wise");
   await page.getByRole("button", { name: "Save card" }).click();
   expect(saved()).toMatchObject({
@@ -121,4 +121,21 @@ test("editing keeps the number and code unless they are given again", async () =
     keep_code: true,
     code: null,
   });
+});
+
+test("the heading counts the cards, and showing a number moves none of the controls", async () => {
+  const screen = await show([card(), card({ id: "two", nickname: "", kind: "credit" })]);
+  await expect.element(page.getByText("2", { exact: true })).toBeVisible();
+  const places = () =>
+    [...screen.container.querySelectorAll(".vault-row, .vault-row button")].map((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height];
+    });
+  const before = places();
+  await page.getByRole("button", { name: "Show card number" }).first().click();
+  await expect.element(page.getByText("4242 4242 4242 4242")).toBeVisible();
+  expect(places()).toEqual(before);
+  await page.getByRole("button", { name: "Delete card" }).last().click();
+  expect(native.delete).toHaveBeenCalledExactlyOnceWith("two", "space");
+  expect(changed).toHaveBeenCalledOnce();
 });

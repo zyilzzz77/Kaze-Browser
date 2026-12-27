@@ -1,12 +1,31 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  let { title, description, children }: { title: string; description?: string; children: Snippet } =
-    $props();
+  let {
+    title,
+    description,
+    count,
+    actions,
+    children,
+  }: {
+    title: string;
+    description?: string;
+    /** How many the card lists, beside its title. */
+    count?: string;
+    /** What can be done to the list as a whole, at the end of the heading. */
+    actions?: Snippet;
+    children: Snippet;
+  } = $props();
   const uid = $props.id();
 </script>
 
 <section class="ui-settings-section" aria-labelledby={uid}>
-  <h2 id={uid}>{title}</h2>
+  {#if count !== undefined || actions}
+    <header>
+      <h2 id={uid}>{title}</h2>
+      {#if count !== undefined}<span class="count">{count}</span>{/if}
+      {#if actions}<div class="actions">{@render actions()}</div>{/if}
+    </header>
+  {:else}<h2 id={uid}>{title}</h2>{/if}
   <div class="ui-settings-group">{@render children()}</div>
   {#if description}<p class="ui-settings-note">{description}</p>{/if}
 </section>
@@ -30,6 +49,36 @@
     font-weight: 600;
     line-height: 20px;
     letter-spacing: -0.012em;
+  }
+
+  /* As tall as a control, so a list with actions and one with only a count
+     stand the same distance from their headings. */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--control-height);
+    margin: 0 0 10px;
+  }
+
+  header h2 {
+    margin: 0;
+    padding-inline-end: 0;
+  }
+
+  .count {
+    color: var(--color-faint);
+    font-size: var(--text-body);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    margin-inline-start: auto;
   }
 
   /* No outline: the card now steps a real distance off the page, and a

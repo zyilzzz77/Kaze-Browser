@@ -38,8 +38,20 @@ const preview = {
   other_kinds: 2,
 };
 const imported = vi.fn();
+const problem = vi.fn<(problem: string | null) => void>();
 const show = (more = {}) =>
-  render(PasswordTransfer, { space: "space", canExport: true, onimported: imported, ...more });
+  render(PasswordTransfer, {
+    space: "space",
+    canExport: true,
+    onimported: imported,
+    onproblem: problem,
+    ...more,
+  });
+/** Opens the menu and gives one of its entries. */
+async function entry(name: string) {
+  await page.getByRole("button", { name: "More password actions" }).click();
+  return page.getByRole("menuitem", { name });
+}
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -48,7 +60,7 @@ test("a file is told in numbers and saved only once confirmed", async () => {
   native.confirm.mockResolvedValue({ kind: "saved", saved: 41, left_out: 0 });
   await show();
 
-  await page.getByRole("button", { name: "Import CSV…" }).click();
+  await (await entry("Import CSV…")).click();
   expect(native.read).toHaveBeenCalledWith("space");
   await expect
     .element(page.getByText("Found 42 logins: 38 new, 3 updated, 1 skipped."))
@@ -66,7 +78,7 @@ test("a file is told in numbers and saved only once confirmed", async () => {
 test("a file that is not wanted is forgotten, and one with nothing new offers nothing", async () => {
   native.read.mockResolvedValue({ kind: "ready", preview: { ...preview, new: 0, updated: 0 } });
   await show();
-  await page.getByRole("button", { name: "Import CSV…" }).click();
+  await (await entry("Import CSV…")).click();
   await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Import", exact: true }))
@@ -79,7 +91,7 @@ test("a file that is not wanted is forgotten, and one with nothing new offers no
 test("leaving Settings forgets a file still waiting", async () => {
   native.read.mockResolvedValue({ kind: "ready", preview });
   const screen = await show();
-  await page.getByRole("button", { name: "Import CSV…" }).click();
+  await (await entry("Import CSV…")).click();
   await expect.element(page.getByText(/Found 42/)).toBeVisible();
   await screen.unmount();
   expect(native.discard).toHaveBeenCalledExactlyOnceWith(7);
@@ -88,7 +100,7 @@ test("leaving Settings forgets a file still waiting", async () => {
 test("exporting warns of plaintext before native is asked", async () => {
   native.export.mockResolvedValue({ kind: "saved", saved: 5, left_out: 0 });
   await show();
-  await page.getByRole("button", { name: "Export CSV…" }).click();
+  await (await entry("Export CSV…")).click();
   await expect.element(page.getByText(/unencrypted plaintext/)).toBeVisible();
   expect(native.export).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -102,12 +114,13 @@ test("each problem explains itself, and a closed dialog says nothing", async () 
     .mockResolvedValueOnce({ kind: "problem", problem: "unknown_format" })
     .mockRejectedValueOnce(new Error("gone"));
   await show({ canExport: false });
-  await expect.element(page.getByRole("button", { name: "Export CSV…" })).toBeDisabled();
-  const button = page.getByRole("button", { name: "Import CSV…" });
-  await button.click();
-  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
-  await button.click();
-  await expect.element(page.getByRole("alert")).toHaveTextContent("Chrome, Brave, Edge, Firefox");
-  await button.click();
-  await expect.element(page.getByRole("alert")).toHaveTextContent("Couldn't finish");
+  await expect.element(await entry("Export CSV…")).toHaveAttribute("aria-disabled", "true");
+  const load = page.getByRole("menuitem", { name: "Import CSV…" });
+  await load.click();
+  await expect.poll(() => native.read.mock.calls.length).toBe(1);
+  expect(problem.mock.calls).toEqual([[null]]);
+  await (await entry("Import CSV…")).click();
+  await expect.poll(() => problem.mock.lastCall?.[0]).toContain("Chrome, Brave, Edge, Firefox");
+  await (await entry("Import CSV…")).click();
+  await expect.poll(() => problem.mock.lastCall?.[0]).toContain("Couldn't finish");
 });

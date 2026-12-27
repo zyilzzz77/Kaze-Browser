@@ -97,12 +97,12 @@ describe("AutofillPage", () => {
   it("displays Space-isolated vault, reveals password on demand, keeps no CVV unasked, and clears form entries", async () => {
     const screen = await render(AutofillPage);
     await expect.element(screen.getByText(/Vault: Work/i)).toBeVisible();
-    await expect.element(screen.getByText("github.com")).toBeVisible();
+    await expect.element(screen.getByText("github.com", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("•••• 4242")).toBeVisible();
     await expect.element(screen.getByText("alice@work.example")).toBeVisible();
 
     // Explicit click reveals password on demand.
-    await screen.getByRole("button", { name: "Reveal" }).click();
+    await screen.getByRole("button", { name: "Reveal password" }).click();
     await expect.element(screen.getByText("RevealedPass!99")).toBeVisible();
 
     // Adding a card, its security code is kept only when that is ticked.
@@ -116,7 +116,7 @@ describe("AutofillPage", () => {
     await screen.getByRole("button", { name: /Clear saved form answers/i }).click();
     expect(native.autofillFormEntriesClear).toHaveBeenCalledWith("space-work");
 
-    await screen.getByRole("button", { name: "Remove" }).click();
+    await screen.getByRole("button", { name: "Remove site" }).click();
     expect(native.autofillNeverSaveRemove).toHaveBeenCalledWith(
       "https://bank.example",
       "password",
