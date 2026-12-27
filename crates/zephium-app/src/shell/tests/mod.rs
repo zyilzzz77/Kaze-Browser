@@ -2456,7 +2456,8 @@ fn apply_projection(view: &mut ItemsState, p: Projection) {
         | Projection::Mini(_)
         | Projection::MiniClosed(_)
         | Projection::Peek(_)
-        | Projection::ExternalTabsOpened => {}
+        | Projection::ExternalTabsOpened
+        | Projection::PageVisited => {}
     }
 }
 
@@ -2781,6 +2782,7 @@ mod audio;
 mod blocker;
 mod bootstrap;
 mod browsing_data;
+mod cloud;
 mod engine_events;
 mod export;
 mod extension_actions;

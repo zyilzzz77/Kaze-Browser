@@ -783,6 +783,39 @@ impl Handle {
         receiver
     }
 
+    pub fn cloud_places(&self) -> std::sync::mpsc::Receiver<Vec<zephium_core::cloud::CloudPlace>> {
+        let (reply, receiver) = sync_channel(1);
+        if let Err(
+            TryPushError::Full(command)
+            | TryPushError::Sealed(command)
+            | TryPushError::Closed(command),
+        ) = self.queue.try_push(Command::CloudPlaces { reply })
+        {
+            finish_unprocessed_command(command, ShutdownOutcome::Unclean);
+        }
+        receiver
+    }
+
+    pub fn restore_cloud_spaces(
+        &self,
+        spaces: Vec<zephium_core::cloud::CloudSpace>,
+        replace: bool,
+    ) -> std::sync::mpsc::Receiver<Option<zephium_core::cloud::CloudRestored>> {
+        let (reply, receiver) = sync_channel(1);
+        if let Err(
+            TryPushError::Full(command)
+            | TryPushError::Sealed(command)
+            | TryPushError::Closed(command),
+        ) = self.queue.try_push(Command::RestoreCloudSpaces {
+            spaces,
+            replace,
+            reply,
+        }) {
+            finish_unprocessed_command(command, ShutdownOutcome::Unclean);
+        }
+        receiver
+    }
+
     pub fn window_context(&self) -> std::sync::mpsc::Receiver<Option<crate::WindowContext>> {
         let (reply, receiver) = sync_channel(1);
         if let Err(
@@ -1317,6 +1350,12 @@ fn finish_unprocessed_command(command: Command, outcome: ShutdownOutcome) {
             let _ = reply.try_send(None);
         }
         Command::ResolveWindowContext { reply } => {
+            let _ = reply.try_send(None);
+        }
+        Command::CloudPlaces { reply } => {
+            let _ = reply.try_send(Vec::new());
+        }
+        Command::RestoreCloudSpaces { reply, .. } => {
             let _ = reply.try_send(None);
         }
         Command::ResolveWebExtensionTarget { reply, .. } => {

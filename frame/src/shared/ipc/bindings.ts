@@ -778,6 +778,52 @@ export const commands = {
 	 *  scroll or walk it. False when that list is gone.
 	 */
 	autofillSuggestionsHold: (generation: number, hold: AutofillListHold) => __TAURI_INVOKE<boolean>("autofill_suggestions_hold", { generation, hold }),
+	/**  What the page shows, with everything looked at afresh. */
+	cloudSyncStatus: () => __TAURI_INVOKE<{
+	/**  Whether this build and system can do it at all. */
+	available: boolean,
+	connected: boolean,
+	/**  Google no longer takes the sign-in. */
+	expired: boolean,
+	name: string,
+	email: string,
+	folder: string,
+	/**  The folder is there, so it can be opened. */
+	has_folder: boolean,
+	/**  Unix seconds, or none before the first backup. */
+	saved_at: string | null,
+	auto_backup: boolean,
+	categories: CloudCategoryView[],
+	/**  Whether an enabled category has something new. */
+	changes: boolean,
+	phase: CloudPhase,
+	/**  The category under way while uploading. */
+	at: CloudCategory | null,
+	hold: CloudHold | null,
+	/**  A passphrase is known now, so logins are backed up. */
+	has_passphrase: boolean,
+	/**  It will still be known after a restart. */
+	remembers_passphrase: boolean,
+	problem: CloudProblem | null,
+} | null>("cloud_sync_status"),
+	/**  Compares what there is with the backup. Asks nothing of Google. */
+	cloudSyncCheckChanges: () => typedError<CloudSyncStatus, CloudProblem>(__TAURI_INVOKE("cloud_sync_check_changes")),
+	/**  Opens Google's page in a tab and waits for the answer. */
+	cloudSyncConnect: () => typedError<null, CloudProblem>(__TAURI_INVOKE("cloud_sync_connect")),
+	cloudSyncCancel: () => __TAURI_INVOKE<boolean>("cloud_sync_cancel"),
+	cloudSyncDisconnect: () => typedError<null, CloudProblem>(__TAURI_INVOKE("cloud_sync_disconnect")),
+	cloudSyncSetPreferences: (autoBackup: boolean, categories: CloudCategory[]) => typedError<null, CloudProblem>(__TAURI_INVOKE("cloud_sync_set_preferences", { autoBackup, categories })),
+	/**  Takes the passphrase logins and cards are sealed with, or forgets it. */
+	cloudSyncSetPassphrase: (passphrase: string | null, remember: boolean) => typedError<null, CloudProblem>(__TAURI_INVOKE("cloud_sync_set_passphrase", { passphrase, remember })),
+	/**
+	 *  Backs up what changed. `overwrite` says that the person saw what is in
+	 *  Drive and wants this computer's in its place.
+	 */
+	cloudSyncExport: (categories: CloudCategory[], overwrite: boolean) => typedError<null, CloudProblem>(__TAURI_INVOKE("cloud_sync_export", { categories, overwrite })),
+	cloudSyncListBackups: () => typedError<CloudBackup[], CloudProblem>(__TAURI_INVOKE("cloud_sync_list_backups")),
+	cloudSyncImport: (input: CloudImportInput) => typedError<CloudImportReport, CloudProblem>(__TAURI_INVOKE("cloud_sync_import", { input })),
+	/**  Opens this version's folder in Drive, in a tab. */
+	cloudSyncOpenDriveFolder: () => __TAURI_INVOKE<boolean>("cloud_sync_open_drive_folder"),
 	autofillSuggestionPick: (itemId: string, generation: number) => __TAURI_INVOKE<AutofillPickOutcome>("autofill_suggestion_pick", { itemId, generation }),
 	autofillVaultList: (spaceId: string | null) => __TAURI_INVOKE<{
 	space_id: string | null,
@@ -1115,6 +1161,7 @@ export const events = {
 	workChanged: makeEvent<WorkChanged>("work-changed"),
 	workEnvironmentChanged: makeEvent<WorkEnvironmentChanged>("work-environment-changed"),
 	zephiumAccountChanged: makeEvent<AccountChanged>("zephium:account-changed"),
+	zephiumCloudSync: makeEvent<CloudSyncChanged>("zephium:cloud-sync"),
 	zephiumImportProgress: makeEvent<ImportJobView>("zephium:import-progress"),
 	zephiumKeymapChanged: makeEvent<KeymapChanged>("zephium:keymap-changed"),
 	zephiumPageAssistChanged: makeEvent<PageAssistChanged>("zephium:page-assist-changed"),
@@ -2100,6 +2147,95 @@ export type ClosedTabView = {
 	url: string,
 	title: string,
 	icon: IconRef | null,
+};
+
+/**  One backup in Drive. */
+export type CloudBackup = {
+	folder_id: string,
+	folder: string,
+	version: string,
+	device: string,
+	/**  Unix seconds. */
+	saved_at: string,
+	categories: CloudBackupEntry[],
+};
+
+export type CloudBackupEntry = {
+	category: CloudCategory,
+	items: number,
+};
+
+export type CloudCategory = "bookmarks" | "passwords" | "settings" | "spaces" | "adblock" | "extensions";
+
+export type CloudCategoryView = {
+	category: CloudCategory,
+	/**  Whether it is part of the backup. */
+	enabled: boolean,
+	items: number,
+	/**  There is something the backup does not have yet. */
+	changed: boolean,
+};
+
+/**  Why nothing is backed up by itself until the person has chosen. */
+export type CloudHold =
+/**  Drive holds a backup this computer did not make. */
+{ kind: "found"; version: string; device: string; saved_at: string } |
+/**  These are empty here, and not in the backup. */
+{ kind: "emptied"; categories: CloudCategory[] };
+
+export type CloudImportInput = {
+	folder_id: string,
+	categories: CloudCategory[],
+	replace: boolean,
+	passphrase: string | null,
+	remember: boolean,
+};
+
+export type CloudImportReport = {
+	/**  How many things each category gained or had changed. */
+	changed: CloudBackupEntry[],
+	/**  Names of extensions to install again by hand. */
+	extensions: string[],
+};
+
+export type CloudPhase = "idle" | "signing_in" | "looking" | "sealing" | "uploading" | "finishing" | "downloading" | "restoring";
+
+export type CloudProblem =
+/**  Another backup or restore is under way. */
+"busy" |
+/**  The person has to choose first. */
+"held" | "needs_passphrase" | "wrong_passphrase" | "weak_passphrase" | "cancelled" | "timed_out" | "denied" | "missing_permission" | "signed_out" | "offline" | "google_busy" | "drive_full" | "gone" | "unreadable" | "too_large" | "unavailable" | "failed";
+
+export type CloudSyncChanged = {
+	status: CloudSyncStatus,
+};
+
+export type CloudSyncStatus = {
+	/**  Whether this build and system can do it at all. */
+	available: boolean,
+	connected: boolean,
+	/**  Google no longer takes the sign-in. */
+	expired: boolean,
+	name: string,
+	email: string,
+	folder: string,
+	/**  The folder is there, so it can be opened. */
+	has_folder: boolean,
+	/**  Unix seconds, or none before the first backup. */
+	saved_at: string | null,
+	auto_backup: boolean,
+	categories: CloudCategoryView[],
+	/**  Whether an enabled category has something new. */
+	changes: boolean,
+	phase: CloudPhase,
+	/**  The category under way while uploading. */
+	at: CloudCategory | null,
+	hold: CloudHold | null,
+	/**  A passphrase is known now, so logins are backed up. */
+	has_passphrase: boolean,
+	/**  It will still be known after a restart. */
+	remembers_passphrase: boolean,
+	problem: CloudProblem | null,
 };
 
 /**  What a page listed songs as. */

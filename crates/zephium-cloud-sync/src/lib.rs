@@ -16,6 +16,8 @@ mod oauth;
 mod snapshot;
 mod vault;
 
+#[cfg(any(test, feature = "testing"))]
+pub mod google;
 #[cfg(test)]
 mod tests;
 

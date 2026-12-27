@@ -11,6 +11,7 @@ mod bookmarks;
 mod bootstrap;
 mod browsing_data;
 mod certificates;
+mod cloud;
 mod effects;
 mod engine_events;
 mod extension_actions;
@@ -927,6 +928,18 @@ impl Shell {
             Command::ResolveSpaceStorage { space, reply } => {
                 let _ = reply.try_send(self.space_storage_info(space));
             }
+            Command::CloudPlaces { reply } => {
+                let _ = reply.try_send(self.cloud_places());
+            }
+            Command::RestoreCloudSpaces {
+                spaces,
+                replace,
+                reply,
+            } => {
+                let restored = self.restore_cloud_spaces(&spaces, replace);
+                let _ = reply.try_send(Some(restored));
+            }
+            Command::ReloadBlockerSites(storage) => self.reload_blocker_sites(storage),
             Command::ResolveWindowContext { reply } => {
                 let _ = reply.try_send(self.window_context());
             }

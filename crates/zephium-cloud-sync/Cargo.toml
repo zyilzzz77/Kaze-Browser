@@ -18,6 +18,10 @@ tokio = { workspace = true, features = ["io-util", "net", "time"] }
 url.workspace = true
 zeroize = { version = "=1.9.2", features = ["serde"] }
 
+[features]
+# A Google of our own, for the tests of whoever uses this crate.
+testing = ["tokio/rt"]
+
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }

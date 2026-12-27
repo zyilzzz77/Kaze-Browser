@@ -826,6 +826,7 @@ impl Shell {
                         .unwrap_or_default();
                     self.store.record_visit(profile, url.clone(), title);
                     self.extension_visit_recorded(profile, &url);
+                    (self.emit)(Projection::PageVisited);
                 }
                 self.schedule_url_checkpoint(id);
                 if first_committed_url {

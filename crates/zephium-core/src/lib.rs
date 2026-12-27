@@ -11,6 +11,7 @@ pub mod blocker;
 pub mod bookmarks;
 pub mod browsing_data;
 pub mod certificates;
+pub mod cloud;
 pub mod commands;
 pub mod download_indicator;
 pub mod downloads;

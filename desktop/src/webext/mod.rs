@@ -471,6 +471,20 @@ fn cancel_pending(extensions: &WebExtensions, review_id: &str) -> Option<Pending
     }
 }
 
+/// The extensions installed for a Space's storage, by name, for a list.
+pub(crate) fn installed(
+    extensions: &WebExtensions,
+    storage: ProfileId,
+) -> Vec<(String, String, String, bool)> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    return imp::installed(extensions, storage);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (extensions, storage);
+        Vec::new()
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn web_extension_list(

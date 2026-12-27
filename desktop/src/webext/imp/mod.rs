@@ -668,6 +668,18 @@ pub(in crate::webext) fn publication_ticket(
         .ok_or_else(|| "Too many extension installations are pending.".into())
 }
 
+pub(in crate::webext) fn installed(
+    extensions: &WebExtensions,
+    storage: ProfileId,
+) -> Vec<(String, String, String, bool)> {
+    extensions
+        .registry(storage)
+        .extensions
+        .into_iter()
+        .map(|entry| (entry.id, entry.name, entry.version, entry.enabled))
+        .collect()
+}
+
 pub(in crate::webext) async fn list(
     shell: &Handle,
     extensions: &WebExtensions,

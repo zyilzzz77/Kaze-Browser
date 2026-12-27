@@ -40,6 +40,7 @@ const LEGAL_RESOURCES: [(&str, &str); 6] = [
 
 fn main() {
     record_source_revision();
+    record_drive_client();
     if let Err(error) = validate_privileged_window_ownership() {
         eprintln!("Tauri privileged-window ownership check failed: {error}");
         std::process::exit(1);
@@ -64,6 +65,38 @@ fn main() {
         println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", heap.display());
     } else {
         tauri_build::build();
+    }
+}
+
+/// The Google client of Cloud & Sync, from the environment or a `.env.local`
+/// that git ignores. Without one the build is as good, and that page says that
+/// it is not part of it. Google does not take a desktop app's client for a
+/// secret, but it has no place in the source either.
+fn record_drive_client() {
+    const NAMES: [&str; 2] = ["ZEPHIUM_GDRIVE_CLIENT_ID", "ZEPHIUM_GDRIVE_CLIENT_SECRET"];
+    let file = Path::new("../.env.local");
+    println!("cargo:rerun-if-changed={}", file.display());
+    let text = fs::read_to_string(file).unwrap_or_default();
+    for name in NAMES {
+        println!("cargo:rerun-if-env-changed={name}");
+        let kept = text
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix(name)?
+                    .trim_start()
+                    .strip_prefix('=')
+            })
+            .map(|value| value.trim().trim_matches('"').to_owned())
+            .next();
+        let value = env::var(name).ok().or(kept).filter(|value| {
+            !value.is_empty()
+                && value.len() <= 256
+                && value.bytes().all(|byte| byte.is_ascii_graphic())
+        });
+        if let Some(value) = value {
+            println!("cargo:rustc-env={name}={value}");
+        }
     }
 }
 

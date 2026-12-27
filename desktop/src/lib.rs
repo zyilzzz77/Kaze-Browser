@@ -76,6 +76,7 @@ mod browser_credentials;
 mod browser_import;
 mod browser_mcp;
 mod clipboard;
+mod cloud_sync;
 mod content_fullscreen;
 mod data_export;
 mod default_browser;
@@ -2289,6 +2290,17 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             autofill::autofill_prompt_never,
             autofill::autofill_suggestions_dismiss,
             autofill::autofill_suggestions_hold,
+            cloud_sync::cloud_sync_status,
+            cloud_sync::cloud_sync_check_changes,
+            cloud_sync::cloud_sync_connect,
+            cloud_sync::cloud_sync_cancel,
+            cloud_sync::cloud_sync_disconnect,
+            cloud_sync::cloud_sync_set_preferences,
+            cloud_sync::cloud_sync_set_passphrase,
+            cloud_sync::cloud_sync_export,
+            cloud_sync::cloud_sync_list_backups,
+            cloud_sync::cloud_sync_import,
+            cloud_sync::cloud_sync_open_drive_folder,
             autofill::autofill_suggestion_pick,
             autofill::autofill_vault_list,
             autofill::autofill_login_reveal,
@@ -2390,6 +2402,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             browser_credentials::BrowserCredentialCapabilityChanged,
             autofill::AutofillPromptChanged,
             autofill::AutofillSuggestionsChanged,
+            cloud_sync::CloudSyncChanged,
             translate::TranslateChanged,
             translate::TranslateSelectionChanged,
             clipboard::ClipboardChanged,
@@ -4440,6 +4453,7 @@ fn execute_command_or(
             | "settings.focus"
             | "settings.shortcuts"
             | "settings.clipboard"
+            | "settings.cloud"
             | "settings.sites"
     ) {
         let section = id.replacen("settings.", "settings.section.", 1);
@@ -8283,6 +8297,7 @@ fn finish_browser_setup(
         Projection::MiniClosed(closed) => mini::close(&emit_handle, closed),
         Projection::Peek(view) => mini::project_peek(&emit_handle, view.as_ref()),
         Projection::ExternalTabsOpened => external_links::forward_pending(&emit_handle),
+        Projection::PageVisited => cloud_sync::page_visited(),
     });
 
     let chrome: SharedChrome = platform::imp::make_chrome(&window, dispatch.clone());
@@ -8472,6 +8487,7 @@ fn finish_browser_setup(
     );
     notes::install(app, &data_dir, store.clone(), &shell);
     external_links::adopt(app);
+    cloud_sync::init(app, &data_dir, store.clone());
     #[cfg(feature = "work-product")]
     favicon_probe::install(&shell, public_routes);
     let web_extensions = webext::WebExtensions::new(&data_dir);

@@ -71,6 +71,16 @@ fn publish(
 }
 
 impl Shell {
+    /// Lets go of what is known of a profile's site rules, unless a change of
+    /// the person's own is under way: that one reads them again itself.
+    pub(super) fn forget_blocker_sites(&mut self, profile: ProfileId) {
+        if let Some(entry) = self.blocker.profiles.get_mut(&profile) {
+            entry.sites.reload_required = true;
+            entry.sites.native_ready = false;
+            entry.sites.failed = false;
+        }
+    }
+
     pub(super) fn ensure_blocker_site_preferences(&mut self, profile: ProfileId) {
         let Some(entry) = self.blocker.profiles.get(&profile) else {
             return;

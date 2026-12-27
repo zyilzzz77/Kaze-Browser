@@ -6,7 +6,7 @@ use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use super::google::Google;
+use crate::google::Google;
 use crate::{
     exchange, profile, refresh, revoke, CloudError, Credentials, Loopback, Pkce, Tokens, SCOPES,
 };

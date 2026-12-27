@@ -900,6 +900,18 @@ pub enum Command {
         space: Option<SpaceId>,
         reply: SyncSender<Option<SpaceStorageInfo>>,
     },
+    /// The Spaces that keep anything, for a backup. Never a private window's.
+    CloudPlaces {
+        reply: SyncSender<Vec<zephium_core::cloud::CloudPlace>>,
+    },
+    /// Puts Spaces of a backup back; answers where each of them is.
+    RestoreCloudSpaces {
+        spaces: Vec<zephium_core::cloud::CloudSpace>,
+        replace: bool,
+        reply: SyncSender<Option<zephium_core::cloud::CloudRestored>>,
+    },
+    /// The site rules of this storage were written past the shell.
+    ReloadBlockerSites(ProfileId),
     /// What the focused window shows.
     ResolveWindowContext {
         reply: SyncSender<Option<WindowContext>>,

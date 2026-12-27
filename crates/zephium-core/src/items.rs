@@ -196,6 +196,18 @@ impl Items {
         url: Url,
         title: &str,
     ) -> bool {
+        self.insert_unloaded_tab_in(id, None, placement, url, title)
+    }
+
+    /// The same, at the end of a folder of that placement.
+    pub fn insert_unloaded_tab_in(
+        &mut self,
+        id: ItemId,
+        parent: Option<ItemId>,
+        placement: Placement,
+        url: Url,
+        title: &str,
+    ) -> bool {
         if !navigation::is_allowed(&url) {
             return false;
         }
@@ -204,7 +216,7 @@ impl Items {
         tab.title = sanitize_page_title(title);
         self.insert(Item {
             id,
-            parent: None,
+            parent,
             placement,
             kind: ItemKind::Tab(tab),
         })

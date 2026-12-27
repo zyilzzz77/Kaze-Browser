@@ -8311,6 +8311,7 @@ dependencies = [
  "zephium-blocker",
  "zephium-blocker-service",
  "zephium-browser-mcp",
+ "zephium-cloud-sync",
  "zephium-core",
  "zephium-credentials",
  "zephium-engine",

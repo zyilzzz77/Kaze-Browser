@@ -34,6 +34,7 @@ use zephium_store::{
 
 use crate::{authorize, emit_to_privileged, shutdown_started, CallerPolicy, APP_STORE, MAIN_LABEL};
 
+pub(crate) mod cloud;
 mod steps;
 pub(crate) mod transfer;
 

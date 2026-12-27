@@ -1,5 +1,7 @@
-//! A Google of our own: signs in, keeps files in memory and counts what it is
-//! asked.
+//! A Google of our own, for tests only: signs in, keeps files in memory and
+//! counts what it is asked. It gives up at the first thing it does not know.
+
+#![allow(clippy::missing_panics_doc, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -35,6 +37,7 @@ pub struct State {
 pub struct Google {
     pub state: Arc<Mutex<State>>,
     pub http: Arc<Http>,
+    pub endpoints: Endpoints,
     base: String,
 }
 
@@ -53,7 +56,8 @@ impl Google {
         };
         let google = Self {
             state: Arc::default(),
-            http: Arc::new(Http::new(endpoints, &Route::Direct).unwrap()),
+            http: Arc::new(Http::new(endpoints.clone(), &Route::Direct).unwrap()),
+            endpoints,
             base,
         };
         let serving = google.clone();

@@ -122,6 +122,7 @@ image = { version = "=0.25.10", default-features = false, features = ["png", "jp
 tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
 getrandom = "=0.4.3"
 tauri.workspace = true
+zephium-cloud-sync.workspace = true
 zephium-core.workspace = true
 zephium-ipc.workspace = true
 zephium-app.workspace = true
@@ -159,6 +160,7 @@ zephium-webext = { path = "../crates/zephium-webext", version = "=0.1.0" }
 zephium-voice.workspace = true
 
 [dev-dependencies]
+zephium-cloud-sync = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 plist = { version = "1.10", default-features = false }
 async-io = "=2.6.0"

@@ -1579,6 +1579,35 @@ What this does not do:
 
 Every `browser_mcp_*` command answers the main window alone.
 
+### Cloud & Sync (Windows)
+
+`desktop/src/cloud_sync` backs up to the person's own Google Drive through
+`zephium-cloud-sync`, over HTTPS from Rust alone; no page and no WebView takes part but the
+tab Google's own sign-in page is shown in.
+
+- **Sign-in.** OAuth for desktop apps with PKCE, a state, and one port of `127.0.0.1` that is
+  open for three minutes. The scope is `drive.file`, so Zephium sees only files it made, and
+  the account's name and address. The client's id and secret come from the build's environment
+  or an ignored `.env.local`; Google does not count a desktop client's as secret. Without them
+  the page says that the build cannot do it.
+- **On this computer.** Tokens, the account, the passphrase when it is to be remembered, and
+  what was backed up last are sealed with DPAPI, each for a purpose of its own. Signing out
+  deletes them and revokes the tokens. DPAPI does not protect them from a program running as
+  the same user.
+- **Logins and cards.** They are opened in memory, sealed with AES-256-GCM under a key
+  Argon2id makes of the passphrase, and only then uploaded. No DPAPI blob leaves the computer.
+  Nobody can open that file without the passphrase. Bookmarks, settings, Spaces, site rules
+  and the list of extensions are uploaded as readable JSON, which the page says.
+- **Never in a backup.** Private windows, history, cookies, what outside agents may do, the
+  proxy, and settings about this computer. A private window's page does not cause one either.
+- **By itself.** Only a page opened in a regular window can start one, at most once a minute,
+  and only a difference reaches the network. Whether logins changed is told from their sealed
+  bytes without opening them. On a computer that never made a backup, and where bookmarks or
+  logins are gone here but not there, nothing is written until the person chooses.
+- **Restoring.** A file is checked against its manifest and understood whole before the first
+  change. Every entry passes the check a typed one does, settings only by name and allowed
+  value. What is about to change is copied first; logins in that copy stay sealed with DPAPI.
+
 ### Saved passwords and autofill (Windows)
 
 `desktop/src/autofill.rs` keeps logins, payment cards and form answers for each

@@ -1963,6 +1963,9 @@ pub enum Projection {
     /// Links another application handed over opened as tabs, so the main
     /// window comes forward. A link that opened a mini window does not.
     ExternalTabsOpened,
+    /// A page of a regular window was opened and its visit recorded. Which
+    /// one is nobody's business here, and a private page never says so.
+    PageVisited,
 }
 
 /// Shared Rust-owned Notes/Tasks wire model.
