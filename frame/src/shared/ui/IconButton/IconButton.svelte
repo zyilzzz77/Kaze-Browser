@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import type { IconSvgElement } from "@hugeicons/svelte";
   import Icon from "../Icon/Icon.svelte";
 
   let {
     icon,
+    mark,
     label,
     size = 16,
     buttonSize = 28,
@@ -21,6 +22,8 @@
     shape = "rounded",
   }: {
     icon: IconSvgElement;
+    /** Stands in the icon's place, such as an agent's own mark. */
+    mark?: Snippet;
     shape?: "rounded" | "circle";
     variant?: "ghost" | "glass";
     label: string;
@@ -114,7 +117,7 @@
   class={["icon-button", active && "icon-button-active", className]}
   style:--icon-button-size={`${buttonSize}px`}
 >
-  <Icon {icon} {size} />
+  {#if mark}{@render mark()}{:else}<Icon {icon} {size} />{/if}
 </button>
 
 <style>

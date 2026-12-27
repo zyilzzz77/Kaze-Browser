@@ -59,10 +59,12 @@ export class Reorder {
     const next = slots[from + 1] ?? slots[from - 1]!;
     const lead = (rect: DOMRect) => (axis === "x" ? rect.left : rect.top);
     const tail = (rect: DOMRect) => (axis === "x" ? rect.right : rect.bottom);
-    const step =
-      from + 1 < slots.length
-        ? lead(next.rect) - lead(slots[from]!.rect)
-        : lead(slots[from]!.rect) - lead(next.rect);
+    // Rows need not be alike (a split is narrower than a tab): what closes up
+    // behind the dragged row is its own size and the gap beside it.
+    const [one, other] =
+      from + 1 < slots.length ? [slots[from]!.rect, next.rect] : [next.rect, slots[from]!.rect];
+    const own = slots[from]!.rect;
+    const step = tail(own) - lead(own) + lead(other) - tail(one);
     const motion = `transform ${duration("base")}ms ${easing("emphasized")}`;
     // The dragged row steps from slot to slot with the rest; only its dimming
     // eases in.
@@ -124,8 +126,14 @@ export class Reorder {
       if (lead(slot.rect) + size(slot.rect) / 2 <= centre) index += 1;
     }
     const axis = horizontal ? "translateX" : "translateY";
+    // It steps over the rows it passes, each by that row's own size.
+    const gap = this.#step - size(dragged.rect);
+    const passed = this.#slots
+      .slice(Math.min(this.#from, index), Math.max(this.#from, index) + 1)
+      .filter((slot) => slot !== dragged)
+      .reduce((sum, slot) => sum + size(slot.rect) + gap, 0);
     dragged.element.style.transform =
-      index === this.#from ? "" : `${axis}(${(index - this.#from) * this.#step}px)`;
+      index === this.#from ? "" : `${axis}(${index > this.#from ? passed : -passed}px)`;
     this.#index = index;
     for (const [at, slot] of this.#slots.entries()) {
       if (at === this.#from) continue;

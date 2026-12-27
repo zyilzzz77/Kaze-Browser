@@ -402,6 +402,10 @@
       if (!(event instanceof CustomEvent) || typeof event.detail?.near !== "boolean") return;
       atEdge = event.detail.near;
       overCard = event.detail.over === true;
+      // Native follows the pointer everywhere; the column hears of it only by
+      // events, and a move straight onto a page's own view can leave out the
+      // one that says it left. Kept, that would hold the card out for good.
+      if (IS_WINDOWS && !atEdge && !overCard) pointerIn = false;
       if (!away) return;
       if (!IS_WINDOWS) {
         // Other platforms dispatch the edge already intent-filtered.
@@ -753,10 +757,11 @@
   .browser-sidebar[data-hidden] {
     position: absolute;
     inset-block: 8px;
-    inset-inline-start: 8px;
+    inset-inline-start: var(--hidden-page-gutter);
     z-index: 30;
 
-    /* The window's own gutter stands round the column when it is in view;
+    /* It begins where the page beneath it does, or the page would show beside
+       it. The window's own gutter stands round the column when it is in view;
        out over the page, the card keeps that room inside its edge. */
     box-sizing: content-box;
     padding-inline: 8px;

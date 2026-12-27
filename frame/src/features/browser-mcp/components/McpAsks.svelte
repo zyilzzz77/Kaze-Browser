@@ -11,7 +11,9 @@
    *  says who asks and where, quotes the request, and takes only an answer.
    *  Whatever is asked is done in the page; there is nothing here to type in,
    *  and the keyboard is never taken from where the person is typing. Files to
-   *  upload are told in Zephium's own words, with none of the agent's. While an
+   *  upload are told in Zephium's own words, with none of the agent's. No mark
+   *  stands here: an agent set up by hand names itself, and a known one's logo
+   *  would vouch for whoever took its name. While an
    *  app signs in, its code stands here alone. */
   let asks = $derived(browserMcp.asks());
   let signingIn = $derived(browserMcp.signingIn());

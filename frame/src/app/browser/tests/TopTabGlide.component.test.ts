@@ -48,7 +48,13 @@ const open = (count: number, prefix = "t"): TabView[] =>
     tabFixture({ id: `${prefix}${index}`, title: `Tab number ${index}` }),
   );
 
-function show(active: string, list: TabView[], space = "home", pinned: TabView[] = []) {
+function show(
+  active: string,
+  list: TabView[],
+  space = "home",
+  pinned: TabView[] = [],
+  members: string[] | null = null,
+) {
   const node = (tab: TabView, section: "pinned" | "today"): SidebarNodeView => ({
     id: tab.id,
     parent_id: null,
@@ -63,7 +69,7 @@ function show(active: string, list: TabView[], space = "home", pinned: TabView[]
     nodes: [...pinned.map((tab) => node(tab, "pinned")), ...list.map((tab) => node(tab, "today"))],
     tabs: [...pinned, ...list],
     active,
-    split_group: null,
+    split_group: members && { members },
   });
   flushSync();
 }
@@ -212,19 +218,49 @@ test("a tab opened or closed mid-flight lands the plate at once", async () => {
   expect(gliding()).toHaveLength(0);
 });
 
-test("a title that resizes the tabs mid-flight moves the landing with them", async () => {
+test("a title arriving mid-flight moves neither the tabs nor the landing", async () => {
   await showTopBar("t0", open(5));
   show("t3", open(5));
   const plate = hold("end");
   const before = row("t3").getBoundingClientRect();
   const title = "A title much longer than it was";
   show("t3", open(5).with(1, tabFixture({ id: "t1", title, projection_revision: revision(2) })));
-  expect(Math.abs(row("t3").getBoundingClientRect().left - before.left)).toBeGreaterThan(2);
+  expect(row("t1").textContent).toContain(title);
+  expectOver(row("t3"), before, 0.1);
   await frame();
   await frame();
   expect(plate.isConnected).toBe(true);
   expectOver(plate, row("t3"));
 });
+
+for (const count of [5, 30]) {
+  test(`the plate takes the exact shape of a split's pill, and of a tab again, among ${count}`, async () => {
+    const list = open(count);
+    const members = ["t1", "t2", "t3"];
+    await showTopBar("t0", list);
+    show("t0", list, "home", [], members);
+    await new Promise((done) => setTimeout(done, 450));
+    const pill = document.querySelector<HTMLElement>("[data-split-pill]")!;
+    if (count === 30) strip().scrollLeft = 40;
+
+    show("t2", list, "home", [], members);
+    const plate = hold("start");
+    expectOver(plate, row("t0"));
+    hold("end");
+    expectOver(plate, pill);
+    for (const animation of plate.getAnimations()) animation.finish();
+    await expect.poll(() => plates().length).toBe(0);
+
+    // Between panes the pill is the current one all along.
+    show("t3", list, "home", [], members);
+    expect(plates()).toHaveLength(0);
+    expect(pill.dataset.selected).toBe("true");
+
+    show("t4", list, "home", [], members);
+    hold("end");
+    expectOver(plates()[0]!, row("t4"));
+  });
+}
 
 test("resizing the window mid-flight lands the plate at once", async () => {
   await showTopBar("t0", open(12));

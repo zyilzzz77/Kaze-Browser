@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::pointer;
 use crate::edge_reach::at_edge;
-use zephium_core::layout::HIDDEN_CARD_INSET;
+use zephium_core::layout::hidden_card_end;
 
 struct Edge {
     window: WebviewWindow,
@@ -27,6 +27,9 @@ struct Edge {
     near: bool,
     over: bool,
     last: Option<f64>,
+    /// The chrome has been told once. It may take the pointer to be on the
+    /// column from before it was hidden, so the first reading always goes out.
+    told: bool,
 }
 
 thread_local! {
@@ -56,6 +59,7 @@ pub fn watch(window: &WebviewWindow, on: bool) {
                 near: false,
                 over: false,
                 last: None,
+                told: false,
             });
         }
     });
@@ -89,7 +93,7 @@ fn moved(_: HWND) {
                     edge.last = Some(x);
                     let card = WIDTHS
                         .with(|widths| widths.borrow().get(edge.window.label()).copied())
-                        .map_or(0.0, |width| width + 3.0 * HIDDEN_CARD_INSET);
+                        .map_or(0.0, hidden_card_end);
                     (at_edge(x, step, edge.near), x <= card)
                 }
                 None => {
@@ -97,7 +101,8 @@ fn moved(_: HWND) {
                     (false, false)
                 }
             };
-            if near != edge.near || over != edge.over {
+            if !edge.told || near != edge.near || over != edge.over {
+                edge.told = true;
                 edge.near = near;
                 edge.over = over;
                 changes.push((edge.window.clone(), near, over));

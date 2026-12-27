@@ -6,7 +6,12 @@ function plateOf(id: string | null): HTMLElement | null {
   if (!id) return null;
   const host = document.querySelector<HTMLElement>(`[data-zephium-tab-id="${CSS.escape(id)}"]`);
   if (!host) return null;
-  return host.matches("[data-plate]") ? host : host.querySelector<HTMLElement>("[data-plate]");
+  if (host.matches("[data-plate]")) return host;
+  // A pane of a split in the top bar has the plate of the pill it stands in.
+  return (
+    host.querySelector<HTMLElement>("[data-plate]") ??
+    host.closest<HTMLElement>("[data-split-pill][data-plate]")
+  );
 }
 
 /** Before the active tab changes: where its plate is drawn. */

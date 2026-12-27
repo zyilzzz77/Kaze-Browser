@@ -18,7 +18,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSPointInRect, NSRect};
 use tauri::{Manager, WebviewWindow};
-use zephium_core::layout::HIDDEN_CARD_INSET;
+use zephium_core::layout::hidden_card_end;
 
 use crate::edge_reach::at_edge;
 
@@ -104,7 +104,7 @@ impl Edge {
                 ivars.last.set(Some(x));
                 let card = WIDTHS
                     .with(|widths| widths.borrow().get(ivars.window.label()).copied())
-                    .map_or(0.0, |width| width + 3.0 * HIDDEN_CARD_INSET);
+                    .map_or(0.0, hidden_card_end);
                 (at_edge(x, step, ivars.near.get()), x <= card)
             }
             None => {

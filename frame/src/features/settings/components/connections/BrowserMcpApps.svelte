@@ -2,8 +2,8 @@
   import { onMount } from "svelte";
   import type { BrowserMcpApp } from "$shared/ipc/bindings";
   import { browserMcp } from "$domain/browser-mcp";
-  import { serviceKey, serviceMark } from "$domain/connections";
   import * as m from "$shared/i18n/messages";
+  import AgentMark from "$shared/ui/AgentMark";
   import Button from "$shared/ui/Button";
   import Fold from "$shared/ui/Fold";
   import Icon from "$shared/ui/Icon";
@@ -90,7 +90,7 @@
         {@const note = notes[app.id]}
         <li data-app={app.id}>
           <span class="tile" aria-hidden="true">
-            <Icon icon={serviceMark(serviceKey(app.id, app.name))} size={17} strokeWidth={1.5} />
+            <AgentMark name={app.id} size={20} />
           </span>
           <div class="copy">
             <h3>{app.name}</h3>
@@ -139,7 +139,9 @@
       </button>
       {#if missingOpen}<Fold>
           <ul class="names" aria-label={m.mcp_apps_missing()}>
-            {#each missing as app (app.id)}<li>{app.name}</li>{/each}
+            {#each missing as app (app.id)}<li>
+                <AgentMark name={app.id} size={14} />{app.name}
+              </li>{/each}
           </ul>
         </Fold>{/if}
     </div>
@@ -325,6 +327,12 @@
     color: var(--color-muted);
     font-size: var(--text-label);
     line-height: 1.5;
+  }
+
+  .names li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   @media (prefers-reduced-motion: reduce) {

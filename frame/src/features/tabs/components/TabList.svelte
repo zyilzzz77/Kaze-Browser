@@ -13,6 +13,7 @@
     type SidebarEntry,
   } from "../lib/sidebar-model";
   import SplitGroupRow from "./SplitGroupRow.svelte";
+  import SplitPill from "./SplitPill.svelte";
   import TabRow from "./TabRow.svelte";
   import { untrack } from "svelte";
   import { ListMotion } from "$shared/lib/list-motion";
@@ -123,6 +124,8 @@
       // anywhere in the sidebar and the tab leaves its split for there.
       // A tab that cannot be kept goes back where it was.
       if (over?.closest("[data-essentials-drop]") && !tabDrag.keepable(id)) return;
+      // Let go over its own pill, a pane's mark was not pulled out of it.
+      if (tabs.inSplit(id) && over?.closest("[data-split-pill]")) return;
       if (tabs.inSplit(id) && over?.closest("[data-essentials-drop], [data-tabs-drop]")) {
         const essential = !!over.closest("[data-essentials-drop]");
         void tabDrag.leaveSplit(id, { essential, before });
@@ -265,6 +268,21 @@
             hiddenUnits.has(unit.key) ? "hidden" : "",
           ].join(" ")}
         />
+      {:else if unit.kind === "split" && axis === "x"}
+        <SplitPill
+          motionKey={unit.key}
+          tabs={unit.tabs.map((entry) => entry.tab)}
+          activeId={shownActive}
+          class={hiddenUnits.has(unit.key) ? "hidden" : ""}
+          onSelect={select}
+          onClose={tabs.close}
+          onUnsplit={tabs.unsplit}
+          onContextMenu={handleContextMenu}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+        />
       {:else if unit.kind === "split"}
         <SplitGroupRow
           motionKey={unit.key}
@@ -387,27 +405,21 @@
     min-width: 0;
   }
 
+  /* The width is a tab's own and never its title's. The strip is as wide as
+     its tabs, so with only a flex basis it would shrink to their words, and a
+     title, a badge or the pointer on one tab would resize them all. */
   .tab-list-horizontal > :global(li) {
-    flex: 0 1 172px;
+    flex: 0 1 auto;
+    width: 172px;
     min-width: 92px;
     max-width: 188px;
   }
 
-  /* A split group is a single compact object: two or three fixed-width
-     cells, each wide enough for its favicon and trailing split/close slot. */
+  /* A split is one small tab as wide as its marks, which no title changes. */
   .tab-list-horizontal > :global(li.split-group) {
     flex: 0 0 auto;
-  }
-
-  .tab-list-horizontal > :global(li.split-group[data-split-count="2"]) {
-    width: 112px;
-    min-width: 112px;
-    max-width: 112px;
-  }
-
-  .tab-list-horizontal > :global(li.split-group[data-split-count="3"]) {
-    width: 168px;
-    min-width: 168px;
-    max-width: 168px;
+    width: auto;
+    min-width: 0;
+    max-width: none;
   }
 </style>
