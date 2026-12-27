@@ -548,6 +548,24 @@ export const fields = {
     description: m.pref_privacy_blocking_help,
     initial: true,
   },
+  "blocker.lists.regional": {
+    section: "privacy",
+    label: m.filter_lists_regional,
+    description: m.filter_lists_regional_help,
+    initial: true,
+  },
+  "blocker.lists.cookies": {
+    section: "privacy",
+    label: m.filter_lists_cookies,
+    description: m.filter_lists_cookies_help,
+    initial: true,
+  },
+  "blocker.lists.annoyances": {
+    section: "privacy",
+    label: m.filter_lists_annoyances,
+    description: m.filter_lists_annoyances_help,
+    initial: true,
+  },
   "privacy.camera": {
     preview: true,
     section: "privacy",

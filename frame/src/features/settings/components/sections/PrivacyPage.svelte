@@ -4,6 +4,7 @@
   import WindowsPrivacy from "../WindowsPrivacy.svelte";
   import { showPreviews } from "../../lib/settings-model";
   import PreviewNotice from "../PreviewNotice.svelte";
+  import FilterLists from "../FilterLists.svelte";
   import ProtectionControls from "../ProtectionControls.svelte";
   import SettingsGroup from "$shared/ui/SettingsGroup";
   import PreviewSelect from "../PreviewSelect.svelte";
@@ -16,6 +17,7 @@
 </script>
 
 <ProtectionControls />
+<FilterLists />
 {#if IS_WINDOWS}<WindowsPrivacy />{/if}
 <PasskeysGroup />
 <SettingsGroup title={m.site_settings_title()} description={m.site_settings_help()}>
