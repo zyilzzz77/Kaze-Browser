@@ -406,7 +406,11 @@
     "input",
     (e) => {
       if (!filling && e.target instanceof HTMLInputElement && document.activeElement === e.target) {
-        emitFocus(e.target);
+        // Only typing narrows the list. A page that sets a value and says so
+        // itself could move other rows under the pointer; the field is still
+        // looked at, for a password it now holds.
+        if (e.isTrusted) emitFocus(e.target);
+        else classifyInput(e.target);
       }
     },
     true,

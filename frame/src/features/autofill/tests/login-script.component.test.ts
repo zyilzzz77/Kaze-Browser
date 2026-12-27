@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { userEvent } from "vitest/browser";
 import { installPageScript, type PageScript, type Told } from "./script-source";
 
 let api: PageScript;
@@ -271,4 +272,15 @@ test("the page is watched only while a password waits to be sent", async () => {
   window.dispatchEvent(new PageTransitionEvent("pagehide"));
   expect(told("login_submit")).toMatchObject([{ password: "last" }]);
   expect(watching.size).toBe(0);
+});
+
+test("a page cannot narrow the list of accounts by itself", async () => {
+  show(`<form><input id="u" type="email" name="email"><input id="p" type="password"></form>`);
+  at("#u").focus();
+  told("focus");
+  at("#u").value = "kim";
+  at("#u").dispatchEvent(new Event("input", { bubbles: true }));
+  expect(told("focus")).toEqual([]);
+  await userEvent.type(at("#u"), "m");
+  expect(told("focus").at(-1)).toMatchObject({ query: "kimm" });
 });

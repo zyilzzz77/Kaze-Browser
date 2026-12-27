@@ -540,7 +540,7 @@ fn shown_since(
     kind: &str,
     at: [f64; 4],
     now: Instant,
-) -> Instant {
+) -> (Instant, [f64; 4]) {
     state
         .focus
         .as_ref()
@@ -555,7 +555,9 @@ fn shown_since(
                     .zip(at)
                     .all(|(was, is)| (was - is).abs() <= 2.0)
         })
-        .map_or(now, |was| was.shown_at)
+        // The place it was first seen in stays the measure, or a field moved
+        // little by little would never have moved.
+        .map_or((now, at), |was| (was.shown_at, was.at))
 }
 
 /// Whether the list has been in sight long enough to be meant.
@@ -1032,7 +1034,7 @@ fn handle_focus(
     {
         let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
         let at = [rect.x, rect.y, rect.width, rect.height];
-        let shown_at = shown_since(&state, tab_id, &field_id, &category, at, Instant::now());
+        let (shown_at, at) = shown_since(&state, tab_id, &field_id, &category, at, Instant::now());
         state.focus = Some(ActiveFocusState {
             generation,
             shown_at,
@@ -2755,7 +2757,7 @@ mod tests {
         // place or tab, to which a page may move the focus, starts a new one.
         let later = start + Duration::from_secs(2);
         let since = |state: &RuntimeState, tab, field, kind, at| {
-            shown_since(state, tab, field, kind, at, later)
+            shown_since(state, tab, field, kind, at, later).0
         };
         assert_eq!(since(&state, tab, "f1", "form", at), start);
         assert_eq!(since(&state, tab, "f2", "form", at), later);
@@ -2763,6 +2765,20 @@ mod tests {
         assert_eq!(since(&state, ItemId::generate(), "f1", "form", at), later);
         let moved = [at[0], at[1] + 40.0, at[2], at[3]];
         assert_eq!(since(&state, tab, "f1", "form", moved), later);
+        // Nor does a page get there in steps too small to count.
+        let mut crept = at;
+        for step in 1..=4 {
+            crept[1] += 1.5;
+            let (shown_at, kept) = shown_since(&state, tab, "f1", "form", crept, later);
+            assert_eq!(
+                shown_at,
+                if step == 1 { start } else { later },
+                "step {step}"
+            );
+            if step == 1 {
+                state.focus.as_mut().unwrap().at = kept;
+            }
+        }
         mark_blurred(&mut state, start);
         assert_eq!(since(&state, tab, "f1", "form", at), later);
     }
