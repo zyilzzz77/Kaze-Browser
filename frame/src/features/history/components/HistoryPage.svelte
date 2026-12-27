@@ -13,12 +13,13 @@
   import { tabs } from "$domain/tabs";
   import * as m from "$shared/i18n/messages";
   import { historySession } from "../lib/history-session.svelte";
-  import HistoryList from "./HistoryList.svelte";
+  import ClearHistory, { type Clearing } from "./ClearHistory.svelte";
+  import HistoryList, { type OpenWhere } from "./HistoryList.svelte";
 
   let profile = $derived(tabs.profile()?.id ?? "unbound");
   let session = $state.raw(untrack(() => historySession(profile, "page")));
   let query = $state("");
-  let armed = $state(false);
+  let clearing = $state<Clearing | null>(null);
 
   // Only the owning profile decides which session this is. Starting one reads
   // its own state, so a tracked body would restart the session on every change
@@ -27,49 +28,34 @@
     const owner = profile;
     return untrack(() => {
       const current = historySession(owner, "page");
-      armed = false;
+      clearing = null;
       session = current;
       void current.start(query);
       return () => current.stop();
     });
   });
 
-  const ranges = [
+  const ranges: { value: HistoryRange; label: string }[] = [
     { value: "everything", label: m.history_range_all() },
     { value: "hour", label: m.history_range_hour() },
     { value: "day", label: m.history_range_day() },
     { value: "week", label: m.history_range_week() },
   ];
-  let confirmLabel = $derived(
-    {
-      everything: m.history_clear_confirm_all(),
-      hour: m.history_clear_confirm_hour(),
-      day: m.history_clear_confirm_day(),
-      week: m.history_clear_confirm_week(),
-    }[session.range],
-  );
 
   // Navigating in place returns from this page natively, so the row lands in
-  // the tab the reader was already looking at.
-  const open = (url: string, newTab: boolean) => commands.browserOpenUrl(url, newTab);
+  // the tab the reader was already looking at. One opened behind leaves it.
+  const open = (url: string, where: OpenWhere) =>
+    where === "behind"
+      ? commands.browserOpenUrlBehind(url)
+      : commands.browserOpenUrl(url, where === "tab");
 
-  // Clearing cannot be undone, so the button states what it is about to remove
-  // and only acts on a second, deliberate press.
-  function clear() {
-    if (!armed) {
-      armed = true;
-      return;
-    }
-    armed = false;
-    void session.clear();
+  // Clearing cannot be undone, so it is asked for in a dialog that says what
+  // goes. It starts from the stretch of time the list shows.
+  function confirm(asked: Clearing) {
+    clearing = null;
+    void (asked.kind === "time" ? session.clear(asked.range) : session.forgetSite(asked.site));
   }
 </script>
-
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === "Escape") armed = false;
-  }}
-/>
 
 <section class="library-shell">
   <header class="internal-toolbar">
@@ -85,7 +71,7 @@
       <div class="bar">
         <SearchField
           label={m.history_search()}
-          placeholder={m.history_search()}
+          placeholder={m.history_search_long()}
           size="chrome"
           value={query}
           oninput={(value) => {
@@ -98,18 +84,13 @@
           labelHidden
           options={ranges}
           value={session.range}
-          onchange={(value) => {
-            armed = false;
-            session.scope(value as HistoryRange);
-          }}
+          onchange={(value) => session.scope(value as HistoryRange)}
         />
         <Button
-          variant={armed ? "danger" : "secondary"}
-          disabled={session.busy || session.empty}
-          onblur={() => (armed = false)}
-          onclick={clear}
+          disabled={session.busy}
+          onclick={() => (clearing = { kind: "time", range: session.range })}
         >
-          {armed ? confirmLabel : m.history_clear()}
+          {m.history_clear_open()}
         </Button>
       </div>
     </div>
@@ -133,10 +114,16 @@
         </EmptyState>
       </div>
     {:else}
-      <HistoryList {session} onopen={(url, newTab) => void open(url, newTab)} />
+      <HistoryList
+        {session}
+        onopen={(url, where) => void open(url, where)}
+        onforgetsite={(site) => (clearing = { kind: "site", site })}
+      />
     {/if}
   </div>
 </section>
+
+<ClearHistory {clearing} {ranges} onconfirm={confirm} onclose={() => (clearing = null)} />
 
 <style>
   /* The reading column, published for the list as well: the controls and the

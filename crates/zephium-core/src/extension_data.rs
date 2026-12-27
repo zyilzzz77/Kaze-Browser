@@ -79,11 +79,39 @@ pub enum HistoryRequest {
     RemoveUrl {
         url: String,
     },
+    /// One visit, by its row. Extensions have no such request; the history
+    /// page does.
+    RemoveVisit {
+        id: i64,
+    },
+    /// Every visit to one site, as [`history_site`] names it. Also only the
+    /// history page's.
+    RemoveSite {
+        site: String,
+    },
     RemoveRange {
         start: i64,
         end: i64,
     },
     RemoveAll,
+}
+
+/// The site a visit is listed under: its host, without a leading `www.`, and
+/// its port unless that is the usual one.
+pub fn history_site(url: &url::Url) -> Option<String> {
+    let host = url.host_str()?;
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    })
+}
+
+/// Whether `site` is a name [`history_site`] gives.
+pub fn is_history_site(site: &str) -> bool {
+    site.len() <= 260
+        && url::Url::parse(&format!("http://{site}/"))
+            .is_ok_and(|url| history_site(&url).as_deref() == Some(site))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +164,8 @@ impl ExtensionDataCall {
                 }
                 HistoryRequest::RemoveRange { start, end } => start <= end,
                 HistoryRequest::MostVisited { .. } | HistoryRequest::RemoveAll => true,
+                HistoryRequest::RemoveVisit { id } => *id > 0,
+                HistoryRequest::RemoveSite { site } => is_history_site(site),
             },
             Self::Bookmarks(request) => match request {
                 BookmarkRequest::Entries { ids } => {

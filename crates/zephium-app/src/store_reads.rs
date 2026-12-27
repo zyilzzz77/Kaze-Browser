@@ -1284,6 +1284,36 @@ fn run_with(
                         None => StoreReadResult::HistorySurfaceFailed { token, profile },
                     }
                 }
+                call @ (zephium_ipc::HistoryCall::ForgetVisit { .. }
+                | zephium_ipc::HistoryCall::ForgetSite { .. }) => {
+                    let request = match call {
+                        zephium_ipc::HistoryCall::ForgetVisit { id } => {
+                            id.parse().ok().map(|id| HistoryRequest::RemoveVisit { id })
+                        }
+                        zephium_ipc::HistoryCall::ForgetSite { site } => {
+                            Some(HistoryRequest::RemoveSite { site })
+                        }
+                        _ => None,
+                    };
+                    match request.map(|request| store.extension_history(profile, request)) {
+                        Some(HistoryReply::Removed { visits, urls, all }) => {
+                            if queue.interest(profile).history && (all || !urls.is_empty()) {
+                                change = Some((
+                                    profile,
+                                    ExtensionDataChange::VisitsRemoved { urls, all },
+                                ));
+                            }
+                            StoreReadResult::HistorySurface {
+                                token,
+                                profile,
+                                visits: Vec::new(),
+                                next: None,
+                                removed: Some(visits),
+                            }
+                        }
+                        _ => StoreReadResult::HistorySurfaceFailed { token, profile },
+                    }
+                }
                 call @ (zephium_ipc::HistoryCall::Clear { .. }
                 | zephium_ipc::HistoryCall::ClearSince { .. }) => {
                     let since = match call {

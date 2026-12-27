@@ -864,6 +864,14 @@ pub enum HistoryCall {
     Forget {
         urls: Vec<String>,
     },
+    /// One visit, by the id its row has.
+    ForgetVisit {
+        id: String,
+    },
+    /// Every visit to one site, named by its host as the list shows it.
+    ForgetSite {
+        site: String,
+    },
     Clear {
         range: HistoryRange,
     },
@@ -936,6 +944,10 @@ impl HistoryCall {
                             })
                     })
             }
+            Self::ForgetVisit { id } => id
+                .parse::<i64>()
+                .is_ok_and(|row| row > 0 && row.to_string() == *id),
+            Self::ForgetSite { site } => zephium_core::extension_data::is_history_site(site),
             Self::Clear { .. } | Self::ClosedTabs => true,
             Self::ClearSince { since } => *since > 0,
             Self::ReopenClosed { id } => zephium_core::ids::ClosedSessionId::parse(id)
@@ -2209,6 +2221,36 @@ mod history_bounds_tests {
             "{prefix}{}",
             "x".repeat(MAX_HISTORY_URL_BYTES - prefix.len())
         );
+        for (id, valid) in [
+            ("7", true),
+            ("0", false),
+            ("-7", false),
+            ("07", false),
+            ("", false),
+        ] {
+            assert_eq!(
+                HistoryCall::ForgetVisit { id: id.into() }.validate(),
+                valid,
+                "{id}"
+            );
+        }
+        for (site, valid) in [
+            ("example.com", true),
+            ("localhost:3000", true),
+            ("[::1]:8080", true),
+            ("www.example.com", false),
+            ("example.com/a", false),
+            ("https://example.com", false),
+            ("Example.com", false),
+            ("user@example.com", false),
+            ("", false),
+        ] {
+            assert_eq!(
+                HistoryCall::ForgetSite { site: site.into() }.validate(),
+                valid,
+                "{site}"
+            );
+        }
         let forget = |url| HistoryCall::Forget { urls: vec![url] };
         assert!(forget(at_bound.clone()).validate());
         assert!(HistoryCall::Forget {

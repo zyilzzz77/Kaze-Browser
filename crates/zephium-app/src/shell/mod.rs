@@ -1456,6 +1456,9 @@ impl Shell {
             Command::OpenUrl { input, new_tab } => {
                 let _ = self.operation_open_url(input, new_tab);
             }
+            Command::OpenUrlBehind(input) => {
+                let _ = self.operation_open_url_background(input);
+            }
             Command::OpenExternal(urls) => self.open_external(urls),
             Command::MiniAttached { window, size } => self.mini_attached(window, size),
             Command::MiniResized { window, size } => self.mini_resized(window, size),

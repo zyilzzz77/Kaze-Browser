@@ -8,7 +8,7 @@
   import * as m from "$shared/i18n/messages";
   import { historySession } from "../lib/history-session.svelte";
   import ClosedTabs from "./ClosedTabs.svelte";
-  import HistoryList from "./HistoryList.svelte";
+  import HistoryList, { type OpenWhere } from "./HistoryList.svelte";
 
   let {
     profile,
@@ -41,7 +41,10 @@
     });
   });
 
-  const open = (url: string, newTab: boolean) => commands.browserOpenUrl(url, newTab);
+  const open = (url: string, where: OpenWhere) =>
+    where === "behind"
+      ? commands.browserOpenUrlBehind(url)
+      : commands.browserOpenUrl(url, where === "tab");
 </script>
 
 {#if !query.trim()}
@@ -62,5 +65,5 @@
     {#snippet icon()}<Icon icon={Clock01Icon} size={22} />{/snippet}
   </EmptyState>
 {:else}
-  <HistoryList {session} density="panel" onopen={(url, newTab) => void open(url, newTab)} />
+  <HistoryList {session} density="panel" onopen={(url, where) => void open(url, where)} />
 {/if}

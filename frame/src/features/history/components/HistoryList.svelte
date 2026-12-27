@@ -1,5 +1,10 @@
+<script lang="ts" module>
+  /** Where a visit opens: the tab in front, a new one, or one behind it. */
+  export type OpenWhere = "here" | "tab" | "behind";
+</script>
+
 <script lang="ts">
-  import { Delete02Icon, Globe02Icon } from "@hugeicons/core-free-icons";
+  import { Cancel01Icon, Delete02Icon, Globe02Icon } from "@hugeicons/core-free-icons";
   import FavIcon from "$shared/ui/FavIcon";
   import IconButton from "$shared/ui/IconButton";
   import { favicons } from "$domain/favicons";
@@ -14,11 +19,17 @@
     session,
     density = "page",
     onopen,
+    onforgetsite,
   }: {
     session: HistorySession;
     density?: "page" | "panel";
-    onopen: (url: string, newTab: boolean) => void;
+    onopen: (url: string, where: OpenWhere) => void;
+    /** Asks before every visit to a site goes. Without it a row offers none. */
+    onforgetsite?: (site: string) => void;
   } = $props();
+
+  const where = (event: MouseEvent | KeyboardEvent): OpenWhere =>
+    event.metaKey || event.ctrlKey ? "tab" : "here";
 
   const heights = $derived(density === "page" ? { day: 38, visit: 44 } : { day: 32, visit: 34 });
 
@@ -111,10 +122,10 @@
     if (!row || row.kind !== "visit") return;
     if (event.key === "Enter") {
       event.preventDefault();
-      onopen(row.visit.url, event.metaKey || event.ctrlKey);
+      onopen(row.visit.url, where(event));
     } else if (event.key === "Backspace" || event.key === "Delete") {
       event.preventDefault();
-      void session.forget([row.visit.url]);
+      void session.forgetVisit(row.visit.id);
     }
   }
 </script>
@@ -166,7 +177,14 @@
         aria-selected={selected === row.id}
         tabindex="-1"
         onpointermove={() => (selected = row.id)}
-        onclick={(event) => onopen(row.visit.url, event.metaKey || event.ctrlKey)}
+        onclick={(event) => onopen(row.visit.url, where(event))}
+        onmousedown={(event) => {
+          // Else the middle button starts to scroll.
+          if (event.button === 1) event.preventDefault();
+        }}
+        onauxclick={(event) => {
+          if (event.button === 1) onopen(row.visit.url, "behind");
+        }}
         onkeydown={(event) => {
           if (
             !event.defaultPrevented &&
@@ -175,10 +193,11 @@
             event.key === " "
           ) {
             event.preventDefault();
-            onopen(row.visit.url, false);
+            onopen(row.visit.url, "here");
           }
         }}
       >
+        <time datetime={at.toISOString()}>{timeLabel(at)}</time>
         <FavIcon
           image={site?.image ?? null}
           tone={site?.tone}
@@ -192,16 +211,27 @@
             </mark>{row.visit.title.slice(range[1])}{:else}{row.visit.title}{/if}
         </span>
         <span class="host">{hostOf(row.visit.url)}</span>
-        <time datetime={at.toISOString()}>{timeLabel(at)}</time>
         <span class="forget">
+          {#if onforgetsite}
+            <IconButton
+              icon={Delete02Icon}
+              label={m.history_forget_site({ site: hostOf(row.visit.url) })}
+              size={14}
+              buttonSize={22}
+              onclick={(event) => {
+                event.stopPropagation();
+                onforgetsite(hostOf(row.visit.url));
+              }}
+            />
+          {/if}
           <IconButton
-            icon={Delete02Icon}
+            icon={Cancel01Icon}
             label={m.history_forget()}
             size={14}
             buttonSize={22}
             onclick={(event) => {
               event.stopPropagation();
-              void session.forget([row.visit.url]);
+              void session.forgetVisit(row.visit.id);
             }}
           />
         </span>
@@ -267,14 +297,14 @@
     color: var(--color-muted);
   }
 
-  /* A table, not a row of floated parts: the host, the time and the delete
-     button each hold a column of their own, so every title truncates at the
-     same x and the three trailing columns line up down the page. As flex
+  /* A table, not a row of floated parts: the time, the host and the buttons
+     each hold a column of their own, so every title starts and truncates at
+     the same x and the columns line up down the page. As flex
      siblings the host slid left and right with its own length and a long
      title ran into it. */
   .visit {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) auto 62px 22px;
+    grid-template-columns: 58px 16px minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 10px;
     padding: 0 10px;
@@ -295,6 +325,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
     font-size: var(--text-body);
+    font-weight: 500;
     color: var(--color-text);
   }
 
@@ -302,7 +333,7 @@
   mark {
     background: none;
     color: var(--color-text);
-    font-weight: 550;
+    font-weight: 650;
   }
 
   .host {
@@ -316,7 +347,7 @@
   }
 
   time {
-    text-align: end;
+    white-space: nowrap;
     font-size: var(--text-label);
     font-variant-numeric: tabular-nums;
     color: var(--color-muted);
@@ -325,6 +356,8 @@
   /* Its column is always there, so revealing it never shifts the row under
      the pointer. */
   .forget {
+    display: flex;
+    gap: 2px;
     visibility: hidden;
   }
 
@@ -363,7 +396,7 @@
   }
 
   .scroller[data-density="panel"] .visit {
-    grid-template-columns: 16px minmax(0, 1fr) 22px;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
   }
 
   .scroller[data-density="panel"] .title {

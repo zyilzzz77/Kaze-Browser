@@ -111,7 +111,7 @@ test("a listing begun before Forget cannot bring deleted visits back", async () 
   native.call
     .mockResolvedValueOnce({ kind: "removed", count: 1 })
     .mockResolvedValueOnce({ kind: "page", visits: [kept], next: "2" });
-  await session.forget([visit.url]);
+  await session.forgetSite("example.com");
   resolve({ kind: "page", visits: [visit], next: null });
   await listing;
   expect(session.visits).toEqual([kept]);
@@ -120,12 +120,37 @@ test("a listing begun before Forget cannot bring deleted visits back", async () 
   session.stop();
 });
 
+test("one visit leaves its row's neighbours where they are", async () => {
+  const visit = (id: string): HistoryVisitView => ({
+    id,
+    url: "https://example.com/",
+    title: "Example",
+    visited_at: id,
+    icon: null,
+  });
+  native.call.mockResolvedValueOnce({ kind: "page", visits: [visit("3"), visit("2")], next: "2" });
+  const session = new HistorySession("profile");
+  await session.start();
+  native.call.mockResolvedValueOnce({ kind: "removed", count: 1 });
+  await session.forgetVisit("3");
+  // The list is not read again, which would take the reader back to its top.
+  expect(native.call).toHaveBeenCalledTimes(2);
+  expect(session.visits.map(({ id }) => id)).toEqual(["2"]);
+  // Only when nothing is left of what was read is there more to fetch.
+  native.call
+    .mockResolvedValueOnce({ kind: "removed", count: 1 })
+    .mockResolvedValueOnce({ kind: "page", visits: [visit("1")], next: null });
+  await session.forgetVisit("2");
+  expect(session.visits.map(({ id }) => id)).toEqual(["1"]);
+  session.stop();
+});
+
 test("stopping the session while Forget is pending does not start another listing", async () => {
   native.call.mockResolvedValueOnce({ kind: "page", visits: [], next: null });
   const session = new HistorySession("profile");
   await session.start();
   native.call.mockReturnValueOnce(new Promise(() => {}));
-  const forgetting = session.forget(["https://example.com/"]);
+  const forgetting = session.forgetVisit("1");
   session.stop();
   await forgetting;
   expect(native.call).toHaveBeenCalledTimes(2);
@@ -140,7 +165,7 @@ test.each(["forget", "clear"] as const)(
     native.call.mockResolvedValueOnce({ kind: "page", visits: [], next: null });
     await session.start();
     native.call.mockReturnValueOnce(new Promise(() => {}));
-    const pending = kind === "forget" ? session.forget(["https://example.com/"]) : session.clear();
+    const pending = kind === "forget" ? session.forgetVisit("1") : session.clear("everything");
     expect(session.busy).toBe(true);
     session.stop();
     await pending;
@@ -153,7 +178,7 @@ test.each(["forget", "clear"] as const)(
     native.call
       .mockResolvedValueOnce({ kind: "removed", count: 1 })
       .mockResolvedValueOnce({ kind: "page", visits: [], next: null });
-    await session.clear();
+    await session.clear("everything");
     expect(native.call.mock.calls.slice(previousCalls).map(([, call]) => call.kind)).toEqual([
       "clear",
       "page",

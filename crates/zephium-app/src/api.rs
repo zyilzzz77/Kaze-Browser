@@ -958,6 +958,9 @@ pub enum Command {
         input: String,
         new_tab: bool,
     },
+    /// Opens an address in a new tab behind what the window shows, which
+    /// stays: a middle click on a row of the history page.
+    OpenUrlBehind(String),
     /// Finds text in the page in front; `None` ends the search.
     Find(Option<zephium_core::ports::engine::FindRequest>),
     /// Addresses handed over by another application, already admitted by

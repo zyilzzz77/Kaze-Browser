@@ -2549,6 +2549,8 @@ fn actor(
                     request,
                     HistoryRequest::RemoveUrl { .. }
                         | HistoryRequest::RemoveRange { .. }
+                        | HistoryRequest::RemoveVisit { .. }
+                        | HistoryRequest::RemoveSite { .. }
                         | HistoryRequest::RemoveAll
                 );
                 let durable = !removes

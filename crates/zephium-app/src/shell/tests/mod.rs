@@ -1966,7 +1966,16 @@ impl Store for FakeStore {
         request: zephium_core::extension_data::HistoryRequest,
     ) -> zephium_core::extension_data::HistoryReply {
         use zephium_core::extension_data::{HistoryEntry, HistoryReply, HistoryRequest};
-        let visits = self.recorded_visits.lock().unwrap();
+        let mut visits = self.recorded_visits.lock().unwrap();
+        if let HistoryRequest::RemoveVisit { id } = request {
+            let before = visits.len();
+            visits.retain(|visit| visit.id != id);
+            return HistoryReply::Removed {
+                visits: u32::try_from(before - visits.len()).unwrap_or(u32::MAX),
+                urls: Vec::new(),
+                all: false,
+            };
+        }
         let entry = |url: &str| {
             let of: Vec<_> = visits.iter().filter(|visit| visit.url == url).collect();
             of.first().map(|first| HistoryEntry {

@@ -654,6 +654,8 @@ export const commands = {
 	 *  surfaces have no tab id to navigate, and must not be given one.
 	 */
 	browserOpenUrl: (url: string, newTab: boolean) => __TAURI_INVOKE<OperationAdmission>("browser_open_url", { url, newTab }),
+	/**  Opens an address in a tab behind what the window shows. */
+	browserOpenUrlBehind: (url: string) => __TAURI_INVOKE<OperationAdmission>("browser_open_url_behind", { url }),
 	keymapEntries: () => __TAURI_INVOKE<KeymapEntry[]>("keymap_entries"),
 	/**
 	 *  Binds `id` to `accelerator`, or unbinds it when null. A conflict is
@@ -2571,7 +2573,11 @@ export type HistoryCall =
  *  How far back the list reaches. The same scope Clear operates on,
  *  so clearing removes exactly what the reader is looking at.
  */
-range: HistoryRange; before: string | null; limit: number } | { kind: "forget"; urls: string[] } | { kind: "clear"; range: HistoryRange } |
+range: HistoryRange; before: string | null; limit: number } | { kind: "forget"; urls: string[] } |
+/**  One visit, by the id its row has. */
+{ kind: "forget_visit"; id: string } |
+/**  Every visit to one site, named by its host as the list shows it. */
+{ kind: "forget_site"; site: string } | { kind: "clear"; range: HistoryRange } |
 /**  The tabs most recently closed in this profile, newest first. */
 { kind: "closed_tabs" } |
 /**  Reopens one of them, named by the id `ClosedTabs` gave. */
@@ -3804,9 +3810,7 @@ export type PasswordTransferProblem =
 /**  Not a password export this browser can read. */
 "unknown_format" |
 /**  The vault, the file or the dialog could not be used. */
-"failed" |
-/**  The list had only just come up. It stays, and nothing is said. */
-"too_soon";
+"failed";
 
 export type PeekChanged = PeekView | null;
 
@@ -8924,9 +8928,7 @@ export type WorkServerOutcomeV1 = "ready" |
 /**  It did not answer in time. */
 "timeout" |
 /**  It answered outside the protocol or closed. */
-"failed" |
-/**  The list had only just come up. It stays, and nothing is said. */
-"too_soon";
+"failed";
 
 export type WorkServerRowV1 = {
 	server: WorkServerV1,

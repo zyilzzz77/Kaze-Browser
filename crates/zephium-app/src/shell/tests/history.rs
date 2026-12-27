@@ -173,6 +173,51 @@ fn forgetting_an_address_reports_what_it_removed() {
 }
 
 #[test]
+fn forgetting_one_visit_leaves_the_others_to_its_address() {
+    let store = Arc::new(FakeStore::default());
+    let (mut shell, screen, queue) = browsed(store.clone());
+    visit(&mut shell, &screen, "twice.example");
+    visit(&mut shell, &screen, "between.example");
+    visit(&mut shell, &screen, "twice.example");
+    let profile = shell.windows.focused().unwrap().profile;
+    let newest = store.history_page(profile, "", None, None, 1).remove(0);
+
+    let answer = dispatch(
+        &mut shell,
+        profile,
+        HistoryCall::ForgetVisit {
+            id: newest.id.to_string(),
+        },
+    );
+    drain_reads(&mut shell, store.clone(), queue);
+
+    assert!(matches!(
+        taken(&answer),
+        HistoryResponse::Removed { count: 1 }
+    ));
+    let left = store.history_page(profile, "twice", None, None, 50);
+    assert_eq!(left.len(), 1);
+    assert_ne!(left[0].id, newest.id);
+}
+
+#[test]
+fn a_row_opened_behind_leaves_the_history_page_where_it_is() {
+    let (mut shell, _engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let front = active_id(&screen);
+    shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::History)));
+    let before = last(&screen).tabs.len();
+    let opened = shell.handle_operation(Command::OpenUrlBehind("https://behind.example/".into()));
+    assert_ne!(opened.outcome, OperationOutcome::Rejected);
+    assert_eq!(
+        shell.active_browser_page(),
+        Some(crate::BrowserPage::History)
+    );
+    assert_eq!(active_id(&screen), front);
+    assert_eq!(last(&screen).tabs.len(), before + 1);
+}
+
+#[test]
 fn clearing_everything_empties_the_list() {
     let store = Arc::new(FakeStore::default());
     let (mut shell, screen, queue) = browsed(store.clone());

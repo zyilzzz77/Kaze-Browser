@@ -106,7 +106,11 @@ impl Shell {
         let token = self.history.next_token;
         let forget_native_state = matches!(
             &call,
-            HistoryCall::Forget { .. } | HistoryCall::Clear { .. } | HistoryCall::ClearSince { .. }
+            HistoryCall::Forget { .. }
+                | HistoryCall::ForgetVisit { .. }
+                | HistoryCall::ForgetSite { .. }
+                | HistoryCall::Clear { .. }
+                | HistoryCall::ClearSince { .. }
         );
         if !reads.request_history_call(token, storage_profile, call) {
             done.finish(HistoryResponse::Error {

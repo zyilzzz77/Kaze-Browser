@@ -11,6 +11,7 @@ import HistoryPage from "./PageHost.svelte";
 const native = vi.hoisted(() => ({
   history: vi.fn(),
   open: vi.fn(async () => ({ accepted: true, operation_id: null })),
+  behind: vi.fn(async () => ({ accepted: true, operation_id: null })),
   setProfile: vi.fn<(id: string) => void>(),
 }));
 
@@ -19,6 +20,7 @@ vi.mock("$shared/ipc/bindings", async () => {
   return mockBindings({
     historyCall: native.history as never,
     browserOpenUrl: native.open as never,
+    browserOpenUrlBehind: native.behind as never,
   });
 });
 
@@ -62,12 +64,17 @@ function visit(title: string, agoSeconds: number, host = "example.com"): History
 function serve(all: HistoryVisitView[]) {
   let removed: string[] = [];
   native.history.mockImplementation(async (_profile: string, call: HistoryCall) => {
-    if (call.kind === "forget") {
-      removed = [...removed, ...call.urls];
-      return { kind: "removed", count: call.urls.length } satisfies HistoryResponse;
+    if (call.kind === "forget_visit" || call.kind === "forget_site") {
+      const gone = all.filter((entry) =>
+        call.kind === "forget_visit"
+          ? entry.id === call.id
+          : new URL(entry.url).host.replace(/^www\./u, "") === call.site,
+      );
+      removed = [...removed, ...gone.map((entry) => entry.id)];
+      return { kind: "removed", count: gone.length } satisfies HistoryResponse;
     }
     if (call.kind === "clear") {
-      removed = all.map((entry) => entry.url);
+      removed = all.map((entry) => entry.id);
       return { kind: "removed", count: all.length } satisfies HistoryResponse;
     }
     if (call.kind !== "page") return { kind: "error", error: "invalid" } satisfies HistoryResponse;
@@ -77,7 +84,7 @@ function serve(all: HistoryVisitView[]) {
     ];
     const floor = window === null ? 0 : Math.floor(Date.now() / 1000) - window;
     const matching = all
-      .filter((entry) => !removed.includes(entry.url))
+      .filter((entry) => !removed.includes(entry.id))
       .filter((entry) => Number(entry.visited_at) >= floor)
       .filter((entry) => !needle || entry.title.toLowerCase().includes(needle))
       .filter((entry) => !call.before || Number(entry.id) < Number(call.before));
@@ -153,19 +160,23 @@ test("keeps the visible search applied when switching profiles", async () => {
   expect(page.getByText("Release Notes").elements()).toHaveLength(0);
 });
 
-test("requires a new clear confirmation when switching profiles", async () => {
+const asked = () => page.getByRole("dialog");
+const clears = () =>
+  native.history.mock.calls
+    .map(([, call]) => call as HistoryCall)
+    .filter((c) => c.kind === "clear");
+
+test("switching profiles takes back a clear that was not confirmed", async () => {
   serve([visit("Rust Book", 60)]);
   render(HistoryPage);
   await expect.element(page.getByText("Rust Book")).toBeVisible();
-  await page.getByRole("button", { name: "Clear" }).click();
-  await expect.element(page.getByRole("button", { name: "Clear all history?" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear history…" }).click();
+  await expect.element(asked()).toBeVisible();
 
   native.setProfile("other-profile");
 
-  await expect.element(page.getByRole("button", { name: "Clear", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await expect.element(page.getByRole("button", { name: "Clear all history?" })).toBeVisible();
-  expect(native.history.mock.calls.some(([, call]) => call.kind === "clear")).toBe(false);
+  await expect.element(asked()).not.toBeInTheDocument();
+  expect(clears()).toEqual([]);
 });
 
 test("a forgotten address leaves and does not come back with the next page", async () => {
@@ -180,33 +191,92 @@ test("a forgotten address leaves and does not come back with the next page", asy
   await expect.element(page.getByText("Keepsake")).toBeVisible();
 });
 
-test("clearing asks before it removes anything", async () => {
+test("one visit goes and the others to its address stay", async () => {
+  const first = visit("Twice", 60);
+  const again = { ...visit("Twice", 7200), url: first.url };
+  serve([first, again]);
+  render(HistoryPage);
+  await vi.waitFor(() => expect(page.getByText("Twice").elements()).toHaveLength(2));
+
+  await page.getByText("Twice").first().hover();
+  await page.getByRole("button", { name: "Remove from history" }).first().click();
+
+  await vi.waitFor(() => expect(page.getByText("Twice").elements()).toHaveLength(1));
+  expect(native.history).toHaveBeenLastCalledWith("profile", {
+    kind: "forget_visit",
+    id: first.id,
+  });
+});
+
+test("a whole site goes only once it is confirmed", async () => {
+  serve([
+    visit("One", 60, "www.gone.example"),
+    visit("Two", 120, "gone.example"),
+    visit("Other", 180, "kept.example"),
+  ]);
+  render(HistoryPage);
+  await expect.element(page.getByText("One", { exact: true })).toBeVisible();
+  await page.getByText("One", { exact: true }).hover();
+  const remove = page.getByRole("button", { name: "Remove everything from gone.example" });
+  await remove.first().click();
+  await expect.element(asked()).toBeVisible();
+  await expect.element(page.getByText("Two", { exact: true })).toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(asked()).not.toBeInTheDocument();
+  expect(page.getByText("Two", { exact: true }).elements()).toHaveLength(1);
+
+  await page.getByText("One", { exact: true }).hover();
+  await remove.first().click();
+  await asked().getByRole("button", { name: "Clear", exact: true }).click();
+  await vi.waitFor(() => expect(page.getByText("Two", { exact: true }).elements()).toHaveLength(0));
+  await expect.element(page.getByText("Other", { exact: true })).toBeVisible();
+  expect(native.open).not.toHaveBeenCalled();
+});
+
+test("clearing asks for how long back before it removes anything", async () => {
   serve([visit("Rust Book", 60), visit("Release Notes", 120)]);
   render(HistoryPage);
   await expect.element(page.getByText("Rust Book")).toBeVisible();
 
-  // One press states what it is about to do; it must not have done it yet.
-  await page.getByRole("button", { name: "Clear" }).click();
-  await expect.element(page.getByRole("button", { name: "Clear all history?" })).toBeVisible();
-  expect(native.history.mock.calls.some((call) => call[1].kind === "clear")).toBe(false);
-  await expect.element(page.getByText("Rust Book")).toBeVisible();
-
-  await page.getByRole("button", { name: "Clear all history?" }).click();
-
-  await expect.element(page.getByText("Your browsing history belongs here")).toBeVisible();
-});
-
-test("an armed clear stands down when the reader presses Escape", async () => {
-  serve([visit("Rust Book", 60)]);
-  render(HistoryPage);
-  await expect.element(page.getByText("Rust Book")).toBeVisible();
-  await page.getByRole("button", { name: "Clear" }).click();
-  await expect.element(page.getByRole("button", { name: "Clear all history?" })).toBeVisible();
+  const open = page.getByRole("button", { name: "Clear history…" });
+  await open.click();
+  for (const name of ["All history", "Last hour", "Last 24 hours", "Last 7 days"])
+    await expect.element(asked().getByRole("radio", { name })).toBeVisible();
+  await expect.element(asked().getByRole("radio", { name: "All history" })).toBeChecked();
+  expect(clears()).toEqual([]);
 
   await userEvent.keyboard("{Escape}");
+  await expect.element(asked()).not.toBeInTheDocument();
+  await expect.element(open).toHaveFocus();
+  expect(clears()).toEqual([]);
 
-  await expect.element(page.getByRole("button", { name: "Clear" })).toBeVisible();
-  expect(native.history.mock.calls.some((call) => call[1].kind === "clear")).toBe(false);
+  await open.click();
+  await asked().getByRole("radio", { name: "Last hour" }).click();
+  await asked().getByRole("button", { name: "Clear", exact: true }).click();
+  await expect.element(page.getByText("Your browsing history belongs here")).toBeVisible();
+  expect(clears()).toEqual([{ kind: "clear", range: "hour" }]);
+});
+
+test("a middle click opens the page behind and leaves the history", async () => {
+  const only = visit("Rust Book", 60);
+  serve([only]);
+  render(HistoryPage);
+  await page.getByText("Rust Book").click({ button: "middle" });
+  expect(native.behind).toHaveBeenCalledExactlyOnceWith(only.url);
+  expect(native.open).not.toHaveBeenCalled();
+});
+
+test("the row's buttons appear without moving anything", async () => {
+  await page.viewport(1100, 720);
+  serve([visit("Rust Book", 60), visit("Release Notes", 120)]);
+  render(HistoryPage);
+  const title = page.getByText("Rust Book");
+  await expect.element(title).toBeVisible();
+  const at = () => JSON.stringify(title.element().getBoundingClientRect());
+  const still = at();
+  await title.hover();
+  await expect.element(page.getByRole("button", { name: "Remove from history" })).toBeVisible();
+  expect(at()).toBe(still);
 });
 
 test("the range the reader picks narrows the list and scopes the clear", async () => {
@@ -226,9 +296,10 @@ test("the range the reader picks narrows the list and scopes the clear", async (
   await vi.waitFor(() => expect(page.getByText("Last week").elements()).toHaveLength(0));
   await expect.element(page.getByText("Just now")).toBeVisible();
 
-  // Clear removes exactly the scope being shown, never more.
-  await page.getByRole("button", { name: "Clear" }).click();
-  await page.getByRole("button", { name: "Clear the last hour?" }).click();
+  // Clearing starts from the scope being shown.
+  await page.getByRole("button", { name: "Clear history…" }).click();
+  await expect.element(asked().getByRole("radio", { name: "Last hour" })).toBeChecked();
+  await asked().getByRole("button", { name: "Clear", exact: true }).click();
   await vi.waitFor(() =>
     expect(
       native.history.mock.calls.some(
@@ -379,7 +450,7 @@ test("history navigation leaves composing keys to the input method", async () =>
       expect(target.dispatchEvent(event)).toBe(true);
     }
   }
-  expect(native.history.mock.calls.some((call) => call[1].kind === "forget")).toBe(false);
+  expect(native.history.mock.calls.some((call) => call[1].kind === "forget_visit")).toBe(false);
   expect(native.open).not.toHaveBeenCalled();
 
   await userEvent.keyboard("{Enter}");
@@ -419,7 +490,7 @@ test.each(["{Enter}", " "])("Remove handles %s without opening the selected visi
   await expect.element(remove).toHaveFocus();
   await userEvent.keyboard(key);
   await expect.element(page.getByText("Forgettable")).not.toBeInTheDocument();
-  expect(native.history).toHaveBeenCalledWith("profile", { kind: "forget", urls: [only.url] });
+  expect(native.history).toHaveBeenCalledWith("profile", { kind: "forget_visit", id: only.id });
   expect(native.open).not.toHaveBeenCalled();
 });
 

@@ -2245,6 +2245,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             updates::update_highlights,
             updates::open_software_update,
             browser_open_url,
+            browser_open_url_behind,
             keymap::keymap_entries,
             keymap::keymap_bind,
             keymap::keymap_reset,
@@ -5308,6 +5309,23 @@ fn browser_open_url(
     )
 }
 
+/// Opens an address in a tab behind what the window shows.
+#[tauri::command]
+#[specta::specta]
+fn browser_open_url_behind(
+    caller: WebviewWindow,
+    shell: State<'_, Handle>,
+    url: String,
+) -> zephium_ipc::OperationAdmission {
+    if !authorize(&caller, CallerPolicy::Main, "browser_open_url_behind")
+        || !bounded(&url, MAX_NAVIGATION_INPUT_BYTES)
+        || !zephium_core::navigation::is_allowed_str(&url)
+    {
+        return rejected_operation();
+    }
+    dispatch_operation(caller.app_handle(), &shell, Command::OpenUrlBehind(url))
+}
+
 #[tauri::command]
 #[specta::specta]
 async fn download_call(
@@ -7387,12 +7405,12 @@ fn build_tools_menu(
     let tasks = item("tool.tasks")?;
     let activity = item("tool.time")?;
     let first = PredefinedMenuItem::separator(handle)?;
-    let history = item("tool.history")?;
+    let history = item("browser.history")?;
     let downloads = item("tool.downloads")?;
     let bookmarks = item("tool.bookmarks")?;
     let second = PredefinedMenuItem::separator(handle)?;
-    // The panel is the quick way in; the full destination is its own entry, the
-    // same shape as Show All History.
+    // The panel is the quick way in; the full destination is its own entry.
+    // History alone opens in full: it is looked through, not glanced at.
     let all_tasks = item("browser.tasks")?;
     let all_notes = item("browser.notes")?;
     let settings = item("browser.settings")?;
@@ -7426,7 +7444,7 @@ fn build_profile_menu(
     let notes = item("tool.notes")?;
     let tasks = item("tool.tasks")?;
     let time = item("tool.time")?;
-    let history = item("tool.history")?;
+    let history = item("browser.history")?;
     let downloads = item("tool.downloads")?;
     let bookmarks = item("tool.bookmarks")?;
     let extensions = MenuItemBuilder::with_id("extensions.manage", menu_text::label("Extensions…"))

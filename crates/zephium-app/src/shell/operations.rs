@@ -83,6 +83,7 @@ impl Shell {
                 menu,
             } => self.operation_invoke_extension_action(runtime, revision, anchor, menu),
             Command::OpenUrl { input, new_tab } => self.operation_open_url(input, new_tab),
+            Command::OpenUrlBehind(input) => self.operation_open_url_background(input),
             Command::Mini { window, action } => self.mini_action(window, action),
             Command::SetAppSetting { key, value } => self.operation_set_app_setting(key, value),
             #[cfg(feature = "work-planning")]

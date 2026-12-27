@@ -369,7 +369,7 @@ pub const REGISTRY: &[CommandSpec] = &[
     command(
         "browser.history",
         "Show All History",
-        split("CmdOrCtrl+Shift+Y", "Ctrl+Shift+H"),
+        split("CmdOrCtrl+Shift+Y", "Ctrl+H"),
         Group::History,
     ),
     command(
@@ -471,7 +471,7 @@ pub const REGISTRY: &[CommandSpec] = &[
     command(
         "tool.history",
         "History",
-        split("CmdOrCtrl+Y", "Ctrl+H"),
+        split("CmdOrCtrl+Y", "Ctrl+Shift+H"),
         Group::Window,
     ),
     command(
@@ -953,14 +953,15 @@ mod tests {
 
     #[test]
     fn history_follows_each_platform_convention() {
-        // The platform's history key opens the quick panel; the full page is
-        // the same key with Shift.
+        // Ctrl+H is the whole history in every browser on Windows; the quick
+        // panel is the same key with Shift. macOS keeps the panel on Command+Y
+        // and the page with Shift.
         let history = get("tool.history").expect("history panel command");
         assert_eq!(history.keys.on(Platform::Mac), Some("CmdOrCtrl+Y"));
-        assert_eq!(history.keys.on(Platform::Other), Some("Ctrl+H"));
+        assert_eq!(history.keys.on(Platform::Other), Some("Ctrl+Shift+H"));
         let page = get("browser.history").expect("history page command");
         assert_eq!(page.keys.on(Platform::Mac), Some("CmdOrCtrl+Shift+Y"));
-        assert_eq!(page.keys.on(Platform::Other), Some("Ctrl+Shift+H"));
+        assert_eq!(page.keys.on(Platform::Other), Some("Ctrl+H"));
     }
 
     #[test]
@@ -1032,7 +1033,8 @@ mod tests {
             ("Ctrl+PageUp", "tab.previous"),
             ("Ctrl+PageDown", "tab.next"),
             ("Ctrl+Shift+Delete", "settings.clearData"),
-            ("Ctrl+H", "tool.history"),
+            ("Ctrl+H", "browser.history"),
+            ("Ctrl+Shift+H", "tool.history"),
             ("Ctrl+J", "tool.downloads"),
         ] {
             assert_eq!(keys.get(text).copied(), Some(id), "{text}");

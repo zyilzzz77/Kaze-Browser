@@ -39,7 +39,7 @@ export class HistorySession {
 
   visits = $state.raw<HistoryVisitView[]>([]);
   query = $state("");
-  /** How far back the list reaches, and what Clear removes. */
+  /** How far back the list reaches. */
   range = $state<HistoryRange>("everything");
   loading = $state(false);
   busy = $state(false);
@@ -138,35 +138,41 @@ export class HistorySession {
     this.visits = more ? [...this.visits, ...response.visits] : response.visits;
   }
 
-  /** Removes every visit to each address, and the rows showing them. */
-  async forget(urls: readonly string[]) {
-    if (!urls.length || this.busy) return;
+  /** Removes one visit. Its row goes where it stands: reading the list again
+   *  would take the reader back to its top. */
+  forgetVisit(id: string) {
+    return this.remove({ kind: "forget_visit", id }, () => {
+      this.visits = this.visits.filter((visit) => visit.id !== id);
+      if (!this.visits.length && !this.exhausted) return this.reload();
+      return undefined;
+    });
+  }
+
+  /** Removes every visit to a site, named as `hostOf` names it. */
+  forgetSite(site: string) {
+    return this.remove({ kind: "forget_site", site }, () => this.reload());
+  }
+
+  /** Removes the visits of a stretch of time up to now. */
+  clear(range: HistoryRange) {
+    return this.remove({ kind: "clear", range }, () => {
+      this.cursor = null;
+      return this.reload();
+    });
+  }
+
+  private async remove(call: HistoryCall, removed: () => unknown) {
+    if (this.busy) return;
+    // A page still on its way would bring back what goes now.
     this.listing += 1;
     this.loading = false;
     this.busy = true;
     const lifetime = this.lifetime;
-    const response = await this.call({ kind: "forget", urls: [...urls] });
+    const response = await this.call(call);
     if (lifetime.signal.aborted) return;
     this.busy = false;
     if (response?.kind === "removed") {
-      this.visits = this.visits.filter((visit) => !urls.includes(visit.url));
-      await this.reload();
-      return;
-    }
-    this.error = response?.kind === "error" ? response.error : "unavailable";
-  }
-
-  /** Removes exactly what the list is showing. */
-  async clear() {
-    if (this.busy) return;
-    this.busy = true;
-    const lifetime = this.lifetime;
-    const response = await this.call({ kind: "clear", range: this.range });
-    if (lifetime.signal.aborted) return;
-    this.busy = false;
-    if (response?.kind === "removed") {
-      this.cursor = null;
-      await this.reload();
+      await removed();
       return;
     }
     this.error = response?.kind === "error" ? response.error : "unavailable";

@@ -101,6 +101,8 @@ impl Shell {
             ExtensionDataWork::History(
                 HistoryRequest::RemoveUrl { .. }
                     | HistoryRequest::RemoveRange { .. }
+                    | HistoryRequest::RemoveVisit { .. }
+                    | HistoryRequest::RemoveSite { .. }
                     | HistoryRequest::RemoveAll
             )
         );

@@ -1030,6 +1030,8 @@ impl Hub {
             request,
             HistoryRequest::RemoveUrl { .. }
                 | HistoryRequest::RemoveRange { .. }
+                | HistoryRequest::RemoveVisit { .. }
+                | HistoryRequest::RemoveSite { .. }
                 | HistoryRequest::RemoveAll
         );
         if removes {
@@ -1168,6 +1170,65 @@ fn extension_history(
                 visits: u32::try_from(visits).unwrap_or(u32::MAX),
                 urls: if visits > 0 { vec![url] } else { Vec::new() },
                 all: false,
+            })
+        }
+        HistoryRequest::RemoveVisit { id } => {
+            let tx = conn.transaction()?;
+            let url: Option<String> = tx
+                .query_row("SELECT url FROM history WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            let visits = tx.execute("DELETE FROM history WHERE id = ?1", [id])?;
+            let mut urls = Vec::new();
+            if let Some(url) = url {
+                let visited: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM history WHERE url = ?1)",
+                    [&url],
+                    |row| row.get(0),
+                )?;
+                if !visited {
+                    urls.push(url);
+                }
+            }
+            forget_page_icons(&tx, &urls)?;
+            tx.commit()?;
+            Ok(HistoryReply::Removed {
+                visits: u32::try_from(visits).unwrap_or(u32::MAX),
+                urls,
+                all: false,
+            })
+        }
+        HistoryRequest::RemoveSite { site } => {
+            let tx = conn.transaction()?;
+            let mut urls = Vec::new();
+            {
+                let mut listed = tx.prepare_cached("SELECT DISTINCT url FROM history")?;
+                let mut rows = listed.query([])?;
+                while let Some(row) = rows.next()? {
+                    let url: String = row.get(0)?;
+                    let named = url::Url::parse(&url)
+                        .ok()
+                        .and_then(|url| zephium_core::extension_data::history_site(&url));
+                    if named.as_deref() == Some(site.as_str()) {
+                        urls.push(url);
+                    }
+                }
+            }
+            let mut visits = 0;
+            {
+                let mut delete = tx.prepare_cached("DELETE FROM history WHERE url = ?1")?;
+                for url in &urls {
+                    visits += delete.execute([url])?;
+                }
+            }
+            forget_page_icons(&tx, &urls)?;
+            tx.commit()?;
+            let all = urls.len() > MAX_REMOVED_URLS;
+            Ok(HistoryReply::Removed {
+                visits: u32::try_from(visits).unwrap_or(u32::MAX),
+                urls: if all { Vec::new() } else { urls },
+                all,
             })
         }
         HistoryRequest::RemoveRange { start, end } => {
@@ -1385,6 +1446,62 @@ mod extension_tests {
                 },
             ])
         );
+    }
+
+    #[test]
+    fn one_visit_goes_alone_and_its_address_only_with_the_last() {
+        let now = now_secs();
+        let mut conn = connection(&[
+            ("https://a.example/", "A", now - 20),
+            ("https://a.example/", "A", now - 10),
+            ("https://b.example/", "B", now - 5),
+        ]);
+        let mut remove =
+            |id| extension_history(&mut conn, HistoryRequest::RemoveVisit { id }).unwrap();
+        let removed = |visits, urls: &[&str]| HistoryReply::Removed {
+            visits,
+            urls: urls.iter().map(|url| (*url).to_owned()).collect(),
+            all: false,
+        };
+        assert_eq!(remove(2), removed(1, &[]));
+        assert_eq!(remove(1), removed(1, &["https://a.example/"]));
+        assert_eq!(remove(1), removed(0, &[]));
+        let left: Vec<String> = conn
+            .prepare("SELECT url FROM history")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(left, ["https://b.example/"]);
+    }
+
+    #[test]
+    fn a_site_goes_whole_and_takes_no_other_with_it() {
+        let now = now_secs();
+        let mut conn = connection(&[
+            ("https://www.a.example/1", "A", now - 9),
+            ("http://a.example/2?q=b.example", "A", now - 8),
+            ("https://a.example/2", "A", now - 7),
+            ("https://sub.a.example/", "Sub", now - 6),
+            ("https://a.example:8443/", "Port", now - 5),
+            ("https://nota.example/", "Other", now - 4),
+            ("https://b.example/?next=https://a.example/", "B", now - 3),
+        ]);
+        let HistoryReply::Removed { visits, urls, all } = extension_history(
+            &mut conn,
+            HistoryRequest::RemoveSite {
+                site: "a.example".into(),
+            },
+        )
+        .unwrap() else {
+            panic!("not removed");
+        };
+        assert_eq!((visits, urls.len(), all), (3, 3, false));
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 4);
     }
 
     #[test]
