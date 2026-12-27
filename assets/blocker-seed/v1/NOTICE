@@ -10,13 +10,40 @@ Selected license: CC BY-SA 3.0 Unported (CC-BY-SA-3.0)
 License text: LICENSE-CC-BY-SA-3.0.txt
 Upstream terms: https://easylist.to/pages/licence.html
 
-uBlock filters, uBlock₀ filters – Quick fixes, uBlock filters – Link shorteners, uBlock filters – Privacy, uBlock filters – Resource abuse, uBlock filters – Unbreak, uBlock filters – Badware risks
+uBlock filters, uBlock₀ filters – Quick fixes, uBlock filters – Link shorteners, uBlock filters – Privacy, uBlock filters – Resource abuse, uBlock filters – Unbreak, uBlock filters – Badware risks, uBlock filters – Cookie Notices, uBlock filters – Other Annoyances
 Attribution: uBlock Origin's uAssets authors (https://github.com/uBlockOrigin/uAssets)
 License: GNU General Public License, version 3 (GPL-3.0-only)
 These lists are conveyed in source form, unmodified, without additional
 terms and without warranty.
 License text: LICENSE-GPL-3.0.txt
 Upstream terms: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
+
+ABPindo
+Attribution: The ABPindo authors (https://github.com/ABPindo/indonesianadblockrules/)
+Selected license: CC BY-SA 3.0 Unported (CC-BY-SA-3.0)
+License text: LICENSE-CC-BY-SA-3.0.txt
+Upstream terms: https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/LICENSE
+
+AdBlockID
+Attribution: The AdBlockID authors (https://github.com/realodix/AdBlockID)
+License: GNU General Public License, version 3 (GPL-3.0-only)
+These lists are conveyed in source form, unmodified, without additional
+terms and without warranty.
+License text: LICENSE-GPL-3.0.txt
+Upstream terms: https://github.com/realodix/AdBlockID/blob/main/LICENSE
+
+Easylist Cookie List
+Attribution: The EasyList Cookie List authors (https://easylist.to/)
+License: CC BY 3.0 Unported (CC-BY-3.0)
+License text: LICENSE-CC-BY-3.0.txt
+Upstream terms: http://creativecommons.org/licenses/by/3.0/
+
+Peter Lowe's Ad and tracking server list
+Attribution: Peter Lowe (https://pgl.yoyo.org/adservers/)
+License: McRae General Public License, version 4.r53, which forbids any use
+that makes money
+License text: LICENSE-McRae-GPL-4.r53.txt
+Upstream terms: https://pgl.yoyo.org/adservers/policy.php
 
 EasyList
 Source: https://easylist.to/easylist/easylist.txt
@@ -64,6 +91,36 @@ uBlock filters – Badware risks
 Source: https://ublockorigin.github.io/uAssets/filters/badware.min.txt
 Version: 202612261129
 Raw SHA-256: ba4dd22128a168ee3d1f9f52a2b18d79e0ebcfbeada55b6740c2c022ca398043
+
+ABPindo
+Source: https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt
+Version: 202612251254
+Raw SHA-256: bdb2615c7de08e84d546f4889cb0f05bd41c73b1f65443b3f5341e73bbdfdfad
+
+AdBlockID
+Source: https://raw.githubusercontent.com/realodix/AdBlockID/refs/heads/main/dist/adblockid.adfl.txt
+Version: 202612261920
+Raw SHA-256: 57748283fc08c616b602094d724b09dc188da43cc32c78230ee8539c49663a01
+
+Easylist Cookie List
+Source: https://secure.fanboy.co.nz/fanboy-cookiemonster.txt
+Version: 202612261000
+Raw SHA-256: e1caced2a3eb0833ce1c5393ddc62cf7a92a966b88e37497826a177f8e57c2c2
+
+uBlock filters – Cookie Notices
+Source: https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt
+Version: 202612220431
+Raw SHA-256: fe42d9f569d1ec2e405c2311239663b44911e9a7a924894b0659eec5ccb044e2
+
+Peter Lowe's Ad and tracking server list
+Source: https://pgl.yoyo.org/adservers/serverlist.php
+Version: 202612181855
+Raw SHA-256: 6392929f39263cda2dbc3ae93983194c30cafe85cc68703c24a3fbcaa6c01a67
+
+uBlock filters – Other Annoyances
+Source: https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt
+Version: 202612260557
+Raw SHA-256: 73d64945105661d40a7288fac18f543396f211b478c85fa688a67c747084d2e5
 
 The upstream authors do not endorse Zephium. Release engineering must regenerate
 and verify this record with `cargo xtask update-blocker-seed` whenever a

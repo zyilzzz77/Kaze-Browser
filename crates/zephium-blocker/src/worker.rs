@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use crate::Sha256;
 use thiserror::Error;
 use zephium_core::blocker::{
-    BlockerConfig, ContentPolicyGeneration, ContentRuleCoverage, ContentRuleDigest, ContentRules,
-    NetworkAttribution, NetworkDecision as CoreDecision, NetworkPolicyDiagnostics,
-    NetworkRequest as CoreRequest, NetworkRequestPolicy, NetworkResourceType,
+    AdditionalFilterLists, BlockerConfig, ContentPolicyGeneration, ContentRuleCoverage,
+    ContentRuleDigest, ContentRules, NetworkAttribution, NetworkDecision as CoreDecision,
+    NetworkPolicyDiagnostics, NetworkRequest as CoreRequest, NetworkRequestPolicy,
+    NetworkResourceType,
 };
 use zephium_core::ids::ProfileId;
 use zephium_core::ports::blocker::{
@@ -185,16 +186,51 @@ impl PolicyCatalog {
         }
     }
 
+    /// One list's exact text, loading the catalog for it.
+    pub fn source_text(&self, id: &str) -> Option<Arc<str>> {
+        let catalog = self.load().ok()?;
+        let source = catalog
+            .sources
+            .iter()
+            .find(|source| source.id.as_str() == id)?;
+        Some(source.contents.clone())
+    }
+
+    /// Whether loading again is cheap to stay ready for: the material itself
+    /// is not held.
+    fn reloadable(&self) -> bool {
+        matches!(
+            &*self
+                .source
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            PolicyCatalogSource::Deferred {
+                retain_success: false,
+                ..
+            }
+        )
+    }
+
     fn cache_key(
         &self,
         target: CompileTarget,
         limits: crate::CompileLimits,
+        lists: AdditionalFilterLists,
     ) -> Result<CacheKey, BlockerCompileFailure> {
         if let Some(manifest_sha256) = self.manifest_sha256 {
+            // The whole package keeps its own identity; a part of it is keyed
+            // by the package and what was left out.
+            let identity = if lists == AdditionalFilterLists::ALL {
+                manifest_sha256
+            } else {
+                let mut selected = Sha256::new();
+                selected.update(b"zephium-selected-filter-lists-v1");
+                selected.update([lists.bits()]);
+                selected.update(manifest_sha256);
+                selected.finalize()
+            };
             return Ok(CacheKey::for_authenticated_catalog(
-                target,
-                limits,
-                manifest_sha256,
+                target, limits, identity,
             ));
         }
         let source = self
@@ -204,7 +240,7 @@ impl PolicyCatalog {
         let PolicyCatalogSource::Eager(catalog) = &*source else {
             return Err(BlockerCompileFailure::Internal);
         };
-        Ok(catalog.cache_key(target, limits))
+        Ok(catalog.selecting(lists).cache_key(target, limits))
     }
 
     fn load(&self) -> Result<StaticPolicyCatalog, BlockerCompileFailure> {
@@ -280,6 +316,21 @@ impl StaticPolicyCatalog {
     /// rather than pretending an empty policy provides protection.
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    /// This catalog without the additional lists that are not in use.
+    fn selecting(&self, lists: AdditionalFilterLists) -> Self {
+        if lists == AdditionalFilterLists::ALL {
+            return self.clone();
+        }
+        Self {
+            sources: self
+                .sources
+                .iter()
+                .filter(|source| lists.includes(source.id.as_str()))
+                .cloned()
+                .collect(),
+        }
     }
 
     fn instantiate(&self) -> Vec<FilterSource> {
@@ -400,9 +451,17 @@ struct AdmissionState {
 
 struct SharedAdmission {
     state: Mutex<AdmissionState>,
+    lists: Mutex<AdditionalFilterLists>,
 }
 
 impl SharedAdmission {
+    fn lists(&self) -> AdditionalFilterLists {
+        *self
+            .lists
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn compile_active(&self, profile: ProfileId, generation: ContentPolicyGeneration) -> bool {
         self.state
             .lock()
@@ -500,6 +559,7 @@ impl WorkerBlocker {
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let admission = Arc::new(SharedAdmission {
             state: Mutex::new(AdmissionState::default()),
+            lists: Mutex::new(AdditionalFilterLists::ALL),
         });
         let worker_admission = admission.clone();
         let worker = thread::Builder::new()
@@ -752,6 +812,13 @@ impl BlockerCompiler for WorkerBlocker {
     }
     fn validate_personal_selector(&self, selector: &str) -> Option<String> {
         crate::validate_personal_selector(selector)
+    }
+    fn select_lists(&self, lists: AdditionalFilterLists) {
+        *self
+            .admission
+            .lists
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = lists;
     }
     fn compile(
         &self,
@@ -1049,6 +1116,7 @@ fn run_worker(
             WorkerCommand::PrepareCatalog(preparation) => {
                 prepared = None;
                 let mut candidate = ArtifactCache::new(preparation.catalog);
+                candidate.select(admission.lists());
                 let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     crate::priority::in_background(|| candidate.resolve(compiler, &mut persistent))
                 })) {
@@ -1170,6 +1238,8 @@ impl CachedArtifact {
 
 struct ArtifactCache {
     catalog: Option<PolicyCatalog>,
+    /// The additional lists the artifact was, or will be, compiled with.
+    lists: AdditionalFilterLists,
     artifact: Option<CachedArtifact>,
     /// A cosmetic policy delivered from the cache before its styles were
     /// built; the worker builds them once the delivery has returned.
@@ -1184,12 +1254,32 @@ impl ArtifactCache {
     fn new(catalog: PolicyCatalog) -> Self {
         Self {
             catalog: Some(catalog),
+            lists: AdditionalFilterLists::ALL,
             artifact: None,
             pending_styles: None,
             #[cfg(test)]
             compilation_attempts: 0,
             #[cfg(test)]
             persistent_hits: 0,
+        }
+    }
+
+    /// Resolves with these lists from now on. An artifact whose catalog can no
+    /// longer be read stays as it is.
+    fn select(&mut self, lists: AdditionalFilterLists) {
+        if self.lists == lists || self.catalog.is_none() {
+            return;
+        }
+        self.lists = lists;
+        self.artifact = None;
+        self.pending_styles = None;
+    }
+
+    /// Lets go of source material no longer needed. A catalog that only knows
+    /// where to read it again stays, for another selection of its lists.
+    fn release_recipe(&mut self) {
+        if !self.catalog.as_ref().is_some_and(PolicyCatalog::reloadable) {
+            self.catalog = None;
         }
     }
 
@@ -1241,7 +1331,7 @@ impl ArtifactCache {
             .as_ref()
             .is_some_and(CachedArtifact::retains_reload_recipe)
         {
-            self.catalog = None;
+            self.release_recipe();
         }
     }
 
@@ -1268,7 +1358,7 @@ impl ArtifactCache {
             return outcome;
         };
         let target = native_target();
-        let cache_key = match catalog.cache_key(target, compiler.limits()) {
+        let cache_key = match catalog.cache_key(target, compiler.limits(), self.lists) {
             Ok(cache_key) => cache_key,
             Err(failure) => {
                 let outcome = BlockerCompileOutcome::Failed(failure);
@@ -1294,7 +1384,7 @@ impl ArtifactCache {
                         self.artifact = Some(artifact);
                         self.pending_styles = cosmetics;
                         if !retain_catalog {
-                            self.catalog = None;
+                            self.release_recipe();
                         }
                         return outcome;
                     }
@@ -1314,7 +1404,7 @@ impl ArtifactCache {
             .ok_or(BlockerCompileFailure::Internal)
             .and_then(PolicyCatalog::load)
         {
-            Ok(catalog) => catalog,
+            Ok(catalog) => catalog.selecting(self.lists),
             // Source storage is independently repairable. Retain the reusable
             // loader and do not turn a transient or corrected authenticated
             // storage failure into a process-lifetime cache entry.
@@ -1352,7 +1442,7 @@ impl ArtifactCache {
                     let retain_catalog = artifact.retains_reload_recipe();
                     self.artifact = Some(artifact);
                     if !retain_catalog {
-                        self.catalog = None;
+                        self.release_recipe();
                     }
                     return BlockerCompileOutcome::Compiled(policy.rules);
                 }
@@ -1360,7 +1450,7 @@ impl ArtifactCache {
             }
         };
         self.artifact = Some(CachedArtifact::Failed(failure));
-        self.catalog = None;
+        self.release_recipe();
         BlockerCompileOutcome::Failed(failure)
     }
 }
@@ -1389,7 +1479,7 @@ fn compile_policy(
     #[cfg(feature = "runtime")]
     let compiler = compiler.with_badware_apart(badware.is_some());
     let lists = compiler
-        .compile(target, with_own_rules(catalog.instantiate(), target))
+        .compile_fitting(target, with_own_rules(catalog.instantiate(), target))
         .map_err(|error| map_compile_error(&error))?;
     let rules = adapt_rules_with(lists.clone(), badware)?;
     Ok(CompiledPolicy {
@@ -1414,6 +1504,7 @@ fn complete_job(
         BlockerCompileOutcome::Compiled(allow_all.clone())
     } else {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            artifacts.select(admission.lists());
             artifacts.resolve(compiler, persistent)
         }))
         .unwrap_or(BlockerCompileOutcome::Failed(
@@ -2047,7 +2138,7 @@ fn allow_all_digest() -> ContentRuleDigest {
     ContentRuleDigest::from_bytes(Sha256::digest(ALLOW_ALL_DIGEST_DOMAIN))
 }
 
-fn map_compile_error(error: &CompileError) -> BlockerCompileFailure {
+pub(crate) fn map_compile_error(error: &CompileError) -> BlockerCompileFailure {
     match error {
         CompileError::Cosmetics(crate::CosmeticError::ResourceLimit) => {
             BlockerCompileFailure::ResourceLimit
@@ -2722,6 +2813,7 @@ mod tests {
                 queue: Mutex::new(Some(queue)),
                 admission: Arc::new(SharedAdmission {
                     state: Mutex::new(AdmissionState::default()),
+                    lists: Mutex::new(AdditionalFilterLists::ALL),
                 }),
                 worker: Mutex::new(Some(worker)),
                 worker_done: Mutex::new(done_rx),

@@ -97,6 +97,7 @@ impl OfficialWorker {
         let initial_now = now();
         let mut store = OfficialStore::open(root, seed.identity.revision, initial_now)
             .map_err(std::io::Error::other)?;
+        store.set_bundled(seed.catalog.clone());
         let mut next = store.record.clone();
         let newer_bundle = seed.identity.revision > next.highest_revision;
         next.highest_revision = next.highest_revision.max(seed.identity.revision);
@@ -704,6 +705,7 @@ fn reschedule(next: &mut Record, fetched: &Fetched, now: u64) {
     }
     for &(index, (_, retry)) in &fetched.failed {
         let schedule = &mut next.schedule[index];
+        schedule.checked.get_or_insert(now);
         schedule.failure_streak = schedule.failure_streak.saturating_add(1).min(8);
         schedule.due = now.saturating_add(
             BACKOFF[usize::from(schedule.failure_streak.saturating_sub(1).min(3))]
@@ -743,7 +745,10 @@ async fn fetch_official_sources(
 
 /// Checks every list that is due (all of them when none is, as for a manual
 /// refresh, or with `force`). A list that is not due, or whose check fails,
-/// keeps its last verified copy; one with no such copy fails the refresh.
+/// keeps its last verified copy, or else the release's own, so one publisher
+/// out of reach never holds the other lists back. One with neither fails the
+/// refresh, and so does any failure with `force`, which replaces a damaged copy
+/// with exactly its own.
 async fn fetch_sources<F, Fut>(
     store: &OfficialStore,
     fetch: &mut F,
@@ -832,7 +837,14 @@ where
                     .push(old.expect("cached source descriptor").clone());
                 fetched.failed.push((index, failure));
             }
-            Err(failure) => return Err(failure),
+            Err(failure) if force => return Err(failure),
+            Err(failure) => match store.bundled_source(filter) {
+                Some(bundled) => {
+                    fetched.sources.push(bundled);
+                    fetched.failed.push((index, failure));
+                }
+                None => return Err(failure),
+            },
         }
     }
     match fetched.failed.first() {
@@ -1373,6 +1385,106 @@ mod tests {
             } else {
                 Ok(FilterResponse::NotModified)
             })
+        };
+        assert!(matches!(
+            runtime().block_on(fetch_sources(&store, &mut fetch, &mut cancelled, false)),
+            Err((FailureKind::Transport, None))
+        ));
+    }
+
+    /// A seed that holds every list, as the release's does.
+    fn bundled() -> zephium_blocker::PolicyCatalog {
+        use zephium_blocker::{PolicySource, SourceFormat, SourceId, StaticPolicyCatalog};
+        zephium_blocker::PolicyCatalog::deferred_reloadable([7; 32], || {
+            Ok(StaticPolicyCatalog::new(
+                OfficialFilter::ALL
+                    .into_iter()
+                    .map(|filter| {
+                        PolicySource::new(
+                            SourceId::new(filter.id()).unwrap(),
+                            SourceFormat::Standard,
+                            String::from_utf8(test_list(filter)).unwrap().into(),
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap())
+        })
+    }
+
+    #[test]
+    fn a_list_out_of_reach_falls_back_to_the_releases_own_copy() {
+        let page = b"<!doctype html><title>Service unavailable</title>".to_vec();
+        for answer in [None, Some(page), Some(Vec::from(&b"||a.invalid^\n"[..]))] {
+            // Nothing downloaded yet, as after a first start.
+            let (_dir, mut store, package) = fixture();
+            let mut next = store.record.clone();
+            next.current = None;
+            store.persist(next).unwrap();
+            store.set_bundled(bundled());
+            let (_sender, mut cancelled) = watch::channel(false);
+            let mut fetch = |filter: OfficialFilter, _: Option<FilterValidators>| {
+                std::future::ready(match (&answer, filter) {
+                    (None, OfficialFilter::EasyListCookie) => Err(FilterFetchFailure {
+                        retry_after_seconds: None,
+                    }),
+                    (Some(bytes), OfficialFilter::EasyListCookie) => Ok(FilterResponse::Modified {
+                        bytes: bytes.clone(),
+                        validators: FilterValidators::default(),
+                    }),
+                    _ => Ok(FilterResponse::Modified {
+                        bytes: test_list(filter),
+                        validators: FilterValidators::default(),
+                    }),
+                })
+            };
+            let fetched = runtime()
+                .block_on(fetch_sources(&store, &mut fetch, &mut cancelled, false))
+                .unwrap();
+            let cookie = OfficialFilter::ALL
+                .iter()
+                .position(|filter| *filter == OfficialFilter::EasyListCookie)
+                .unwrap();
+            assert_eq!(fetched.failed.len(), 1);
+            assert_eq!(fetched.failed[0].0, cookie);
+            assert_eq!(fetched.checked.len(), OfficialFilter::ALL.len() - 1);
+            assert!(same_sources(&package, &fetched.sources));
+            // The rest is staged, and that list alone is tried again soon.
+            let staged = stage(&mut store, fetched).unwrap();
+            assert_eq!(staged.sources.len(), OfficialFilter::ALL.len());
+            assert_eq!(store.record.schedule[cookie].failure_streak, 1);
+            assert!(store.record.schedule[cookie].due <= now() + BACKOFF[0]);
+            assert!(store.record.schedule[0].due > now() + DAY - 60);
+            // Never reached, it dates the package from here: no later package
+            // makes it look newer.
+            let since = store.record.schedule[cookie].checked;
+            assert!(since.is_some());
+            let mut later = store.record.clone();
+            let again = Fetched {
+                sources: package.sources.clone(),
+                checked: (0..OfficialFilter::ALL.len())
+                    .filter(|&n| n != cookie)
+                    .collect(),
+                failed: vec![(cookie, (FailureKind::Transport, None))],
+                stale: Vec::new(),
+            };
+            reschedule(&mut later, &again, now() + 5 * DAY);
+            assert_eq!(later.checked, since);
+        }
+    }
+
+    #[test]
+    fn no_list_in_reach_is_still_a_failed_refresh() {
+        let (_dir, mut store, _) = fixture();
+        let mut next = store.record.clone();
+        next.current = None;
+        store.persist(next).unwrap();
+        store.set_bundled(bundled());
+        let (_sender, mut cancelled) = watch::channel(false);
+        let mut fetch = |_, _: Option<FilterValidators>| {
+            std::future::ready(Err::<FilterResponse, _>(FilterFetchFailure {
+                retry_after_seconds: None,
+            }))
         };
         assert!(matches!(
             runtime().block_on(fetch_sources(&store, &mut fetch, &mut cancelled, false)),

@@ -20,7 +20,7 @@ for invariant in \
   'private let identifierPrefix = "app.zephium.rules.v1."' \
   'private let artifactDigestDomain = Data("zephium-webkit-content-rules".utf8)' \
   'private let artifactFormatVersion: UInt32 = 4' \
-  '"ad80267354a3439cb58e55e08af489c7adbdc0bc9b17f33ba10970ccbcfc2e14"' \
+  '"6fd1180412a7d4b62c88ed3cac3b8fc4be5173d7c5a07f318908d046a2a5c727"' \
   'guard digest == expectedReleaseArtifactDigest else' \
   'let store = WKContentRuleListStore(url: cacheURL)' \
   'store.compileContentRuleList(' \

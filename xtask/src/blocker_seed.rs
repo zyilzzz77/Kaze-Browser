@@ -36,21 +36,63 @@ struct LicenseSpec {
     sha256: &'static str,
     expression: &'static str,
     notice: &'static str,
+    legal_code: [&'static str; 2],
+}
+
+/// Who publishes a list, and where its copy names the terms it is under.
+#[derive(Debug, Eq, PartialEq)]
+struct Publisher {
     attribution: &'static str,
     /// The list header that names the upstream terms.
     terms_header: &'static str,
     terms_url: &'static str,
-    legal_code: [&'static str; 2],
 }
+
+const EASYLIST_AUTHORS: Publisher = Publisher {
+    attribution: "The EasyList authors (https://easylist.to/)",
+    terms_header: "Licence",
+    terms_url: "https://easylist.to/pages/licence.html",
+};
+
+const UASSETS_AUTHORS: Publisher = Publisher {
+    attribution: "uBlock Origin's uAssets authors (https://github.com/uBlockOrigin/uAssets)",
+    terms_header: "License",
+    terms_url: "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+};
+
+/// Offered under either the GPL or CC BY-SA 3.0.
+const ABPINDO_AUTHORS: Publisher = Publisher {
+    attribution: "The ABPindo authors (https://github.com/ABPindo/indonesianadblockrules/)",
+    terms_header: "License",
+    terms_url: "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/LICENSE",
+};
+
+const ADBLOCKID_AUTHORS: Publisher = Publisher {
+    attribution: "The AdBlockID authors (https://github.com/realodix/AdBlockID)",
+    terms_header: "License",
+    terms_url: "https://github.com/realodix/AdBlockID/blob/main/LICENSE",
+};
+
+const EASYLIST_COOKIE_AUTHORS: Publisher = Publisher {
+    attribution: "The EasyList Cookie List authors (https://easylist.to/)",
+    terms_header: "License",
+    terms_url: "http://creativecommons.org/licenses/by/3.0/",
+};
+
+/// The list names a policy for its entries and no license; its page invites
+/// others to combine it with theirs. The license is the one its author
+/// publishes beside it.
+const PETER_LOWE: Publisher = Publisher {
+    attribution: "Peter Lowe (https://pgl.yoyo.org/adservers/)",
+    terms_header: "Policy",
+    terms_url: "https://pgl.yoyo.org/adservers/policy.php",
+};
 
 const CC_BY_SA: LicenseSpec = LicenseSpec {
     file: "LICENSE-CC-BY-SA-3.0.txt",
     sha256: "3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f",
     expression: "CC-BY-SA-3.0",
     notice: "Selected license: CC BY-SA 3.0 Unported (CC-BY-SA-3.0)\n",
-    attribution: "The EasyList authors (https://easylist.to/)",
-    terms_header: "Licence",
-    terms_url: "https://easylist.to/pages/licence.html",
     legal_code: [
         "Attribution-ShareAlike 3.0 Unported",
         "CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM",
@@ -64,13 +106,33 @@ const GPL_3: LicenseSpec = LicenseSpec {
     notice: "License: GNU General Public License, version 3 (GPL-3.0-only)\n\
              These lists are conveyed in source form, unmodified, without additional\n\
              terms and without warranty.\n",
-    attribution: "uBlock Origin's uAssets authors (https://github.com/uBlockOrigin/uAssets)",
-    terms_header: "License",
-    terms_url: "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
     legal_code: ["GNU GENERAL PUBLIC LICENSE", "Version 3, 29 June 2007"],
 };
 
-const LICENSES: [&LicenseSpec; 2] = [&CC_BY_SA, &GPL_3];
+const CC_BY: LicenseSpec = LicenseSpec {
+    file: "LICENSE-CC-BY-3.0.txt",
+    sha256: "e6bc9e9c474700b708f568bac9e5a8a9bcb2b1dad53442f5ba449fcb848b8e76",
+    expression: "CC-BY-3.0",
+    notice: "License: CC BY 3.0 Unported (CC-BY-3.0)\n",
+    legal_code: [
+        "Attribution 3.0 Unported",
+        "CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM",
+    ],
+};
+
+const MCRAE: LicenseSpec = LicenseSpec {
+    file: "LICENSE-McRae-GPL-4.r53.txt",
+    sha256: "5d17375b5d6388b21e94e77ac662814169de7b7f363ae6ef1912a9d03a883cf3",
+    expression: "LicenseRef-McRae-GPL-4.r53",
+    notice: "License: McRae General Public License, version 4.r53, which forbids any use\n\
+             that makes money\n",
+    legal_code: [
+        "MCRAE GENERAL PUBLIC LICENSE (version 4.r53)",
+        "making anybody any money",
+    ],
+};
+
+const LICENSES: [&LicenseSpec; 4] = [&CC_BY_SA, &GPL_3, &CC_BY, &MCRAE];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HeaderFormat {
@@ -78,6 +140,14 @@ enum HeaderFormat {
     Adblock,
     /// Versioned by `Last modified`, with no commit.
     Dated,
+    /// The same after an `[Adblock Plus]` first line.
+    AdblockDated,
+}
+
+impl HeaderFormat {
+    const fn dated(self) -> bool {
+        !matches!(self, Self::Adblock)
+    }
 }
 
 /// One bundled list, with the same header rules and bounds the app applies to
@@ -91,16 +161,18 @@ struct SourceSpec {
     /// uBlock Origin's assembled `.min` lists carry no homepage line.
     homepage: Option<&'static str>,
     license: &'static LicenseSpec,
+    publisher: &'static Publisher,
     header: HeaderFormat,
     min_bytes: usize,
     min_rules: usize,
     follows_expires: bool,
     /// Whether the list's `Last modified` dates the seed. A list that changes
-    /// only every few months would otherwise make every seed look stale.
+    /// only every few months would otherwise make every seed look stale, and an
+    /// additional one never holds a release.
     dates_seed: bool,
 }
 
-const SOURCES: [SourceSpec; 9] = [
+const SOURCES: [SourceSpec; 15] = [
     SourceSpec {
         id: "easylist",
         target: "easylist.txt",
@@ -108,6 +180,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://easylist.to/easylist/easylist.txt",
         homepage: Some("https://easylist.to/"),
         license: &CC_BY_SA,
+        publisher: &EASYLIST_AUTHORS,
         header: HeaderFormat::Adblock,
         min_bytes: 256 * 1024,
         min_rules: 1000,
@@ -121,6 +194,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://easylist.to/easylist/easyprivacy.txt",
         homepage: Some("https://easylist.to/"),
         license: &CC_BY_SA,
+        publisher: &EASYLIST_AUTHORS,
         header: HeaderFormat::Adblock,
         min_bytes: 256 * 1024,
         min_rules: 1000,
@@ -134,6 +208,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://ublockorigin.github.io/uAssets/filters/filters.min.txt",
         homepage: None,
         license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
         header: HeaderFormat::Dated,
         min_bytes: 128 * 1024,
         min_rules: 1000,
@@ -147,6 +222,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
         homepage: Some(UASSETS),
         license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
         header: HeaderFormat::Dated,
         min_bytes: 8 * 1024,
         min_rules: 50,
@@ -160,6 +236,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://ublockorigin.github.io/uAssets/filters/ubo-link-shorteners.txt",
         homepage: Some(UASSETS),
         license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
         header: HeaderFormat::Dated,
         min_bytes: 32 * 1024,
         min_rules: 500,
@@ -173,6 +250,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://ublockorigin.github.io/uAssets/filters/privacy.min.txt",
         homepage: None,
         license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
         header: HeaderFormat::Dated,
         min_bytes: 32 * 1024,
         min_rules: 500,
@@ -186,6 +264,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt",
         homepage: Some(UASSETS),
         license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
         header: HeaderFormat::Dated,
         min_bytes: 2 * 1024,
         min_rules: 20,
@@ -199,6 +278,7 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt",
         homepage: None,
         license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
         header: HeaderFormat::Dated,
         min_bytes: 32 * 1024,
         min_rules: 500,
@@ -212,11 +292,97 @@ const SOURCES: [SourceSpec; 9] = [
         source_url: "https://ublockorigin.github.io/uAssets/filters/badware.min.txt",
         homepage: None,
         license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
         header: HeaderFormat::Dated,
         min_bytes: 32 * 1024,
         min_rules: 1000,
         follows_expires: false,
         dates_seed: true,
+    },
+    SourceSpec {
+        id: "abpindo",
+        target: "abpindo.txt",
+        title: "ABPindo",
+        source_url: "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
+        homepage: Some("https://github.com/ABPindo/indonesianadblockrules/"),
+        license: &CC_BY_SA,
+        publisher: &ABPINDO_AUTHORS,
+        header: HeaderFormat::AdblockDated,
+        min_bytes: 64 * 1024,
+        min_rules: 2000,
+        follows_expires: false,
+        dates_seed: false,
+    },
+    SourceSpec {
+        id: "adblockid",
+        target: "adblockid.txt",
+        title: "AdBlockID",
+        source_url: "https://raw.githubusercontent.com/realodix/AdBlockID/refs/heads/main/dist/adblockid.adfl.txt",
+        homepage: Some("https://github.com/realodix/AdBlockID"),
+        license: &GPL_3,
+        publisher: &ADBLOCKID_AUTHORS,
+        header: HeaderFormat::AdblockDated,
+        min_bytes: 64 * 1024,
+        min_rules: 1500,
+        follows_expires: false,
+        dates_seed: false,
+    },
+    SourceSpec {
+        id: "easylist-cookie",
+        target: "easylist-cookie.txt",
+        title: "Easylist Cookie List",
+        source_url: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+        homepage: Some("https://easylist.to/"),
+        license: &CC_BY,
+        publisher: &EASYLIST_COOKIE_AUTHORS,
+        header: HeaderFormat::AdblockDated,
+        min_bytes: 256 * 1024,
+        min_rules: 5000,
+        follows_expires: false,
+        dates_seed: false,
+    },
+    SourceSpec {
+        id: "ublock-cookies",
+        target: "ublock-cookies.txt",
+        title: "uBlock filters \u{2013} Cookie Notices",
+        source_url: "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt",
+        homepage: Some(UASSETS),
+        license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
+        header: HeaderFormat::Dated,
+        min_bytes: 64 * 1024,
+        min_rules: 1000,
+        follows_expires: false,
+        dates_seed: false,
+    },
+    SourceSpec {
+        // It has no title; the name is its page's.
+        id: "peter-lowe",
+        target: "peter-lowe.txt",
+        title: "Peter Lowe's Ad and tracking server list",
+        source_url: "https://pgl.yoyo.org/adservers/serverlist.php",
+        homepage: Some("https://pgl.yoyo.org/adservers/"),
+        license: &MCRAE,
+        publisher: &PETER_LOWE,
+        header: HeaderFormat::AdblockDated,
+        min_bytes: 16 * 1024,
+        min_rules: 1000,
+        follows_expires: false,
+        dates_seed: false,
+    },
+    SourceSpec {
+        id: "ublock-annoyances",
+        target: "ublock-annoyances.txt",
+        title: "uBlock filters \u{2013} Other Annoyances",
+        source_url: "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
+        homepage: Some(UASSETS),
+        license: &GPL_3,
+        publisher: &UASSETS_AUTHORS,
+        header: HeaderFormat::Dated,
+        min_bytes: 64 * 1024,
+        min_rules: 1000,
+        follows_expires: false,
+        dates_seed: false,
     },
 ];
 
@@ -814,7 +980,7 @@ fn validate_generation_progression(
         // published version cannot change under it.
         let dated = SOURCES
             .iter()
-            .any(|spec| spec.id == source.id && spec.header == HeaderFormat::Dated);
+            .any(|spec| spec.id == source.id && spec.header.dated());
         let seconds =
             |asset: &ReleaseSeedAsset| asset.upstream_modified.as_deref().and_then(dated_seconds);
         let later = matches!(
@@ -1038,7 +1204,7 @@ fn verify_and_inflate_sources(
 fn license_metadata(spec: &SourceSpec) -> LicenseMetadata {
     LicenseMetadata {
         license_expression: spec.license.expression.into(),
-        attribution: spec.license.attribution.into(),
+        attribution: spec.publisher.attribution.into(),
         redistribution: REDISTRIBUTION.into(),
         source_url: spec.source_url.into(),
     }
@@ -1081,7 +1247,7 @@ fn parse_source_header(raw: &[u8], spec: &SourceSpec) -> Result<SourceHeader, St
     let adblock = lines
         .next_if(|line| matches!(*line, "[Adblock Plus 1.1]" | "[Adblock Plus 2.0]"))
         .is_some();
-    if adblock != (spec.header == HeaderFormat::Adblock) {
+    if adblock == (spec.header == HeaderFormat::Dated) {
         return Err(format!("{expected_title} has an unexpected ABP header"));
     }
     let mut fields = BTreeMap::new();
@@ -1093,9 +1259,9 @@ fn parse_source_header(raw: &[u8], spec: &SourceSpec) -> Result<SourceHeader, St
             "Expires",
             "Commit",
             "Homepage",
-            spec.license.terms_header,
+            spec.publisher.terms_header,
         ] {
-            if let Some(value) = line.strip_prefix(&format!("! {name}: ")) {
+            if let Some(value) = header_field(line, name) {
                 if fields.insert(name, value).is_some() {
                     return Err(format!("{expected_title} duplicates its {name} header"));
                 }
@@ -1108,9 +1274,14 @@ fn parse_source_header(raw: &[u8], spec: &SourceSpec) -> Result<SourceHeader, St
             .copied()
             .ok_or_else(|| format!("{expected_title} has no {name} header"))
     };
-    if field("Title")? != expected_title
+    // Peter Lowe's list has no title; its homepage alone says whose it is.
+    let titled = match fields.get("Title") {
+        Some(title) => *title == expected_title,
+        None => *spec.publisher == PETER_LOWE,
+    };
+    if !titled
         || fields.get("Homepage").copied() != spec.homepage
-        || field(spec.license.terms_header)? != spec.license.terms_url
+        || field(spec.publisher.terms_header)? != spec.publisher.terms_url
     {
         return Err(format!("{expected_title} header provenance is invalid"));
     }
@@ -1130,12 +1301,16 @@ fn parse_source_header(raw: &[u8], spec: &SourceSpec) -> Result<SourceHeader, St
             }
             (version.to_owned(), Some(commit.to_owned()), None, 4 * DAY)
         }
-        HeaderFormat::Dated => {
+        HeaderFormat::Dated | HeaderFormat::AdblockDated => {
             let modified = field("Last modified")?;
             let version = dated_version(modified)
                 .ok_or_else(|| format!("{expected_title} has an invalid Last modified header"))?;
-            let expires = expires_seconds(field("Expires")?)
-                .ok_or_else(|| format!("{expected_title} has an invalid Expires header"))?;
+            let expires = match fields.get("Expires") {
+                Some(value) => expires_seconds(value)
+                    .ok_or_else(|| format!("{expected_title} has an invalid Expires header"))?,
+                None if *spec.publisher == PETER_LOWE => 4 * DAY,
+                None => return Err(format!("{expected_title} has no Expires header")),
+            };
             let ceiling = if spec.follows_expires { DAY } else { 7 * DAY };
             (
                 version,
@@ -1159,6 +1334,17 @@ fn parse_source_header(raw: &[u8], spec: &SourceSpec) -> Result<SourceHeader, St
         modified_unix,
         expiry_seconds,
     })
+}
+
+/// The value of a `! Name: value` header line, or Peter Lowe's `!Name:   value`.
+fn header_field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let value = line
+        .strip_prefix('!')?
+        .trim_start()
+        .strip_prefix(name)?
+        .strip_prefix(':')?
+        .trim();
+    (!value.is_empty()).then_some(value)
 }
 
 /// `8 hours`, `5 days` or `4 days (update frequency)` in seconds.
@@ -1194,8 +1380,24 @@ fn dated_seconds(value: &str) -> Option<i64> {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let date = value.split_once(", ").map_or(value, |(_, date)| date);
-    let [day, month, year, time, zone] =
-        <[&str; 5]>::try_from(date.split(' ').collect::<Vec<_>>()).ok()?;
+    let fields: Vec<&str> = date.split(' ').collect();
+    // `2026-12-26 10:00 UTC`, in the order of a mail header's date.
+    let iso: Vec<&str> = match fields[..] {
+        [date, time, zone] => match date.split('-').collect::<Vec<_>>()[..] {
+            [year, month, day] => {
+                let month = month.parse::<usize>().ok()?.checked_sub(1)?;
+                vec![day, MONTHS.get(month)?, year, time, zone]
+            }
+            _ => return None,
+        },
+        _ => fields,
+    };
+    let [day, month, year, time, zone] = <[&str; 5]>::try_from(iso).ok()?;
+    let zone = if matches!(zone, "UTC" | "GMT") {
+        "+0000"
+    } else {
+        zone
+    };
     let number = |text: &str, digits: std::ops::RangeInclusive<usize>| {
         (digits.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| text.parse::<i64>().ok())
@@ -1387,19 +1589,26 @@ fn build_notice(sources: &[SourceInput]) -> String {
          changes only the storage representation by applying deterministic gzip\n\
          compression; the decompressed source bytes are unchanged.\n\n",
     );
-    for license in LICENSES {
+    let mut groups: Vec<(&LicenseSpec, &Publisher)> = Vec::new();
+    for spec in sources.iter().map(|source| source.spec) {
+        let group = (spec.license, spec.publisher);
+        if !groups.iter().any(|(_, publisher)| *publisher == group.1) {
+            groups.push(group);
+        }
+    }
+    for (license, publisher) in groups {
         let titles = sources
             .iter()
-            .filter(|source| source.spec.license.expression == license.expression)
+            .filter(|source| source.spec.publisher == publisher)
             .map(|source| source.spec.title)
             .collect::<Vec<_>>();
         notice.push_str(&format!(
             "{}\nAttribution: {}\n{}License text: {}\nUpstream terms: {}\n\n",
             titles.join(", "),
-            license.attribution,
+            publisher.attribution,
             license.notice,
             license.file,
-            license.terms_url
+            publisher.terms_url
         ));
     }
     for source in sources {
@@ -1915,7 +2124,7 @@ pub(crate) fn compile_hidden(
         return Err("only the WebKit compiler prunes rules".into());
     }
     let compiled = compiler
-        .compile(native_target, sources)
+        .compile_fitting(native_target, sources)
         .map_err(|error| format!("{error:?}"))?;
     #[cfg(feature = "blocker-seed-runtime")]
     compiled
@@ -2191,7 +2400,21 @@ mod tests {
             dated_version("01 Mar 2028 00:15 +0130").as_deref(),
             Some("202802292245")
         );
-        assert_eq!(dated_version("yesterday"), None);
+        for (value, version) in [
+            ("Sat, 26 Dec 2026 19:20:58 GMT", "202612261920"),
+            ("25 Dec 2026 12:54 UTC", "202612251254"),
+            ("2026-12-26 10:00 UTC", "202612261000"),
+        ] {
+            assert_eq!(dated_version(value).as_deref(), Some(version), "{value}");
+        }
+        for value in [
+            "yesterday",
+            "%timestamp%",
+            "2026-13-26 10:00 UTC",
+            "2026-02-30 10:00 UTC",
+        ] {
+            assert_eq!(dated_version(value), None, "{value}");
+        }
         assert_eq!(dated_version("Mon, 31 Nov 2026 12:27:09 +0000"), None);
         assert_eq!(expires_seconds("8 hours"), Some(8 * HOUR));
         assert_eq!(expires_seconds("4 days (update frequency)"), Some(4 * DAY));
@@ -2203,7 +2426,7 @@ mod tests {
         let mut list = format!(
             "! Title: {}\n! Last modified: Mon, 02 Nov 2026 14:08:18 +0000\n! Expires: 8 hours\n! License: {}\n! Homepage: {}\n",
             quick_fixes.title,
-            GPL_3.terms_url,
+            UASSETS_AUTHORS.terms_url,
             quick_fixes.homepage.unwrap()
         );
         for rule in 0..600 {
@@ -2220,6 +2443,22 @@ mod tests {
         .unwrap_err()
         .contains("unexpected ABP header"));
         assert!(parse_source_header(list.as_bytes(), &SOURCES[2]).is_err());
+
+        // One without a title or a date of expiry is known by its homepage.
+        let servers = SOURCES.iter().find(|spec| spec.id == "peter-lowe").unwrap();
+        let mut list = String::from(
+            "[Adblock Plus 1.1]\n!Last modified:     Fri, 18 Dec 2026 18:55:06 GMT\n!Homepage:          https://pgl.yoyo.org/adservers/\n!Policy:            https://pgl.yoyo.org/adservers/policy.php\n",
+        );
+        for rule in 0..1200 {
+            list.push_str(&format!("||ad{rule}.invalid^\n"));
+        }
+        let header = parse_source_header(list.as_bytes(), servers).unwrap();
+        assert_eq!(header.version, "202612181855");
+        assert_eq!(header.title, servers.title);
+        let elsewhere = list.replace("yoyo.org/adservers/\n", "yoyo.org/other/\n");
+        assert!(parse_source_header(elsewhere.as_bytes(), servers).is_err());
+        let titled = list.replace("!Last", "! Title: Another list\n!Last");
+        assert!(parse_source_header(titled.as_bytes(), servers).is_err());
     }
 
     #[test]

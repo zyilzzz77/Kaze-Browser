@@ -19,6 +19,8 @@ pub use statistics::{BlockedLoadCounter, BlockerStatistics};
 
 mod cosmetics;
 pub use cosmetics::{DocumentStyleFailure, DocumentStylePlan, DocumentStyleProvider};
+mod lists;
+pub use lists::AdditionalFilterLists;
 mod sites;
 pub use sites::{
     scriptlet_program_with_pauses, BlockerSite, BlockerSitePreferences, PersonalHide,

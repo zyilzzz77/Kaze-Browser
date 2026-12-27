@@ -10,14 +10,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zephium_blocker::Sha256;
 use zephium_blocker::{PolicyCatalog, PolicySource, SourceFormat, SourceId, StaticPolicyCatalog};
-use zephium_update_transport::official_filters::{FilterValidators, OfficialFilter};
+use zephium_update_transport::official_filters::{header_field, FilterValidators, OfficialFilter};
 
 const MAX_SOURCE: u64 = 16 * 1024 * 1024;
-const MAX_STATE: u64 = 64 * 1024;
-const MAX_OBJECTS: usize = 32;
+const MAX_STATE: u64 = 256 * 1024;
+/// Three packages of every list, and what a migration kept.
+const MAX_OBJECTS: usize = 4 * OfficialFilter::ALL.len();
+/// What an additional list may grow to: its bytes, and its lines, rules or not.
+/// All six at their most leave the core lists the room they need within the
+/// compiler's limits, so one that swells is refused alone, and its last copy
+/// kept, instead of holding back every other list's update.
+const ADDITIONAL_BYTES: usize = 2 * 1024 * 1024;
+const ADDITIONAL_LINES: usize = 30_000;
+const COOKIE_LIST_BYTES: usize = 4 * 1024 * 1024;
+const COOKIE_LIST_LINES: usize = 60_000;
 const DAY: u64 = 24 * 60 * 60;
 const HOUR: u64 = 60 * 60;
-const SCHEMA: u32 = 3;
+const SCHEMA: u32 = 4;
 
 /// What a valid copy of one official list looks like, and how often to check it.
 struct Spec {
@@ -101,6 +110,36 @@ fn spec(filter: OfficialFilter) -> Spec {
             32 * 1024,
             1000,
         ),
+        OfficialFilter::AbpIndo => Spec {
+            homepage: Some("! Homepage: https://github.com/ABPindo/indonesianadblockrules/"),
+            ..adblock("! Title: ABPindo", 64 * 1024, 2000)
+        },
+        OfficialFilter::AdBlockId => Spec {
+            homepage: Some("! Homepage: https://github.com/realodix/AdBlockID"),
+            ..adblock("! Title: AdBlockID", 64 * 1024, 1500)
+        },
+        OfficialFilter::EasyListCookie => Spec {
+            homepage: Some("! Homepage: https://easylist.to/"),
+            ..adblock("! Title: Easylist Cookie List", 256 * 1024, 5000)
+        },
+        OfficialFilter::UblockCookies => uassets(
+            "! Title: uBlock filters \u{2013} Cookie Notices",
+            Some(UASSETS),
+            64 * 1024,
+            1000,
+        ),
+        // It names no title, only where it comes from.
+        OfficialFilter::PeterLowe => adblock(
+            "!Homepage:          https://pgl.yoyo.org/adservers/",
+            16 * 1024,
+            1000,
+        ),
+        OfficialFilter::UblockAnnoyances => uassets(
+            "! Title: uBlock filters \u{2013} Other Annoyances",
+            Some(UASSETS),
+            64 * 1024,
+            1000,
+        ),
     }
 }
 
@@ -122,6 +161,28 @@ const fn uassets(
         dated: true,
         halving_guard: true,
         follows_expires: false,
+    }
+}
+
+/// An additional list with an Adblock Plus first line, checked daily and
+/// versioned by its modification date.
+const fn adblock(title: &'static str, min_bytes: usize, min_rules: u64) -> Spec {
+    Spec {
+        adblock_header: true,
+        ..uassets(title, None, min_bytes, min_rules)
+    }
+}
+
+/// The most bytes and lines a copy of `filter` may have.
+const fn ceiling(filter: OfficialFilter) -> (usize, usize) {
+    match filter {
+        OfficialFilter::EasyListCookie => (COOKIE_LIST_BYTES, COOKIE_LIST_LINES),
+        OfficialFilter::AbpIndo
+        | OfficialFilter::AdBlockId
+        | OfficialFilter::UblockCookies
+        | OfficialFilter::PeterLowe
+        | OfficialFilter::UblockAnnoyances => (ADDITIONAL_BYTES, ADDITIONAL_LINES),
+        _ => (MAX_SOURCE as usize, usize::MAX),
     }
 }
 
@@ -174,7 +235,8 @@ pub(crate) struct Schedule {
     /// Checks that returned an older copy than the one kept.
     #[serde(default)]
     pub rollbacks: u32,
-    /// When this list was last checked successfully.
+    /// When this list was last checked successfully or, for one never reached,
+    /// when a kept copy first stood in for it: it grows stale from there.
     #[serde(default)]
     pub checked: Option<u64>,
     /// A rejected copy of this list that the list has not been checked past
@@ -356,19 +418,29 @@ const SCHEMA_2_LISTS: [OfficialFilter; 4] = [
     OfficialFilter::UblockQuickFixes,
 ];
 
-/// A schema-2 record, from before uBlock Origin's other lists: every list it
-/// downloaded that still verifies is kept for reuse, and every list is due now.
-/// Its packages lack five of the lists, so none is current and the bundled
-/// seed stays in use until a refresh commits. Its uBlock filters came from
-/// `filters.txt` without its includes, a smaller list than `filters.min.txt`,
-/// so that copy is never reused. A list's rejected copy stays rejected until
-/// that list is checked past it.
+/// The lists a schema-3 record's schedule is in: those before the additional
+/// ones, which every later schema appends.
+const SCHEMA_3_LISTS: usize = 9;
+
+/// A record from before some of the lists: every list it downloaded that still
+/// verifies is kept for reuse, and every list is due now. Its packages lack the
+/// newer lists, so none is current and the bundled seed stays in use until a
+/// refresh commits. Schema 2's uBlock filters came from `filters.txt` without
+/// its includes, a smaller list than `filters.min.txt`, so that copy is never
+/// reused. A list's rejected copy stays rejected until that list is checked
+/// past it.
 fn migrate_lists(old: Record, now: u64, intact: impl Fn(&Source) -> bool) -> Record {
     let mut record = Record::fresh(old.highest_revision, now);
     record.jitter = old.jitter;
     record.attempted = old.attempted;
     record.verification = old.verification;
-    for (filter, schedule) in SCHEMA_2_LISTS.iter().zip(&old.schedule) {
+    let partial_filters = old.schema == 2;
+    let lists: &[OfficialFilter] = if partial_filters {
+        &SCHEMA_2_LISTS
+    } else {
+        &OfficialFilter::ALL[..SCHEMA_3_LISTS]
+    };
+    for (filter, schedule) in lists.iter().zip(&old.schedule) {
         if let Some(index) = OfficialFilter::ALL.iter().position(|known| known == filter) {
             record.schedule[index].rejected = schedule.rejected;
         }
@@ -379,7 +451,8 @@ fn migrate_lists(old: Record, now: u64, intact: impl Fn(&Source) -> bool) -> Rec
         .flat_map(|package| package.sources)
         .chain(old.retained)
     {
-        if filter_for(&source.id).is_some_and(|filter| filter != OfficialFilter::UblockFilters)
+        if filter_for(&source.id)
+            .is_some_and(|filter| !(partial_filters && filter == OfficialFilter::UblockFilters))
             && !record.retained.iter().any(|kept| kept.id == source.id)
             && intact(&source)
         {
@@ -431,6 +504,8 @@ pub(crate) struct OfficialStore {
     pub record: Record,
     sealed: bool,
     needs_checkpoint: bool,
+    /// The release's own lists, for one that cannot be downloaded yet.
+    bundled: Option<PolicyCatalog>,
 }
 
 impl OfficialStore {
@@ -441,7 +516,7 @@ impl OfficialStore {
         let decode = |path: &Path| -> Result<(Record, bool), StoreError> {
             let bytes = read_bounded_regular(path, MAX_STATE)?;
             let (record, migrated) = match serde_json::from_slice::<Record>(&bytes) {
-                Ok(record) if record.schema == 2 => (
+                Ok(record) if matches!(record.schema, 2 | 3) => (
                     migrate_lists(record, now, |source| source_intact(&root, source)),
                     true,
                 ),
@@ -476,6 +551,7 @@ impl OfficialStore {
             record,
             sealed: false,
             needs_checkpoint,
+            bundled: None,
         };
         store.collect()?;
         Ok(store)
@@ -526,6 +602,18 @@ impl OfficialStore {
             .sources
             .iter()
             .all(|source| source_intact(&self.root, source))
+    }
+
+    pub fn set_bundled(&mut self, bundled: PolicyCatalog) {
+        self.bundled = Some(bundled);
+    }
+
+    /// The release's copy of one list, admitted as a download of it would be.
+    /// It carries no validators, so the next check asks for the whole list.
+    pub fn bundled_source(&self, filter: OfficialFilter) -> Option<Source> {
+        let text = self.bundled.as_ref()?.source_text(filter.id())?;
+        self.put_source(filter, text.as_bytes(), FilterValidators::default(), None)
+            .ok()
     }
 
     pub fn cached_bytes(&self, source: &Source) -> Result<Vec<u8>, StoreError> {
@@ -794,8 +882,10 @@ fn valid_source(source: &Source) -> bool {
 /// The list's version, rule count and check interval.
 fn validate_source(filter: OfficialFilter, text: &str) -> Result<(String, u64, u64), StoreError> {
     let spec = spec(filter);
+    let (max_bytes, max_lines) = ceiling(filter);
     if text.len() < spec.min_bytes
-        || text.len() as u64 > MAX_SOURCE
+        || text.len() > max_bytes
+        || text.lines().count() > max_lines
         || (spec.adblock_header
             && !matches!(
                 text.lines().next(),
@@ -809,12 +899,12 @@ fn validate_source(filter: OfficialFilter, text: &str) -> Result<(String, u64, u
     if !head.contains(&spec.title) || spec.homepage.is_some_and(|line| !head.contains(&line)) {
         return Err(StoreError::InvalidPackage);
     }
-    let field = |name: &str| head.iter().find_map(|line| line.strip_prefix(name));
+    let field = |name: &str| head.iter().find_map(|line| header_field(line, name));
     let version = if spec.dated {
-        field("! Last modified: ")
+        field("Last modified")
             .and_then(zephium_update_transport::official_filters::version_from_date)
     } else {
-        field("! Version: ")
+        field("Version")
             .filter(|s| s.len() == 12 && s.bytes().all(|b| b.is_ascii_digit()))
             .map(str::to_owned)
     }
@@ -827,7 +917,7 @@ fn validate_source(filter: OfficialFilter, text: &str) -> Result<(String, u64, u
         return Err(StoreError::InvalidPackage);
     }
     let interval = if spec.follows_expires {
-        field("! Expires: ")
+        field("Expires")
             .and_then(expires_seconds)
             .unwrap_or(6 * HOUR)
             .clamp(4 * HOUR, DAY)
@@ -872,7 +962,10 @@ pub(super) fn test_list(filter: OfficialFilter) -> Vec<u8> {
     let spec = spec(filter);
     let mut text = String::new();
     if spec.adblock_header {
-        text.push_str("[Adblock Plus 2.0]\n! Version: 202609300001\n");
+        text.push_str("[Adblock Plus 2.0]\n");
+    }
+    if !spec.dated {
+        text.push_str("! Version: 202609300001\n");
     } else {
         text.push_str("! Last modified: Wed, 30 Sep 2026 00:01:00 +0000\n! Expires: 8 hours\n");
     }
@@ -1339,6 +1432,111 @@ mod tests {
         for (filter, schedule) in OfficialFilter::ALL.iter().zip(&store.record.schedule) {
             let expected = (*filter == OfficialFilter::UblockFilters).then_some([9u8; 32]);
             assert_eq!(schedule.rejected, expected, "{}", filter.id());
+        }
+    }
+
+    #[test]
+    fn a_record_from_before_the_additional_lists_keeps_every_list_it_has() {
+        let directory = root();
+        let path = directory.path().join("official");
+        let store = OfficialStore::open(path.clone(), 100, 1000).unwrap();
+        let sources = test_sources(&store, &FilterValidators::default());
+        drop(store);
+        let state = serde_json::json!({
+            "schema": 3,
+            "highest_revision": 102,
+            "jitter": 60,
+            "due": 5000,
+            "attempted": 950,
+            "checked": 950,
+            "failure_streak": 0,
+            "verification": 3,
+            "current": {
+                "identity": {
+                    "revision": 102,
+                    "manifest_sha256": vec![7u8; 32],
+                    "created_unix": 900,
+                    "expires_unix": 900 + 7 * DAY,
+                    "source_count": SCHEMA_3_LISTS,
+                    "source_bytes": 1,
+                },
+                "sources": &sources[..SCHEMA_3_LISTS],
+            },
+            "previous": null,
+            "candidate": null,
+            "schedule": vec![serde_json::json!({ "due": 5000, "failure_streak": 0 }); SCHEMA_3_LISTS],
+            "retained": [],
+        });
+        atomic_write(
+            &path.join("state.json"),
+            &serde_json::to_vec(&state).unwrap(),
+        )
+        .unwrap();
+        let store = OfficialStore::open(path, 100, 1000).unwrap();
+        assert_eq!(store.record.schema, SCHEMA);
+        assert!(store.record.current.is_none());
+        assert_eq!(store.record.retained, sources[..SCHEMA_3_LISTS]);
+        assert_eq!(store.record.schedule.len(), OfficialFilter::ALL.len());
+        assert!(store.record.schedule.iter().all(|s| s.due == 1000));
+        assert!(store.record.prior(OfficialFilter::UblockFilters).is_some());
+        assert!(store.record.prior(OfficialFilter::AbpIndo).is_none());
+    }
+
+    #[test]
+    fn an_additional_list_that_swells_is_refused_alone() {
+        let limits = zephium_blocker::CompileLimits::default();
+        let additional: Vec<_> = OfficialFilter::ALL
+            .into_iter()
+            .filter(|filter| ceiling(*filter).1 != usize::MAX)
+            .collect();
+        assert_eq!(additional.len(), 6);
+        // Together at their most they leave this much for the core lists,
+        // which hold about 177,000 rules on 204,000 lines in 6.5 MB.
+        let bytes: usize = additional.iter().map(|filter| ceiling(*filter).0).sum();
+        let lines: usize = additional.iter().map(|filter| ceiling(*filter).1).sum();
+        assert!(limits.max_rules() - lines >= 190_000);
+        assert!(limits.max_physical_lines() - lines >= 250_000);
+        assert!(limits.max_total_source_bytes() - bytes >= 12 * 1024 * 1024);
+        for filter in additional {
+            let list = String::from_utf8(test_list(filter)).unwrap();
+            assert!(validate_source(filter, &list).is_ok(), "{filter:?}");
+            for swollen in ["||more.example.invalid^\n", "\n"] {
+                let text = format!("{list}{}", swollen.repeat(COOKIE_LIST_LINES));
+                assert_eq!(
+                    validate_source(filter, &text),
+                    Err(StoreError::InvalidPackage),
+                    "{filter:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_an_empty_answer_or_another_list_is_never_kept() {
+        let directory = root();
+        let store = OfficialStore::open(directory.path().join("official"), 100, 1000).unwrap();
+        let page = format!(
+            "<!doctype html><html><title>Just a moment...</title>{}</html>",
+            "<p>x</p>\n".repeat(200_000)
+        );
+        for filter in OfficialFilter::ALL {
+            for answer in ["", page.as_str()] {
+                assert!(
+                    store
+                        .put_source(filter, answer.as_bytes(), FilterValidators::default(), None)
+                        .is_err(),
+                    "{filter:?}"
+                );
+            }
+            for other in OfficialFilter::ALL {
+                assert_eq!(
+                    store
+                        .put_source(filter, &test_list(other), FilterValidators::default(), None)
+                        .is_ok(),
+                    filter == other,
+                    "{other:?} as {filter:?}"
+                );
+            }
         }
     }
 }

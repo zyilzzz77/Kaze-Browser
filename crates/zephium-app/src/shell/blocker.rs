@@ -90,6 +90,8 @@ pub(super) struct BlockerProfile {
     pending_mutation: Option<PendingBlockerMutation>,
     background_target: Option<BlockerConfig>,
     pending_catalog_revision: Option<u64>,
+    /// The additional lists changed after this profile's last compile began.
+    lists_pending: bool,
     compiling_catalog: Option<CatalogCompileAttempt>,
     applied_catalog_revision: Option<u64>,
     /// A locally constructed allow-all is being installed before the enabled
@@ -501,6 +503,7 @@ impl BlockerCoordinator {
                     pending_mutation: None,
                     background_target: None,
                     pending_catalog_revision: None,
+                    lists_pending: false,
                     compiling_catalog: None,
                     applied_catalog_revision: None,
                     startup_provisional: false,
@@ -537,6 +540,7 @@ impl BlockerCoordinator {
                 pending_mutation: None,
                 background_target: None,
                 pending_catalog_revision: None,
+                lists_pending: false,
                 compiling_catalog: None,
                 applied_catalog_revision: None,
                 startup_provisional: false,
@@ -723,6 +727,7 @@ impl BlockerCoordinator {
             entry.desired_config = config;
             entry.pending_coverage = None;
             entry.pending_runtime_policy = None;
+            entry.lists_pending = false;
             entry.compiling_catalog = config.enabled.then_some(()).and_then(|()| {
                 catalog_installed_identity(self.catalog)
                     .ok()
@@ -1299,6 +1304,33 @@ impl Shell {
         self.project_blocker_status();
     }
 
+    /// Compiles every protected profile with the additional lists now chosen.
+    /// Each keeps the policy it has until the next is ready; one compiling or
+    /// installing at this moment starts again as it settles.
+    pub(super) fn select_blocker_lists(&mut self) {
+        let lists = zephium_core::blocker::AdditionalFilterLists::from_settings(|key| {
+            self.store.app_setting(key)
+        });
+        self.blocker.service.select_lists(lists);
+        let mut drive = Vec::new();
+        for (profile, entry) in &mut self.blocker.profiles {
+            if !entry.desired_config.enabled
+                || matches!(
+                    entry.state,
+                    BlockerProfileState::Uninitialized | BlockerProfileState::Retired
+                )
+            {
+                continue;
+            }
+            entry.lists_pending = true;
+            entry.background_target = Some(entry.desired_config);
+            drive.push(*profile);
+        }
+        for profile in drive {
+            self.drive_blocker_native_target(profile);
+        }
+    }
+
     pub(super) fn begin_blocker_catalog_refresh(
         &mut self,
         operation_id: String,
@@ -1587,6 +1619,8 @@ impl Shell {
     }
 
     pub(super) fn initialize_blocker_cohort(&mut self, configs: Vec<ProfileBlockerConfig>) -> bool {
+        // Before the first compile, so a warm start finds its own artifact.
+        self.select_blocker_lists();
         let mut expected: std::collections::HashSet<ProfileId> =
             self.profiles.iter().map(|profile| profile.id).collect();
         expected.extend(self.spaces.iter().map(|space| space.storage_profile));
@@ -2188,7 +2222,8 @@ impl Shell {
             BlockerProfileState::Ready { applied: _ }
                 if entry.applied_config == Some(target)
                     && entry.desired_config == target
-                    && (!target.enabled || entry.pending_catalog_revision.is_none()) =>
+                    && (!target.enabled
+                        || (entry.pending_catalog_revision.is_none() && !entry.lists_pending)) =>
             {
                 if operation_target.is_some() {
                     let outcome = entry

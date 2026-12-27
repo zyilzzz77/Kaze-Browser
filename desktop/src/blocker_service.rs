@@ -9,10 +9,15 @@ use zephium_blocker_service::{
 };
 
 const COMPILED_CACHE_DIRECTORY: &str = "blocker-compiled-v1";
-const RELEASE_SEED_LICENSES: [&str; 2] = ["CC-BY-SA-3.0", "GPL-3.0-only"];
+const RELEASE_SEED_LICENSES: [&str; 4] = [
+    "CC-BY-SA-3.0",
+    "GPL-3.0-only",
+    "CC-BY-3.0",
+    "LicenseRef-McRae-GPL-4.r53",
+];
 const RELEASE_SEED_MAX_MANIFEST_BYTES: usize = 16 * 1024;
 const RELEASE_SEED_MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
-const RELEASE_SEED_MAX_TOTAL_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
+const RELEASE_SEED_MAX_TOTAL_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 
 const RELEASE_SEED_CATALOG: &[u8] = include_bytes!("../../assets/blocker-seed/v1/catalog.json");
 const RELEASE_SEED_ENVELOPE: &[u8] =
@@ -34,6 +39,17 @@ const RELEASE_SEED_UBLOCK_UNBREAK: &[u8] =
     include_bytes!("../../assets/blocker-seed/v1/ublock-unbreak.txt.gz");
 const RELEASE_SEED_UBLOCK_BADWARE: &[u8] =
     include_bytes!("../../assets/blocker-seed/v1/ublock-badware.txt.gz");
+const RELEASE_SEED_ABPINDO: &[u8] = include_bytes!("../../assets/blocker-seed/v1/abpindo.txt.gz");
+const RELEASE_SEED_ADBLOCKID: &[u8] =
+    include_bytes!("../../assets/blocker-seed/v1/adblockid.txt.gz");
+const RELEASE_SEED_EASYLIST_COOKIE: &[u8] =
+    include_bytes!("../../assets/blocker-seed/v1/easylist-cookie.txt.gz");
+const RELEASE_SEED_UBLOCK_COOKIES: &[u8] =
+    include_bytes!("../../assets/blocker-seed/v1/ublock-cookies.txt.gz");
+const RELEASE_SEED_PETER_LOWE: &[u8] =
+    include_bytes!("../../assets/blocker-seed/v1/peter-lowe.txt.gz");
+const RELEASE_SEED_UBLOCK_ANNOYANCES: &[u8] =
+    include_bytes!("../../assets/blocker-seed/v1/ublock-annoyances.txt.gz");
 
 pub(crate) fn start_with_updates(
     data_dir: &Path,
@@ -80,7 +96,7 @@ fn release_seed_from_embedded(
 ) -> std::io::Result<ReleaseCatalogSeed> {
     let limits = UpdateLimits {
         max_manifest_bytes: RELEASE_SEED_MAX_MANIFEST_BYTES,
-        max_sources: 9,
+        max_sources: 15,
         max_source_bytes: RELEASE_SEED_MAX_SOURCE_BYTES,
         max_total_source_bytes: RELEASE_SEED_MAX_TOTAL_SOURCE_BYTES,
         ..UpdateLimits::default()
@@ -108,6 +124,12 @@ fn embedded_release_assets() -> Vec<EmbeddedReleaseAsset> {
         ),
         EmbeddedReleaseAsset::new("ublock-unbreak.txt", RELEASE_SEED_UBLOCK_UNBREAK),
         EmbeddedReleaseAsset::new("ublock-badware.txt", RELEASE_SEED_UBLOCK_BADWARE),
+        EmbeddedReleaseAsset::new("abpindo.txt", RELEASE_SEED_ABPINDO),
+        EmbeddedReleaseAsset::new("adblockid.txt", RELEASE_SEED_ADBLOCKID),
+        EmbeddedReleaseAsset::new("easylist-cookie.txt", RELEASE_SEED_EASYLIST_COOKIE),
+        EmbeddedReleaseAsset::new("ublock-cookies.txt", RELEASE_SEED_UBLOCK_COOKIES),
+        EmbeddedReleaseAsset::new("peter-lowe.txt", RELEASE_SEED_PETER_LOWE),
+        EmbeddedReleaseAsset::new("ublock-annoyances.txt", RELEASE_SEED_UBLOCK_ANNOYANCES),
     ]
 }
 
@@ -128,15 +150,15 @@ mod tests {
     fn exact_production_release_seed_is_admitted_by_the_runtime_loader() {
         let seed = bundled_release_seed().unwrap();
         let identity = seed.identity();
-        assert_eq!(identity.revision, 202_612_261_628);
-        assert_eq!(identity.source_count, 9);
-        assert_eq!(identity.source_bytes, 6_432_508);
+        assert_eq!(identity.revision, 202_612_261_920);
+        assert_eq!(identity.source_count, 15);
+        assert_eq!(identity.source_bytes, 8_869_718);
         assert_eq!(
             identity.manifest_sha256,
             [
-                0xac, 0x49, 0x24, 0xb7, 0x64, 0x2f, 0xce, 0x3a, 0xfb, 0xa7, 0x70, 0x6f, 0xc7, 0x7b,
-                0x57, 0xd3, 0x22, 0x81, 0xc5, 0x30, 0x14, 0x9f, 0x4c, 0xc7, 0x7a, 0x54, 0x7a, 0xc5,
-                0x81, 0x53, 0x14, 0x60
+                0x97, 0xdd, 0xb0, 0xec, 0x03, 0xe0, 0xf9, 0xb1, 0x99, 0x41, 0x8f, 0xe5, 0x2b, 0xb9,
+                0x5b, 0xca, 0xc5, 0x13, 0x7d, 0x85, 0x9f, 0x38, 0xa2, 0xe7, 0x4a, 0x5e, 0x2a, 0x31,
+                0x2e, 0x14, 0x5f, 0x28
             ]
         );
     }
@@ -164,7 +186,7 @@ mod tests {
 
         assert_eq!(snapshot.phase, BlockerCatalogPhase::Fresh);
         assert_eq!(snapshot.package_stale, Some(false));
-        assert_eq!(snapshot.package_revision, Some(202_612_261_628));
+        assert_eq!(snapshot.package_revision, Some(202_612_261_920));
         assert_eq!(
             snapshot.package_provenance,
             Some(BlockerCatalogProvenance::ReleaseBundle)
@@ -216,11 +238,17 @@ mod tests {
         let own = 8;
         let marker = 1;
         let accepted = if cfg!(target_os = "windows") {
-            125_598
+            136_668
         } else {
-            125_632
+            133_134
         };
-        assert_eq!(rules.coverage().source_rules, 177_296 + own + marker);
+        // WebKit's byte limit leaves Peter Lowe's list out on macOS.
+        let source_rules = if cfg!(target_os = "windows") {
+            229_632
+        } else {
+            226_061
+        };
+        assert_eq!(rules.coverage().source_rules, source_rules + own + marker);
         assert_eq!(rules.coverage().accepted_rules, accepted + own);
         // The quick fixes keep their trust: the marker and the edits it is
         // keyed on both reach the page.

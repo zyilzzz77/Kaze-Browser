@@ -49,7 +49,7 @@ const MAX_WEBKIT_URL_FILTER_BYTES: usize = 8 * 1024;
 /// Its wildcard rules never reach WebKit or its pruning.
 const NAVIGATION_CHECKED_SOURCE: &str = "ublock-badware";
 #[cfg(feature = "runtime")]
-const MAX_RUNTIME_REGEXES: usize = 4_096;
+const MAX_RUNTIME_REGEXES: usize = 8_192;
 #[cfg(feature = "runtime")]
 const MAX_RUNTIME_PATTERN_BYTES: usize = 2 * 1024 * 1024;
 #[cfg(feature = "runtime")]
@@ -187,11 +187,13 @@ pub fn official_source_trusts_scriptlets(id: &SourceId) -> bool {
             | "ublock-resource-abuse"
             | "ublock-unbreak"
             | "ublock-badware"
+            | "ublock-cookies"
+            | "ublock-annoyances"
     )
 }
 
 /// Owned input list consumed by [`Compiler::compile`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FilterSource {
     id: SourceId,
     format: SourceFormat,
@@ -316,6 +318,44 @@ impl Compiler {
     /// Returns the active resource limits.
     pub const fn limits(self) -> CompileLimits {
         self.limits
+    }
+
+    /// As [`Self::compile`], but an additional list never costs the core ones
+    /// their place: where all of them together pass a limit, the largest set
+    /// of blocks goes first, as other lists hold most of it, and then every
+    /// additional list.
+    pub fn compile_fitting(
+        &self,
+        target: CompileTarget,
+        sources: Vec<FilterSource>,
+    ) -> Result<CompiledRules, CompileError> {
+        use zephium_core::blocker::AdditionalFilterLists;
+        let leaves: [fn(&str) -> bool; 2] = [
+            |id| id == "peter-lowe",
+            AdditionalFilterLists::is_additional,
+        ];
+        let mut sources = sources;
+        for left_out in leaves {
+            let kept: Vec<_> = sources
+                .iter()
+                .filter(|source| !left_out(source.id.as_str()))
+                .cloned()
+                .collect();
+            if kept.len() == sources.len() {
+                continue;
+            }
+            match self.compile(target, sources) {
+                Err(error)
+                    if crate::worker::map_compile_error(&error)
+                        == crate::BlockerCompileFailure::ResourceLimit =>
+                {
+                    eprintln!("content blocker: some additional lists left out: {error}");
+                    sources = kept;
+                }
+                outcome => return outcome,
+            }
+        }
+        self.compile(target, sources)
     }
 
     /// Consumes, validates, canonicalizes, and compiles filter sources.

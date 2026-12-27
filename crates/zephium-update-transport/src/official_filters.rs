@@ -33,10 +33,22 @@ pub enum OfficialFilter {
     UblockUnbreak,
     /// uBlock Origin's list of scam and malware sites.
     UblockBadware,
+    /// ABPindo's filters for Indonesian and Malaysian sites.
+    AbpIndo,
+    /// AdBlockID's filters for Indonesian sites.
+    AdBlockId,
+    /// EasyList's cookie notices.
+    EasyListCookie,
+    /// uBlock Origin's cookie notices.
+    UblockCookies,
+    /// Peter Lowe's ad and tracking servers.
+    PeterLowe,
+    /// uBlock Origin's other annoyances.
+    UblockAnnoyances,
 }
 impl OfficialFilter {
     /// Every source, in catalog order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 15] = [
         Self::EasyList,
         Self::EasyPrivacy,
         Self::UblockFilters,
@@ -46,6 +58,12 @@ impl OfficialFilter {
         Self::UblockResourceAbuse,
         Self::UblockUnbreak,
         Self::UblockBadware,
+        Self::AbpIndo,
+        Self::AdBlockId,
+        Self::EasyListCookie,
+        Self::UblockCookies,
+        Self::PeterLowe,
+        Self::UblockAnnoyances,
     ];
 
     /// Fixed canonical HTTPS URL. No caller-controlled URL is accepted.
@@ -68,6 +86,24 @@ impl OfficialFilter {
             }
             Self::UblockUnbreak => "https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt",
             Self::UblockBadware => "https://ublockorigin.github.io/uAssets/filters/badware.min.txt",
+            Self::AbpIndo => {
+                "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"
+            }
+            Self::AdBlockId => {
+                "https://raw.githubusercontent.com/realodix/AdBlockID/refs/heads/main/dist/adblockid.adfl.txt"
+            }
+            Self::EasyListCookie => "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+            // The copies in the uAssets repository carry a placeholder for
+            // their date; only the published ones can be told apart.
+            Self::UblockCookies => {
+                "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt"
+            }
+            Self::PeterLowe => {
+                "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&mimetype=plaintext"
+            }
+            Self::UblockAnnoyances => {
+                "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt"
+            }
         }
     }
 
@@ -83,6 +119,12 @@ impl OfficialFilter {
             Self::UblockResourceAbuse => "ublock-resource-abuse",
             Self::UblockUnbreak => "ublock-unbreak",
             Self::UblockBadware => "ublock-badware",
+            Self::AbpIndo => "abpindo",
+            Self::AdBlockId => "adblockid",
+            Self::EasyListCookie => "easylist-cookie",
+            Self::UblockCookies => "ublock-cookies",
+            Self::PeterLowe => "peter-lowe",
+            Self::UblockAnnoyances => "ublock-annoyances",
         }
     }
 }
@@ -218,11 +260,36 @@ impl OfficialFilterClient {
         Ok(FilterResponse::Modified { bytes, validators })
     }
 }
+/// The value of a list's `! Name: value` header line. Peter Lowe's list writes
+/// it `!Name:   value`.
+pub fn header_field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let value = line
+        .strip_prefix('!')?
+        .trim_start()
+        .strip_prefix(name)?
+        .strip_prefix(':')?
+        .trim();
+    (!value.is_empty()).then_some(value)
+}
+
 /// A list's `Last modified` header date as a 12-digit UTC version
-/// (`YYYYMMDDHHMM`), for lists that publish no version number.
+/// (`YYYYMMDDHHMM`), for lists that publish no version number. Written as a
+/// mail header's date, with or without its weekday, or as `2026-12-26 10:00 UTC`.
 pub fn version_from_date(value: &str) -> Option<String> {
-    let date =
-        time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc2822).ok()?;
+    let value = value
+        .strip_suffix(" UTC")
+        .or_else(|| value.strip_suffix(" GMT"))
+        .map_or_else(|| value.to_owned(), |date| format!("{date} +0000"));
+    let date = time::OffsetDateTime::parse(&value, &time::format_description::well_known::Rfc2822)
+        .ok()
+        .or_else(|| {
+            let (date, time) = value.strip_suffix(" +0000")?.split_once(' ')?;
+            time::OffsetDateTime::parse(
+                &format!("{date}T{time}:00Z"),
+                &time::format_description::well_known::Rfc3339,
+            )
+            .ok()
+        })?;
     let date = date.to_offset(time::UtcOffset::UTC);
     (1970..=9999).contains(&date.year()).then(|| {
         format!(
@@ -284,6 +351,48 @@ mod tests {
             version_from_date("Mon, 02 Nov 2026 23:30:00 -0100").as_deref(),
             Some("202611030030")
         );
-        assert_eq!(version_from_date("yesterday"), None);
+        for (value, version) in [
+            ("Sat, 26 Dec 2026 19:20:58 GMT", "202612261920"),
+            ("25 Dec 2026 12:54 UTC", "202612251254"),
+            ("2026-12-26 10:00 UTC", "202612261000"),
+        ] {
+            assert_eq!(
+                version_from_date(value).as_deref(),
+                Some(version),
+                "{value}"
+            );
+        }
+        for value in [
+            "yesterday",
+            "%timestamp%",
+            "2026-13-26 10:00 UTC",
+            "2026-12-26",
+            "",
+        ] {
+            assert_eq!(version_from_date(value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_header_is_read_with_or_without_its_spaces() {
+        assert_eq!(header_field("! Title: ABPindo", "Title"), Some("ABPindo"));
+        assert_eq!(
+            header_field("!Last modified:     Fri, 18 Dec 2026", "Last modified"),
+            Some("Fri, 18 Dec 2026")
+        );
+        for line in ["Title: x", "! Titles: x", "! Title x", "! Title:  "] {
+            assert_eq!(header_field(line, "Title"), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn every_list_has_its_own_name_and_https_address() {
+        for (index, filter) in OfficialFilter::ALL.into_iter().enumerate() {
+            assert!(filter.url().starts_with("https://"), "{filter:?}");
+            for other in &OfficialFilter::ALL[..index] {
+                assert_ne!(filter.id(), other.id());
+                assert_ne!(filter.url(), other.url());
+            }
+        }
     }
 }

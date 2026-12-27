@@ -75,6 +75,9 @@ pub const KEYS: &[&str] = &[
     "work.favourite-models",
     "zoom.default",
     "privacy.smartscreen",
+    "blocker.lists.regional",
+    "blocker.lists.cookies",
+    "blocker.lists.annoyances",
     "autofill.save-passwords",
     "autofill.auto-save-passwords",
     "autofill.save-cards",
@@ -497,6 +500,9 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "performance.sleep"
         | "updates.auto-check"
         | "privacy.smartscreen"
+        | "blocker.lists.regional"
+        | "blocker.lists.cookies"
+        | "blocker.lists.annoyances"
         | "autofill.save-passwords"
         | "autofill.auto-save-passwords"
         | "autofill.save-cards"

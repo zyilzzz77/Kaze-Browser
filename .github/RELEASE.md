@@ -62,10 +62,18 @@ existing install on its current version.
    curl -fsSL -o ublock-resource-abuse.txt https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt
    curl -fsSL -o ublock-unbreak.txt https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt
    curl -fsSL -o ublock-badware.txt https://ublockorigin.github.io/uAssets/filters/badware.min.txt
+   curl -fsSL -o abpindo.txt https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt
+   curl -fsSL -o adblockid.txt https://raw.githubusercontent.com/realodix/AdBlockID/refs/heads/main/dist/adblockid.adfl.txt
+   curl -fsSL -o easylist-cookie.txt https://secure.fanboy.co.nz/fanboy-cookiemonster.txt
+   curl -fsSL -o ublock-cookies.txt https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt
+   curl -fsSL -o peter-lowe.txt 'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&mimetype=plaintext'
+   curl -fsSL -o ublock-annoyances.txt https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt
    cd -
    cargo xtask update-blocker-seed --sources /tmp/blocker-seed \
      --license assets/blocker-seed/v1/LICENSE-CC-BY-SA-3.0.txt \
-     --gpl-license assets/blocker-seed/v1/LICENSE-GPL-3.0.txt
+     --gpl-license assets/blocker-seed/v1/LICENSE-GPL-3.0.txt \
+     --cc-by-license assets/blocker-seed/v1/LICENSE-CC-BY-3.0.txt \
+     --mcrae-license assets/blocker-seed/v1/LICENSE-McRae-GPL-4.r53.txt
    ```
 
    Then copy the new WebKit digest into the native seed probe and its policy

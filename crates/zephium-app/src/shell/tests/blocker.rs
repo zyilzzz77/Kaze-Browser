@@ -140,6 +140,7 @@ struct ControlledCompiler {
     catalog: Mutex<Option<BlockerCatalogSnapshot>>,
     refresh_admissions: Mutex<VecDeque<BlockerCatalogRefreshDispatch>>,
     change_waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    lists: Mutex<Vec<zephium_core::blocker::AdditionalFilterLists>>,
 }
 
 impl ControlledCompiler {
@@ -191,6 +192,10 @@ impl ControlledCompiler {
 }
 
 impl BlockerCompiler for ControlledCompiler {
+    fn select_lists(&self, lists: zephium_core::blocker::AdditionalFilterLists) {
+        self.lists.lock().unwrap().push(lists);
+    }
+
     fn compile(
         &self,
         profile: ProfileId,
@@ -1128,6 +1133,74 @@ fn catalog_replacements_coalesce_without_displacing_an_inflight_native_generatio
         status.source_installed_revision.as_deref(),
         Some("0000000000000003")
     );
+}
+
+#[test]
+fn a_choice_of_lists_compiles_again_even_while_an_older_one_is_under_way() {
+    use zephium_core::blocker::AdditionalFilterLists as Lists;
+    let (mut shell, _engine, compiler, store, _operations) = controlled_shell_with_operation_log();
+    store
+        .settings
+        .lock()
+        .unwrap()
+        .insert("blocker.lists.regional".into(), "false".into());
+    shell.handle(Command::Bootstrap);
+    let regional_off = Lists {
+        regional: false,
+        ..Lists::ALL
+    };
+    // Told what is stored before the first compile.
+    assert_eq!(*compiler.lists.lock().unwrap(), [regional_off]);
+    let profile = shell.windows.focused().unwrap().profile;
+    let settle = |shell: &mut Shell, generation| {
+        shell.handle(Command::BlockerReady(profile));
+        shell.handle(Command::Engine(EngineEvent::ContentRulesSettled {
+            profile,
+            requested: generation,
+            settlement: ContentRuleSettlement::Applied { generation },
+        }));
+    };
+    let choose = |shell: &mut Shell, key: &str, on: bool| {
+        shell.handle(Command::SetAppSetting {
+            key: key.into(),
+            value: on.to_string(),
+        });
+    };
+    let initial = initial_installation(&shell, profile);
+    settle(&mut shell, initial);
+
+    // Off, protection has nothing to compile again.
+    choose(&mut shell, "blocker.lists.cookies", false);
+    assert!(compiler.requests.lock().unwrap().is_empty());
+    assert_eq!(compiler.lists.lock().unwrap().len(), 2);
+
+    shell.handle(blocker_operation("enable", true));
+    let enabled = compiler.complete_next(enabled_rules());
+    settle(&mut shell, enabled);
+    assert!(compiler.requests.lock().unwrap().is_empty());
+
+    choose(&mut shell, "blocker.lists.cookies", true);
+    assert_eq!(compiler.lists.lock().unwrap().last(), Some(&regional_off));
+    assert_eq!(compiler.requests.lock().unwrap().len(), 1);
+    // Changed again before that is done: one more follows, not two at once.
+    choose(&mut shell, "blocker.lists.regional", true);
+    assert_eq!(compiler.lists.lock().unwrap().last(), Some(&Lists::ALL));
+    assert_eq!(compiler.requests.lock().unwrap().len(), 1);
+    let first = compiler.complete_next(enabled_rules());
+    settle(&mut shell, first);
+    assert_eq!(compiler.requests.lock().unwrap().len(), 1);
+    let second = compiler.complete_next(enabled_rules());
+    assert!(second > first);
+    settle(&mut shell, second);
+    assert!(compiler.requests.lock().unwrap().is_empty());
+    assert_eq!(
+        shell.focused_blocker_status_view().protection,
+        BlockerProtection::Active
+    );
+
+    // An unrelated setting compiles nothing.
+    choose(&mut shell, "ui.contrast", true);
+    assert!(compiler.requests.lock().unwrap().is_empty());
 }
 
 #[test]

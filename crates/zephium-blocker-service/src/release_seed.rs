@@ -45,7 +45,8 @@ pub struct ReleaseSeedAssetManifest {
     pub compressed_length: u64,
     /// Lowercase SHA-256 of the compressed bytes.
     pub compressed_sha256: String,
-    /// Exact title from the source's header.
+    /// Exact title from the source's header, or this project's name for a list
+    /// without one, which its homepage identifies instead.
     pub upstream_title: String,
     /// Exact version from the source's ABP header, or the UTC minute of its
     /// `Last modified` date for lists without one.
@@ -252,6 +253,21 @@ fn load_catalog(
         .map_err(map_manifest_source_error)
 }
 
+/// The one list without a title.
+const PETER_LOWE_HOMEPAGE: &str = "https://pgl.yoyo.org/adservers/";
+const PETER_LOWE_TITLE: &str = "Peter Lowe's Ad and tracking server list";
+
+/// The value of a `! Name: value` header line, or Peter Lowe's `!Name:   value`.
+fn header_field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let value = line
+        .strip_prefix('!')?
+        .trim_start()
+        .strip_prefix(name)?
+        .strip_prefix(':')?
+        .trim();
+    (!value.is_empty()).then_some(value)
+}
+
 fn validate_source_header(
     source: &str,
     descriptor: &ReleaseSeedAssetManifest,
@@ -267,14 +283,22 @@ fn validate_source_header(
     let mut version = None;
     let mut commit = None;
     let mut modified = None;
+    let mut homepage = None;
     for line in lines {
-        title = title.or_else(|| line.strip_prefix("! Title: "));
-        version = version.or_else(|| line.strip_prefix("! Version: "));
-        commit = commit.or_else(|| line.strip_prefix("! Commit: "));
-        modified = modified.or_else(|| line.strip_prefix("! Last modified: "));
+        title = title.or_else(|| header_field(line, "Title"));
+        version = version.or_else(|| header_field(line, "Version"));
+        commit = commit.or_else(|| header_field(line, "Commit"));
+        modified = modified.or_else(|| header_field(line, "Last modified"));
+        homepage = homepage.or_else(|| header_field(line, "Homepage"));
     }
-    let provenance = if adblock {
+    if title.is_none() && adblock && homepage == Some(PETER_LOWE_HOMEPAGE) {
+        title = Some(PETER_LOWE_TITLE);
+    }
+    // Lists with a commit carry a version of their own; any other is versioned
+    // by its modification date.
+    let provenance = if descriptor.upstream_commit.is_some() {
         version
+            .filter(|_| adblock)
             .zip(commit)
             .map(|(version, commit)| (version.to_owned(), Some(commit)))
     } else {
@@ -314,8 +338,24 @@ fn dated_version(value: &str) -> Option<String> {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let date = value.split_once(", ").map_or(value, |(_, date)| date);
-    let [day, month, year, time, zone] =
-        <[&str; 5]>::try_from(date.split(' ').collect::<Vec<_>>()).ok()?;
+    let fields: Vec<&str> = date.split(' ').collect();
+    // `2026-12-26 10:00 UTC`, in the order of a mail header's date.
+    let iso: Vec<&str> = match fields[..] {
+        [date, time, zone] => match date.split('-').collect::<Vec<_>>()[..] {
+            [year, month, day] => {
+                let month = month.parse::<usize>().ok()?.checked_sub(1)?;
+                vec![day, MONTHS.get(month)?, year, time, zone]
+            }
+            _ => return None,
+        },
+        _ => fields,
+    };
+    let [day, month, year, time, zone] = <[&str; 5]>::try_from(iso).ok()?;
+    let zone = if matches!(zone, "UTC" | "GMT") {
+        "+0000"
+    } else {
+        zone
+    };
     let number = |text: &str, digits: std::ops::RangeInclusive<usize>| {
         (digits.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| text.parse::<i64>().ok())
@@ -597,6 +637,26 @@ mod tests {
             Some("202802292245")
         );
         assert_eq!(dated_version("Mon, 31 Nov 2026 12:27:09 +0000"), None);
+        assert_eq!(
+            dated_version("2026-12-26 10:00 UTC").as_deref(),
+            Some("202612261000")
+        );
+        assert_eq!(dated_version("2026-02-30 10:00 UTC"), None);
+
+        // Known by its homepage alone, and only where the seed expects it.
+        let servers = ReleaseSeedAssetManifest {
+            target: "peter-lowe.txt".into(),
+            upstream_title: PETER_LOWE_TITLE.into(),
+            upstream_version: "202612181855".into(),
+            upstream_modified: Some("Fri, 18 Dec 2026 18:55:06 GMT".into()),
+            ..envelope.assets[1].clone()
+        };
+        let source = "[Adblock Plus 1.1]\n!Last modified:     Fri, 18 Dec 2026 18:55:06 GMT\n!Homepage:          https://pgl.yoyo.org/adservers/\n||ads.invalid^\n";
+        assert_eq!(validate_source_header(source, &servers), Ok(()));
+        assert_eq!(
+            validate_source_header(&source.replace("adservers", "elsewhere"), &servers),
+            Err(ReleaseSeedError::Provenance)
+        );
     }
 
     #[test]

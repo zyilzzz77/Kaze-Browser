@@ -94,7 +94,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
   [release runbook](.github/RELEASE.md). The entry point is:
 
   ```sh
-  cargo xtask update-blocker-seed --sources DIR --license assets/blocker-seed/v1/LICENSE-CC-BY-SA-3.0.txt --gpl-license assets/blocker-seed/v1/LICENSE-GPL-3.0.txt
+  cargo xtask update-blocker-seed --sources DIR --license assets/blocker-seed/v1/LICENSE-CC-BY-SA-3.0.txt --gpl-license assets/blocker-seed/v1/LICENSE-GPL-3.0.txt --cc-by-license assets/blocker-seed/v1/LICENSE-CC-BY-3.0.txt --mcrae-license assets/blocker-seed/v1/LICENSE-McRae-GPL-4.r53.txt
   cargo xtask check-blocker-seed
   ```
 

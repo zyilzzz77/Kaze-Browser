@@ -1948,6 +1948,9 @@ impl BlockerCompiler for ManagedBlocker {
     fn validate_personal_selector(&self, selector: &str) -> Option<String> {
         zephium_blocker::validate_personal_selector(selector)
     }
+    fn select_lists(&self, lists: zephium_core::blocker::AdditionalFilterLists) {
+        self.compiler.select_lists(lists);
+    }
     fn compile(
         &self,
         profile: ProfileId,

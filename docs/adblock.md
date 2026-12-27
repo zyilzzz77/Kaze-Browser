@@ -82,12 +82,38 @@ Desktop builds use these fixed publisher endpoints, in catalog order:
 | uBlock filters – Resource abuse | `https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt` | GPL-3.0-only |
 | uBlock filters – Unbreak | `https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt` | GPL-3.0-only |
 | uBlock filters – Badware risks | `https://ublockorigin.github.io/uAssets/filters/badware.min.txt` | GPL-3.0-only |
+| ABPindo | `https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt` | CC-BY-SA-3.0 |
+| AdBlockID | `https://raw.githubusercontent.com/realodix/AdBlockID/refs/heads/main/dist/adblockid.adfl.txt` | GPL-3.0-only |
+| EasyList Cookie List | `https://secure.fanboy.co.nz/fanboy-cookiemonster.txt` | CC-BY-3.0 |
+| uBlock filters – Cookie Notices | `https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt` | GPL-3.0-only |
+| Peter Lowe's list | `https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&mimetype=plaintext` | LicenseRef-McRae-GPL-4.r53 |
+| uBlock filters – Other Annoyances | `https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt` | GPL-3.0-only |
+
+The last six are additional lists, in three groups with a switch each in
+Privacy settings: Indonesia and Malaysia (ABPindo, AdBlockID), cookie notices
+(EasyList Cookie List, uBlock Cookie Notices), and more ad servers and
+annoyances (Peter Lowe, uBlock Other Annoyances). Every group is on until its
+`blocker.lists.*` setting is `false`, for every profile alike. A change never
+touches the package, personal hides or Zephium's own rules: the compiler worker
+compiles the same package without the lists left out, each profile keeps its
+policy until the next is ready, and each selection has its own compiled-cache
+key. Where every list together passes a limit below, Peter Lowe's is left out
+first and then all additional lists, never a core one; on macOS the first step
+applies to the bundled seed, whose WebKit artifact is near its byte limit.
+Many of the uBlock rules among them name `trusted-click-element` or
+`trusted-set-cookie`, which the built-in library lacks: those are counted as
+unknown and run nothing.
+
+Peter Lowe's list states no license in its file. His page invites others to
+combine it with their lists; the license recorded is the one published on the
+same site, which forbids any use that makes money. Settle its terms before
+shipping it in anything sold.
 
 HTTPS authenticates the server/transport; these downloads do not have an
 independent publisher signature. The app trusts the official publishers' sites.
-The signed application also embeds the same nine lists as a licensed offline
-seed. EasyList lists carry a numeric `Version` and upstream `Commit`; the uBlock
-Origin lists have neither and are versioned by the UTC minute of their
+The signed application also embeds the same fifteen lists as a licensed offline
+seed. EasyList and EasyPrivacy carry a numeric `Version` and upstream `Commit`;
+the others are versioned by the UTC minute of their
 `Last modified` header; the seed also records that header in full, so a copy
 changed within the same minute is accepted only when it was modified later.
 `filters.min.txt` is uBlock Origin's own build of `filters.txt` with its
@@ -105,8 +131,13 @@ hours. It respects longer server backoff, and performs no startup fetch while fr
 Manual refresh coalesces and is rate-limited. Existing application maintenance
 triggers due work; the blocker adds no idle polling timer.
 
+A list whose check fails, whether its server is out of reach or answers with a
+page, an empty body or another list, keeps its last verified copy; one with no
+copy yet uses the bundled one, and is checked again after 15 minutes at first.
+The other lists go on without it.
+
 Headers, titles, URLs, lengths, hashes, rule counts and suspicious shrinkage are
-validated. The nine lists form one candidate. The worker prepares the policy,
+validated. The fifteen lists form one candidate. The worker prepares the policy,
 then macOS preflights the native network artifact before durable
 activation. Static cosmetic syntax and budgets are validated by the compiler. Windows prepares its frozen matcher before publication. Failed
 candidates leave the working policy installed. A runtime candidate must still
@@ -127,22 +158,20 @@ Known limit: the candidate is rejected as a whole, so every list that changed
 in it is withheld, including those that compiled fine. Each recovers when its
 publisher next changes it (quick fixes within about 8 hours, the others daily).
 
-An app that last updated the four lists of earlier releases has no package
-that holds all nine, so after upgrading it uses the bundled seed until its
-first refresh commits, even where its own copies were newer. Every list is due
-at once, from six hours after the new seed was built, so the first maintenance
-pass after the upgrade refreshes. It reuses the EasyList, EasyPrivacy and
-quick-fixes copies it kept while their bytes verify. The five new lists and
-uBlock filters, whose `filters.txt` copy lacked its includes, have no copy and
-must all download in one refresh; until they do, as when offline, the seed
-stays in use and the refresh backs off from 15 minutes to a day.
+An app that last updated the lists of an earlier release has no package that
+holds all fifteen, so after upgrading it uses the bundled seed until its first
+refresh commits, even where its own copies were newer. Every list is due at
+once, from six hours after the new seed was built, so the first maintenance
+pass after the upgrade refreshes. It reuses the copies it kept while their bytes
+verify, except a `filters.txt` copy of the uBlock filters, which lacked its
+includes.
 
-The current bundled seed is **202612261628**, 6,432,508 uncompressed bytes.
+The current bundled seed is **202612261920**, 8,869,718 uncompressed bytes.
 `assets/blocker-seed/v1/` contains exact compressed/raw identities, upstream
-attribution, both license texts (`LICENSE-CC-BY-SA-3.0.txt`,
-`LICENSE-GPL-3.0.txt`), and a deterministic quality report. The seed is dated by
-its oldest list, which the release gate allows to be at most 30 days old;
-resource abuse, which changes every few months, does not date it.
+attribution, the license texts, and a deterministic quality report. The seed is
+dated by its oldest core list, which the release gate allows to be at most 30
+days old; resource abuse, which changes every few months, and the additional
+lists do not date it.
 Release tooling and SBOM checks bind those artifacts to the shipping graph
 (`release-bundle` plus `official-https`), rather than claiming downloaded bytes
 are release-signed. Refresh the seed with:
@@ -150,13 +179,16 @@ are release-signed. Refresh the seed with:
 ```sh
 cargo xtask update-blocker-seed --sources DIR \
   --license assets/blocker-seed/v1/LICENSE-CC-BY-SA-3.0.txt \
-  --gpl-license assets/blocker-seed/v1/LICENSE-GPL-3.0.txt
+  --gpl-license assets/blocker-seed/v1/LICENSE-GPL-3.0.txt \
+  --cc-by-license assets/blocker-seed/v1/LICENSE-CC-BY-3.0.txt \
+  --mcrae-license assets/blocker-seed/v1/LICENSE-McRae-GPL-4.r53.txt
 ```
 
 `DIR` holds each list under its seed name: `easylist.txt`, `easyprivacy.txt`,
 `ublock-filters.txt`, `ublock-quick-fixes.txt`, `ublock-link-shorteners.txt`,
-`ublock-privacy.txt`, `ublock-resource-abuse.txt`, `ublock-unbreak.txt` and
-`ublock-badware.txt`.
+`ublock-privacy.txt`, `ublock-resource-abuse.txt`, `ublock-unbreak.txt`,
+`ublock-badware.txt`, `abpindo.txt`, `adblockid.txt`, `easylist-cookie.txt`,
+`ublock-cookies.txt`, `peter-lowe.txt` and `ublock-annoyances.txt`.
 
 ## macOS
 
@@ -450,13 +482,13 @@ reported upstream when it applies there.
 | Resource | Ceiling |
 |---|---:|
 | One source / all sources | 16 MiB / 32 MiB |
-| Source count / candidate rules | 32 / 250,000 |
+| Source count / candidate rules | 32 / 400,000 |
 | Physical line / lines | 64 KiB / 500,000 |
 | WebKit rules / JSON | 140,000 / 32 MiB |
-| Runtime regexes / raw pattern bytes | 4,096 / 2 MiB |
+| Runtime regexes / raw pattern bytes | 8,192 / 2 MiB |
 | Filter evaluations per request and matcher | 256 |
 | Request/source URL | 32 KiB each |
-| Cosmetic rules / portable policy | 50,000 / 16 MiB |
+| Cosmetic rules / portable policy | 120,000 / 16 MiB |
 | One selector / document stylesheet | 4 KiB / 1 MiB |
 | Paused sites / personal hides | 256 / 256 |
 

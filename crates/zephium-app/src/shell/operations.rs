@@ -1137,6 +1137,9 @@ impl Shell {
             }
         }
         self.tab_preferences.apply(&key, &value);
+        if zephium_core::blocker::AdditionalFilterLists::SETTINGS.contains(&key.as_str()) {
+            self.select_blocker_lists();
+        }
         if key == "peek.frame" {
             self.reframe_peek();
         }

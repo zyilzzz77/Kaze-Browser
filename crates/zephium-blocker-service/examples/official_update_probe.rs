@@ -67,9 +67,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "ublock-badware.txt",
                 include_bytes!("../../../assets/blocker-seed/v1/ublock-badware.txt.gz"),
             ),
+            EmbeddedReleaseAsset::new(
+                "abpindo.txt",
+                include_bytes!("../../../assets/blocker-seed/v1/abpindo.txt.gz"),
+            ),
+            EmbeddedReleaseAsset::new(
+                "adblockid.txt",
+                include_bytes!("../../../assets/blocker-seed/v1/adblockid.txt.gz"),
+            ),
+            EmbeddedReleaseAsset::new(
+                "easylist-cookie.txt",
+                include_bytes!("../../../assets/blocker-seed/v1/easylist-cookie.txt.gz"),
+            ),
+            EmbeddedReleaseAsset::new(
+                "ublock-cookies.txt",
+                include_bytes!("../../../assets/blocker-seed/v1/ublock-cookies.txt.gz"),
+            ),
+            EmbeddedReleaseAsset::new(
+                "peter-lowe.txt",
+                include_bytes!("../../../assets/blocker-seed/v1/peter-lowe.txt.gz"),
+            ),
+            EmbeddedReleaseAsset::new(
+                "ublock-annoyances.txt",
+                include_bytes!("../../../assets/blocker-seed/v1/ublock-annoyances.txt.gz"),
+            ),
         ],
         UpdateLimits::default(),
-        LicensePolicy::new(["CC-BY-SA-3.0", "GPL-3.0-only"])?,
+        LicensePolicy::new([
+            "CC-BY-SA-3.0",
+            "GPL-3.0-only",
+            "CC-BY-3.0",
+            "LicenseRef-McRae-GPL-4.r53",
+        ])?,
     )?;
     let artifacts = root.clone();
     let validator: zephium_blocker_service::NativeRuleValidator =

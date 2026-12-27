@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::blocker::{BlockerConfig, ContentPolicyGeneration, ContentRules};
+use crate::blocker::{AdditionalFilterLists, BlockerConfig, ContentPolicyGeneration, ContentRules};
 use crate::ids::ProfileId;
 
 pub use crate::blocker::BlockerCompileFailure;
@@ -289,6 +289,9 @@ pub trait BlockerCompiler {
     fn validate_personal_selector(&self, _selector: &str) -> Option<String> {
         None
     }
+    /// Which additional lists every enabled compile that starts from now on
+    /// uses. It returns at once; the caller compiles its profiles again.
+    fn select_lists(&self, _lists: AdditionalFilterLists) {}
     fn compile(
         &self,
         profile: ProfileId,

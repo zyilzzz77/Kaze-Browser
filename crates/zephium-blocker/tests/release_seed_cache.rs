@@ -23,7 +23,7 @@ use zephium_core::ports::blocker::{
 };
 
 const MANIFEST: &[u8] = include_bytes!("../../../assets/blocker-seed/v1/catalog.json");
-const SOURCES: [(&str, &[u8]); 9] = [
+const SOURCES: [(&str, &[u8]); 15] = [
     (
         "easylist",
         include_bytes!("../../../assets/blocker-seed/v1/easylist.txt.gz"),
@@ -59,6 +59,30 @@ const SOURCES: [(&str, &[u8]); 9] = [
     (
         "ublock-badware",
         include_bytes!("../../../assets/blocker-seed/v1/ublock-badware.txt.gz"),
+    ),
+    (
+        "abpindo",
+        include_bytes!("../../../assets/blocker-seed/v1/abpindo.txt.gz"),
+    ),
+    (
+        "adblockid",
+        include_bytes!("../../../assets/blocker-seed/v1/adblockid.txt.gz"),
+    ),
+    (
+        "easylist-cookie",
+        include_bytes!("../../../assets/blocker-seed/v1/easylist-cookie.txt.gz"),
+    ),
+    (
+        "ublock-cookies",
+        include_bytes!("../../../assets/blocker-seed/v1/ublock-cookies.txt.gz"),
+    ),
+    (
+        "peter-lowe",
+        include_bytes!("../../../assets/blocker-seed/v1/peter-lowe.txt.gz"),
+    ),
+    (
+        "ublock-annoyances",
+        include_bytes!("../../../assets/blocker-seed/v1/ublock-annoyances.txt.gz"),
     ),
 ];
 
@@ -306,4 +330,247 @@ fn duplicate_source_domains_survive_cache_restart_without_source_loading() {
         warm.shutdown_until(Instant::now() + Duration::from_secs(5)),
         BlockerShutdownOutcome::Clean
     );
+}
+
+/// The bundled lists as the release loads them, trust and all.
+fn bundled_catalog() -> PolicyCatalog {
+    PolicyCatalog::deferred_reloadable(Sha256::digest(MANIFEST), || {
+        let sources = SOURCES
+            .iter()
+            .map(|(id, gzip)| {
+                let mut text = String::new();
+                flate2::read::GzDecoder::new(*gzip)
+                    .read_to_string(&mut text)
+                    .unwrap();
+                let id = SourceId::new(*id).unwrap();
+                let trusted = zephium_blocker::official_source_trusts_scriptlets(&id);
+                let source = PolicySource::new(id, SourceFormat::Standard, text.into());
+                if trusted {
+                    source.trusting_scriptlets()
+                } else {
+                    source
+                }
+            })
+            .collect();
+        StaticPolicyCatalog::new(sources).map_err(|_| BlockerCompileFailure::ResourceLimit)
+    })
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn additional_lists_block_what_they_are_for_and_leave_the_rest_alone() {
+    use zephium_core::blocker::{
+        AdditionalFilterLists as Lists, ContentRulesPayload, NetworkDecision, NetworkRequest,
+        NetworkRequestSourceKind, NetworkResourceType as Resource,
+    };
+    let root = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let config = CompiledArtifactCacheConfig::new(root.path()).unwrap();
+    let worker = WorkerBlocker::start_with_policy_catalog(bundled_catalog(), config).unwrap();
+    let blocks = |rules: &ContentRules, url: &str, page: &str, resource: Resource| {
+        let ContentRulesPayload::Runtime(policy) = rules.payload() else {
+            panic!("a runtime matcher");
+        };
+        let request = NetworkRequest::exact(
+            url,
+            page,
+            "GET",
+            resource,
+            NetworkRequestSourceKind::Document,
+        )
+        .unwrap();
+        policy.decide(&request) != NetworkDecision::Allow
+    };
+    let hidden = |rules: &ContentRules, page: &str, token: &str| {
+        rules
+            .cosmetics()
+            .unwrap()
+            .generic_selectors(page, &[token.to_owned()])
+            .unwrap()
+            .iter()
+            .any(|selector| selector == token)
+    };
+    let styled = |rules: &ContentRules, page: &str| {
+        rules
+            .cosmetics()
+            .unwrap()
+            .document_plan(page)
+            .unwrap()
+            .css
+            .to_string()
+    };
+
+    let all = compile(&worker, 1);
+    worker.select_lists(Lists::NONE);
+    let core = compile(&worker, 2);
+    assert_ne!(all.digest(), core.digest());
+    assert!(all.coverage().accepted_rules > core.coverage().accepted_rules + 5_000);
+
+    let detik = "https://news.detik.com/berita/";
+    let lowe = "https://1-1ads.com/banner.js";
+    let page = "https://example.com/";
+    for (rules, on) in [(&all, true), (&core, false)] {
+        // Peter Lowe's servers, and an ad server only ABPindo names.
+        assert_eq!(blocks(rules, lowe, page, Resource::Script), on);
+        assert_eq!(
+            blocks(
+                rules,
+                "https://push.cnnindonesia.com/a.js",
+                page,
+                Resource::Script
+            ),
+            on
+        );
+        assert_eq!(styled(rules, detik).contains("#adv-caption-lead"), on);
+        assert_eq!(hidden(rules, page, "#cookie-banner-lgpd"), on);
+    }
+
+    // What pages need answers as it did without them.
+    let watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    let mirror = "https://www.mirror.co.uk/";
+    for (url, page, resource) in [
+        (
+            "https://www.youtube.com/youtubei/v1/player",
+            watch,
+            Resource::Fetch,
+        ),
+        (
+            "https://www.youtube.com/s/player/abc/player_ias.vflset/en_US/base.js",
+            watch,
+            Resource::Script,
+        ),
+        (
+            "https://rr3---sn-abc.googlevideo.com/videoplayback?id=1",
+            watch,
+            Resource::XmlHttpRequest,
+        ),
+        (
+            "https://i.ytimg.com/vi/x/hqdefault.jpg",
+            watch,
+            Resource::Image,
+        ),
+        (
+            "https://accounts.google.com/gsi/client",
+            page,
+            Resource::Script,
+        ),
+        (
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            page,
+            Resource::Subdocument,
+        ),
+        (
+            "https://apis.google.com/js/platform.js",
+            page,
+            Resource::Script,
+        ),
+        (
+            "http://localhost:3000/ads/app.js",
+            "http://localhost:3000/",
+            Resource::Script,
+        ),
+        (
+            "http://127.0.0.1:8080/main.js",
+            "http://127.0.0.1:8080/",
+            Resource::Script,
+        ),
+        (
+            "https://static.criteo.net/js/ld/publishertag.prebid.js",
+            mirror,
+            Resource::XmlHttpRequest,
+        ),
+        (
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            mirror,
+            Resource::Script,
+        ),
+    ] {
+        assert!(!blocks(&core, url, page, resource), "core blocks {url}");
+        assert!(!blocks(&all, url, page, resource), "{url}");
+    }
+    // The player's scriptlets run with either: the same marker and edits.
+    let program = |rules: &ContentRules| {
+        rules
+            .cosmetics()
+            .unwrap()
+            .scriptlet_program()
+            .unwrap()
+            .to_string()
+    };
+    for needed in [
+        r#"zephiumPlayerMarker("[\"channel\",\"oaeb\",\"eafg\"]""#,
+        "zephiumTrustedEditInboundObject(\"JSON.stringify\"",
+    ] {
+        assert!(program(&core).contains(needed));
+        assert!(program(&all).contains(needed));
+    }
+
+    // Each group alone, and back to every list.
+    worker.select_lists(Lists {
+        cookies: true,
+        ..Lists::NONE
+    });
+    let cookies = compile(&worker, 3);
+    assert!(hidden(&cookies, page, "#cookie-banner-lgpd"));
+    assert!(!blocks(&cookies, lowe, page, Resource::Script));
+    worker.select_lists(Lists::ALL);
+    let again = compile(&worker, 4);
+    assert_eq!(again.digest(), all.digest());
+    assert_eq!(again.coverage(), all.coverage());
+    assert_eq!(
+        worker.shutdown_until(Instant::now() + Duration::from_secs(5)),
+        BlockerShutdownOutcome::Clean
+    );
+}
+
+#[test]
+fn too_many_additional_rules_never_cost_the_core_lists() {
+    use zephium_blocker::{CompileLimitValues, CompileLimits, CompileTarget, Compiler};
+    let source = |id: &str, rules: usize| {
+        let text = (0..rules)
+            .map(|rule| format!("||{id}{rule}.invalid^\n"))
+            .collect();
+        zephium_blocker::FilterSource::new(SourceId::new(id).unwrap(), SourceFormat::Standard, text)
+    };
+    let compiler = Compiler::new(
+        CompileLimits::new(CompileLimitValues {
+            max_rules: 100,
+            ..CompileLimitValues::default()
+        })
+        .unwrap(),
+    );
+    let target = if cfg!(target_os = "windows") {
+        CompileTarget::Runtime
+    } else {
+        CompileTarget::WebKit
+    };
+    let kept = |lists: &[(&str, usize)]| {
+        compiler
+            .compile_fitting(
+                target,
+                lists.iter().map(|(id, rules)| source(id, *rules)).collect(),
+            )
+            .map(|rules| {
+                rules
+                    .report()
+                    .sources()
+                    .iter()
+                    .map(|source| source.id().as_str().to_owned())
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(
+        kept(&[("easylist", 60), ("abpindo", 20), ("peter-lowe", 20)]).unwrap(),
+        ["abpindo", "easylist", "peter-lowe"]
+    );
+    assert_eq!(
+        kept(&[("easylist", 60), ("abpindo", 20), ("peter-lowe", 30)]).unwrap(),
+        ["abpindo", "easylist"]
+    );
+    assert_eq!(
+        kept(&[("easylist", 60), ("abpindo", 50), ("peter-lowe", 1)]).unwrap(),
+        ["easylist"]
+    );
+    // The core lists alone past a limit are refused, as before.
+    assert!(kept(&[("easylist", 101)]).is_err());
+    assert!(kept(&[("easylist", 101), ("abpindo", 1)]).is_err());
 }
