@@ -1481,7 +1481,9 @@ export type AutofillPickOutcome =
 /**  The page refused the field; nothing was written. */
 "rejected" |
 /**  A transient failure; the list stays so the user can retry. */
-"failed";
+"failed" |
+/**  The list had only just come up. It stays, and nothing is said. */
+"too_soon";
 
 export type AutofillPromptAcceptInput = {
 	username: string | null,
@@ -3802,7 +3804,9 @@ export type PasswordTransferProblem =
 /**  Not a password export this browser can read. */
 "unknown_format" |
 /**  The vault, the file or the dialog could not be used. */
-"failed";
+"failed" |
+/**  The list had only just come up. It stays, and nothing is said. */
+"too_soon";
 
 export type PeekChanged = PeekView | null;
 
@@ -8920,7 +8924,9 @@ export type WorkServerOutcomeV1 = "ready" |
 /**  It did not answer in time. */
 "timeout" |
 /**  It answered outside the protocol or closed. */
-"failed";
+"failed" |
+/**  The list had only just come up. It stays, and nothing is said. */
+"too_soon";
 
 export type WorkServerRowV1 = {
 	server: WorkServerV1,

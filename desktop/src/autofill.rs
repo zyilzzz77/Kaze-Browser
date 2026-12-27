@@ -51,6 +51,10 @@ const BLUR_GRACE: Duration = Duration::from_secs(3);
 /// How long the field that gets the keyboard back may not ask for a list: the
 /// page tells of that as of any focus, and the list just closed would return.
 const QUIET_FOR: Duration = Duration::from_millis(700);
+/// How long a list must have been in sight before it can be chosen from. A page
+/// can move the focus, and with it put a list under a click or a key that was
+/// meant for something else.
+const SEEN_FOR: Duration = Duration::from_millis(500);
 /// The most logins or cards one list offers; it scrolls.
 const MAX_LISTED: usize = 100;
 /// How long an offer to save outlives the page it came from. A login that
@@ -392,6 +396,8 @@ pub(crate) enum AutofillListHold {
 
 struct ActiveFocusState {
     generation: u32,
+    /// Since when this field has a list. Typing on in it does not start over.
+    shown_at: Instant,
     hold: AutofillListHold,
     /// Set when the page reported a blur; the list stays pickable until
     /// [`BLUR_GRACE`] elapses or a terminal event clears it.
@@ -452,6 +458,8 @@ pub(crate) enum AutofillPickOutcome {
     Rejected,
     /// A transient failure; the list stays so the user can retry.
     Failed,
+    /// The list had only just come up. It stays, and nothing is said.
+    TooSoon,
 }
 
 /// The engine that fills pages. Weak so this module never extends the
@@ -518,6 +526,27 @@ fn expire_blurred(state: &mut RuntimeState, generation: u32) -> bool {
         state.focus = None;
     }
     expired
+}
+
+/// Since when the list about to be shown counts as seen: a list for the same
+/// field takes the time of the one it follows.
+fn shown_since(
+    state: &RuntimeState,
+    tab: ItemId,
+    field: &str,
+    kind: &str,
+    now: Instant,
+) -> Instant {
+    state
+        .focus
+        .as_ref()
+        .filter(|was| was.tab_id == tab && was.field_id == field && was.category == kind)
+        .map_or(now, |was| was.shown_at)
+}
+
+/// Whether the list has been in sight long enough to be meant.
+fn was_seen(focus: &ActiveFocusState, now: Instant) -> bool {
+    now.saturating_duration_since(focus.shown_at) >= SEEN_FOR
 }
 
 /// Notes what the person does with the list of `generation`. `Some(true)`
@@ -669,7 +698,7 @@ pub(crate) fn page_key(app: &AppHandle, tab: ItemId, command: &str) -> bool {
         state
             .focus
             .as_ref()
-            .is_some_and(|focus| focus.tab_id == tab)
+            .is_some_and(|focus| focus.tab_id == tab && was_seen(focus, Instant::now()))
     };
     if listed {
         emit_to_privileged(app, MAIN_LABEL, crate::EVENT_UI, &command);
@@ -988,8 +1017,10 @@ fn handle_focus(
     let generation = next_focus_generation();
     {
         let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        let shown_at = shown_since(&state, tab_id, &field_id, &category, Instant::now());
         state.focus = Some(ActiveFocusState {
             generation,
+            shown_at,
             hold: AutofillListHold::Released,
             blurred_at: None,
             tab_id,
@@ -1693,6 +1724,13 @@ pub(crate) async fn autofill_suggestion_pick(
     tauri::async_runtime::spawn_blocking(move || {
         let target = {
             let state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+            if state
+                .focus
+                .as_ref()
+                .is_some_and(|focus| !was_seen(focus, Instant::now()))
+            {
+                return AutofillPickOutcome::TooSoon;
+            }
             pick_target(&state, generation)
         };
         let Some(focus) = target else {
@@ -2588,6 +2626,7 @@ mod tests {
     fn focus_state(generation: u32) -> ActiveFocusState {
         ActiveFocusState {
             generation,
+            shown_at: Instant::now(),
             hold: AutofillListHold::Released,
             blurred_at: None,
             tab_id: ItemId::generate(),
@@ -2683,6 +2722,26 @@ mod tests {
         assert!(pick_target(&state, 5).is_some());
         hold_list(&mut state, 5, AutofillListHold::Released);
         assert!(state.may_list(tab, "card", now));
+    }
+
+    #[test]
+    fn a_list_must_have_been_seen_before_it_is_chosen_from() {
+        let state = RuntimeState {
+            focus: Some(focus_state(5)),
+            ..RuntimeState::default()
+        };
+        let focus = state.focus.as_ref().unwrap();
+        let (tab, start) = (focus.tab_id, focus.shown_at);
+        assert!(!was_seen(focus, start + Duration::from_millis(499)));
+        assert!(was_seen(focus, start + SEEN_FOR));
+        // Typing on in the field narrows the same list. Another field, kind or
+        // tab, to which a page may move the focus, starts a new one.
+        let later = start + Duration::from_secs(2);
+        assert_eq!(shown_since(&state, tab, "f1", "form", later), start);
+        assert_eq!(shown_since(&state, tab, "f2", "form", later), later);
+        assert_eq!(shown_since(&state, tab, "f1", "payment", later), later);
+        let other = ItemId::generate();
+        assert_eq!(shown_since(&state, other, "f1", "form", later), later);
     }
 
     #[test]

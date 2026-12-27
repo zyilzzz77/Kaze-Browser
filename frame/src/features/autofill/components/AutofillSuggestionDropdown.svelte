@@ -21,6 +21,7 @@
   let notice = $derived(autofill.notice());
   let open = $derived(suggestions !== null && suggestions.items.length > 0);
   let selectedIndex = $state(0);
+  let current = $derived(suggestions?.items[selectedIndex]);
   // What is kept in the vault is managed there; form answers are not.
   let vaulted = $derived(suggestions?.items.some((item) => item.kind !== "form") ?? false);
   let viewport = $state({ width: window.innerWidth, height: window.innerHeight });
@@ -199,9 +200,7 @@
       role="listbox"
       tabindex="-1"
       aria-label={m.autofill_suggestions_label()}
-      aria-activedescendant={suggestions.items[selectedIndex]
-        ? optionId(suggestions.items[selectedIndex])
-        : undefined}
+      aria-activedescendant={current && optionId(current)}
       bind:this={list}
     >
       {#each suggestions.items as item, index (item.id)}

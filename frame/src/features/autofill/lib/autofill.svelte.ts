@@ -23,7 +23,7 @@ let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 const NOTICE_MS = 4000;
 
-function noticeFor(outcome: Exclude<AutofillPickOutcome, "filled">): string {
+function noticeFor(outcome: Exclude<AutofillPickOutcome, "filled" | "too_soon">): string {
   if (outcome === "stale") return m.autofill_pick_stale();
   if (outcome === "rejected") return m.autofill_pick_rejected();
   return m.autofill_pick_failed();
@@ -124,6 +124,8 @@ export const autofill = {
     } finally {
       picking = false;
     }
+    // The list had only just come up: the press may have been for the page.
+    if (outcome === "too_soon") return outcome;
     if (outcome === "filled") {
       if (currentSuggestions?.generation === current.generation) currentSuggestions = null;
       setNotice(null, current.rect);
