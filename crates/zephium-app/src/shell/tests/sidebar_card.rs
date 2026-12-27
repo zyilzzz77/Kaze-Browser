@@ -292,10 +292,15 @@ fn switching_layouts_from_settings_leaves_no_card_and_every_tab_opens() {
     navigate_and_commit(&mut shell, second, "second.example");
     raise_hidden_card(&mut shell);
     let top = layout::TOP_BAR_HEIGHT;
+    let gutter = layout::HIDDEN_PAGE_GUTTER;
 
     for (value, page) in [
         ("horizontal", Rect::new(8.0, top, 1184.0, 800.0 - top - 8.0)),
-        ("vertical", Rect::new(8.0, 8.0, 1184.0, 784.0)),
+        // The column is hidden, so the page begins at its narrow gutter.
+        (
+            "vertical",
+            Rect::new(gutter, 8.0, 1200.0 - 8.0 - gutter, 784.0),
+        ),
         ("horizontal", Rect::new(8.0, top, 1184.0, 800.0 - top - 8.0)),
     ] {
         shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::Settings)));
