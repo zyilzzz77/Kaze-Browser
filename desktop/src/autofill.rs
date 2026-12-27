@@ -396,8 +396,10 @@ pub(crate) enum AutofillListHold {
 
 struct ActiveFocusState {
     generation: u32,
-    /// Since when this field has a list. Typing on in it does not start over.
+    /// Since when this field has a list, where it is. Typing on in it does not
+    /// start over.
     shown_at: Instant,
+    at: [f64; 4],
     hold: AutofillListHold,
     /// Set when the page reported a blur; the list stays pickable until
     /// [`BLUR_GRACE`] elapses or a terminal event clears it.
@@ -528,19 +530,31 @@ fn expire_blurred(state: &mut RuntimeState, generation: u32) -> bool {
     expired
 }
 
-/// Since when the list about to be shown counts as seen: a list for the same
-/// field takes the time of the one it follows.
+/// Since when the list about to be shown counts as seen: one for the same
+/// field takes the time of the list it follows. A field that lost the focus,
+/// or that the page moved, perhaps under the pointer, starts over.
 fn shown_since(
     state: &RuntimeState,
     tab: ItemId,
     field: &str,
     kind: &str,
+    at: [f64; 4],
     now: Instant,
 ) -> Instant {
     state
         .focus
         .as_ref()
-        .filter(|was| was.tab_id == tab && was.field_id == field && was.category == kind)
+        .filter(|was| {
+            was.tab_id == tab
+                && was.field_id == field
+                && was.category == kind
+                && was.blurred_at.is_none()
+                && was
+                    .at
+                    .iter()
+                    .zip(at)
+                    .all(|(was, is)| (was - is).abs() <= 2.0)
+        })
         .map_or(now, |was| was.shown_at)
 }
 
@@ -1017,10 +1031,12 @@ fn handle_focus(
     let generation = next_focus_generation();
     {
         let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
-        let shown_at = shown_since(&state, tab_id, &field_id, &category, Instant::now());
+        let at = [rect.x, rect.y, rect.width, rect.height];
+        let shown_at = shown_since(&state, tab_id, &field_id, &category, at, Instant::now());
         state.focus = Some(ActiveFocusState {
             generation,
             shown_at,
+            at,
             hold: AutofillListHold::Released,
             blurred_at: None,
             tab_id,
@@ -2627,6 +2643,7 @@ mod tests {
         ActiveFocusState {
             generation,
             shown_at: Instant::now(),
+            at: [10.0, 20.0, 200.0, 32.0],
             hold: AutofillListHold::Released,
             blurred_at: None,
             tab_id: ItemId::generate(),
@@ -2726,22 +2743,28 @@ mod tests {
 
     #[test]
     fn a_list_must_have_been_seen_before_it_is_chosen_from() {
-        let state = RuntimeState {
+        let mut state = RuntimeState {
             focus: Some(focus_state(5)),
             ..RuntimeState::default()
         };
         let focus = state.focus.as_ref().unwrap();
-        let (tab, start) = (focus.tab_id, focus.shown_at);
+        let (tab, start, at) = (focus.tab_id, focus.shown_at, focus.at);
         assert!(!was_seen(focus, start + Duration::from_millis(499)));
         assert!(was_seen(focus, start + SEEN_FOR));
-        // Typing on in the field narrows the same list. Another field, kind or
-        // tab, to which a page may move the focus, starts a new one.
+        // Typing on in the field narrows the same list. Another field, kind,
+        // place or tab, to which a page may move the focus, starts a new one.
         let later = start + Duration::from_secs(2);
-        assert_eq!(shown_since(&state, tab, "f1", "form", later), start);
-        assert_eq!(shown_since(&state, tab, "f2", "form", later), later);
-        assert_eq!(shown_since(&state, tab, "f1", "payment", later), later);
-        let other = ItemId::generate();
-        assert_eq!(shown_since(&state, other, "f1", "form", later), later);
+        let since = |state: &RuntimeState, tab, field, kind, at| {
+            shown_since(state, tab, field, kind, at, later)
+        };
+        assert_eq!(since(&state, tab, "f1", "form", at), start);
+        assert_eq!(since(&state, tab, "f2", "form", at), later);
+        assert_eq!(since(&state, tab, "f1", "payment", at), later);
+        assert_eq!(since(&state, ItemId::generate(), "f1", "form", at), later);
+        let moved = [at[0], at[1] + 40.0, at[2], at[3]];
+        assert_eq!(since(&state, tab, "f1", "form", moved), later);
+        mark_blurred(&mut state, start);
+        assert_eq!(since(&state, tab, "f1", "form", at), later);
     }
 
     #[test]
