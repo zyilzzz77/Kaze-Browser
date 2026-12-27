@@ -45,7 +45,12 @@ async fn six_folders_and_a_manifest_are_made_once() {
         Layout::find(&google.http, "t", VERSION).await.unwrap(),
         None
     );
+    google.asked();
     let mut first = Layout::ensure(&google.http, "t", VERSION).await.unwrap();
+    // Creating a fresh version folder only checks root once, creates root + 6
+    // subfolders, and never queries files inside brand-new empty folders.
+    let initial_calls = google.asked();
+    assert_eq!(initial_calls.len(), 8, "{initial_calls:?}");
     first
         .push(
             &google.http,

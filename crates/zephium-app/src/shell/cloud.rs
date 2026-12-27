@@ -11,7 +11,144 @@ use zephium_core::item::{Item, ItemKind, TabContent};
 use zephium_core::profiles::{profile_name, ProfileAvatar, ProfileKind};
 use zephium_core::spaces::space_name;
 
+#[derive(Clone, Debug)]
+pub(super) struct CloudSignIn {
+    pub id: ItemId,
+    pub port: u16,
+    pub auth_origin: url::Origin,
+}
+
+fn is_loopback_callback(url: &url::Url, port: u16) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == Some(port)
+}
+
+fn still_on_sign_in_flow(url: &url::Url, sign_in: &CloudSignIn) -> bool {
+    is_loopback_callback(url, sign_in.port)
+        || url.origin() == sign_in.auth_origin
+        || (url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|host| host == "accounts.google.com" || host.ends_with(".google.com")))
+}
+
 impl Shell {
+    /// Opens the Cloud & Sync Google OAuth page in a dedicated regular tab
+    /// tracked by its ephemeral loopback callback `port`.
+    pub(super) fn open_cloud_sign_in(&mut self, url: String, port: u16) {
+        if !self.bootstrapped {
+            return;
+        }
+        let Some(parsed) = zephium_core::navigation::external_target(&url) else {
+            return;
+        };
+        if self.private_shown() {
+            let _ = self.operation_leave_private();
+        }
+        if self.active_browser_page().is_some() && !self.browser_return_ready {
+            self.browser_after_return = Some(Box::new(Command::OpenCloudSignIn { url, port }));
+            let _ = self.operation_show_browser_page(None);
+            return;
+        }
+        let position = self
+            .tab_preferences
+            .external_position
+            .unwrap_or(self.tab_preferences.new_position);
+        let Some((id, mut effects)) = self.open_tab_at(position) else {
+            return;
+        };
+        let auth_origin = parsed.origin();
+        effects.extend(self.items.navigate(id, parsed.as_str()));
+        let _ = self.commit(effects);
+        self.cloud_sign_in = Some(CloudSignIn {
+            id,
+            port,
+            auth_origin,
+        });
+        (self.emit)(Projection::ExternalTabsOpened);
+    }
+
+    /// Safely closes only the OAuth callback tab matching `http://127.0.0.1:{port}`
+    /// (or the tracked OAuth tab while still on the sign-in flow). Safe no-op
+    /// if the person already closed or repurposed the tab.
+    pub(super) fn close_cloud_sign_in(&mut self, port: u16) {
+        if matches!(
+            self.browser_after_return.as_deref(),
+            Some(Command::OpenCloudSignIn { port: queued, .. }) if *queued == port
+        ) {
+            self.browser_after_return = None;
+        }
+        let tracked = if self
+            .cloud_sign_in
+            .as_ref()
+            .is_some_and(|sign_in| sign_in.port == port)
+        {
+            self.cloud_sign_in.take()
+        } else {
+            None
+        };
+        let mini_matches: Vec<WindowId> = self
+            .mini
+            .windows
+            .keys()
+            .copied()
+            .filter(|window| {
+                self.windows
+                    .get(*window)
+                    .and_then(|win| win.active)
+                    .and_then(|page| self.items.tab(page).map(|tab| (page, tab)))
+                    .is_some_and(|(page, tab)| {
+                        tab.url
+                            .as_ref()
+                            .is_some_and(|url| is_loopback_callback(url, port))
+                            || tracked.as_ref().is_some_and(|sign_in| {
+                                sign_in.id == page
+                                    && tab
+                                        .url
+                                        .as_ref()
+                                        .is_none_or(|url| still_on_sign_in_flow(url, sign_in))
+                            })
+                    })
+            })
+            .collect();
+        for window in mini_matches {
+            let _ = self.close_mini(window);
+        }
+        let Some(space) = self.windows.focused().map(|window| window.space) else {
+            return;
+        };
+        let matching: Vec<ItemId> = self
+            .regular_tabs(space)
+            .into_iter()
+            .filter(|id| {
+                self.items
+                    .tab(*id)
+                    .filter(|tab| tab.content == TabContent::Web)
+                    .is_some_and(|tab| {
+                        tab.url
+                            .as_ref()
+                            .is_some_and(|url| is_loopback_callback(url, port))
+                            || tracked.as_ref().is_some_and(|sign_in| {
+                                sign_in.id == *id
+                                    && tab
+                                        .url
+                                        .as_ref()
+                                        .is_none_or(|url| still_on_sign_in_flow(url, sign_in))
+                            })
+                    })
+            })
+            .collect();
+        for id in matching {
+            let _ = self.close(id);
+        }
+        let before = self.recently_closed.len();
+        self.recently_closed.retain(|entry| {
+            !url::Url::parse(&entry.url).is_ok_and(|url| is_loopback_callback(&url, port))
+        });
+        if self.recently_closed.len() != before {
+            self.project_recently_closed_if_changed();
+            self.schedule_persist();
+        }
+    }
     /// Every Space of every profile that keeps anything.
     pub(super) fn cloud_places(&self) -> Vec<CloudPlace> {
         let mut places = Vec::new();

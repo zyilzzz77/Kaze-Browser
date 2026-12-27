@@ -132,23 +132,21 @@ impl Drive<'_> {
             .map(|found| found.id))
     }
 
-    /// The folder of this name, made only when there is none.
-    pub async fn folder(&self, parent: Option<&str>, name: &str) -> Result<String, CloudError> {
-        let there = match parent {
-            Some(parent) => self.child(parent, name).await?,
-            None => self
-                .search(&format!(
-                    "name = '{}' and mimeType = '{FOLDER}' and trashed = false",
-                    quoted(name)
-                ))
-                .await?
-                .into_iter()
-                .find(|found| found.name == name)
-                .map(|found| found.id),
-        };
-        if let Some(id) = there {
-            return Ok(id);
-        }
+    /// Folders directly inside `parent`.
+    pub async fn sub_folders(&self, parent: &str) -> Result<Vec<Found>, CloudError> {
+        self.search(&format!(
+            "mimeType = '{FOLDER}' and '{}' in parents and trashed = false",
+            quoted(parent)
+        ))
+        .await
+    }
+
+    /// Creates a new folder without looking first.
+    pub async fn make_folder(
+        &self,
+        parent: Option<&str>,
+        name: &str,
+    ) -> Result<String, CloudError> {
         let mut about = json!({ "name": name, "mimeType": FOLDER });
         if let Some(parent) = parent {
             about["parents"] = json!([parent]);
@@ -162,6 +160,23 @@ impl Drive<'_> {
             .header("content-type", "application/json")
             .body(about.to_string());
         made(&self.ask(request, SMALL).await?)
+    }
+
+    /// Top-level folder of this name, made only when missing (`true` if made).
+    pub async fn root_folder(&self, name: &str) -> Result<(String, bool), CloudError> {
+        let there = self
+            .search(&format!(
+                "name = '{}' and mimeType = '{FOLDER}' and trashed = false",
+                quoted(name)
+            ))
+            .await?
+            .into_iter()
+            .find(|found| found.name == name)
+            .map(|found| found.id);
+        match there {
+            Some(id) => Ok((id, false)),
+            None => Ok((self.make_folder(None, name).await?, true)),
+        }
     }
 
     /// Writes a file: over the one with `id`, or a new one in `parent`.

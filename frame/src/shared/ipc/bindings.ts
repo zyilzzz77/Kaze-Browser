@@ -783,6 +783,8 @@ export const commands = {
 	/**  Whether this build and system can do it at all. */
 	available: boolean,
 	connected: boolean,
+	/**  A sign-in flow is currently active and can be cancelled. */
+	signing_in: boolean,
 	/**  Google no longer takes the sign-in. */
 	expired: boolean,
 	name: string,
@@ -2198,7 +2200,7 @@ export type CloudImportReport = {
 	extensions: string[],
 };
 
-export type CloudPhase = "idle" | "signing_in" | "looking" | "sealing" | "uploading" | "finishing" | "downloading" | "restoring";
+export type CloudPhase = "idle" | "signing_in" | "connecting" | "looking" | "sealing" | "uploading" | "finishing" | "downloading" | "restoring";
 
 export type CloudProblem =
 /**  Another backup or restore is under way. */
@@ -2214,6 +2216,8 @@ export type CloudSyncStatus = {
 	/**  Whether this build and system can do it at all. */
 	available: boolean,
 	connected: boolean,
+	/**  A sign-in flow is currently active and can be cancelled. */
+	signing_in: boolean,
 	/**  Google no longer takes the sign-in. */
 	expired: boolean,
 	name: string,

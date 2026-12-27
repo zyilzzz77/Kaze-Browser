@@ -54,6 +54,13 @@ pub(crate) trait Host: Send + Sync + 'static {
     fn route(&self) -> Result<Route, CloudError>;
     /// Opens Google's page in a regular tab, in front.
     fn open_page(&self, address: &str) -> bool;
+    fn open_sign_in(&self, address: &str, port: u16) -> bool {
+        let _ = port;
+        self.open_page(address)
+    }
+    fn close_sign_in(&self, port: u16) {
+        let _ = port;
+    }
     fn show_settings(&self);
     /// Something the page shows is not as it was.
     fn changed(&self);
@@ -155,6 +162,21 @@ impl Host for Browser {
         // when a private window or Settings is in front.
         self.shell()
             .is_some_and(|shell| shell.dispatch(Command::OpenExternal(vec![address.to_owned()])))
+    }
+
+    fn open_sign_in(&self, address: &str, port: u16) -> bool {
+        self.shell().is_some_and(|shell| {
+            shell.dispatch(Command::OpenCloudSignIn {
+                url: address.to_owned(),
+                port,
+            })
+        })
+    }
+
+    fn close_sign_in(&self, port: u16) {
+        if let Some(shell) = self.shell() {
+            shell.dispatch(Command::CloseCloudSignIn(port));
+        }
     }
 
     fn show_settings(&self) {
@@ -277,6 +299,7 @@ pub(crate) struct CloudCategoryView {
 pub(crate) enum CloudPhase {
     Idle,
     SigningIn,
+    Connecting,
     Looking,
     Sealing,
     Uploading,
@@ -362,6 +385,8 @@ pub(crate) struct CloudSyncStatus {
     /// Whether this build and system can do it at all.
     pub available: bool,
     pub connected: bool,
+    /// A sign-in flow is currently active and can be cancelled.
+    pub signing_in: bool,
     /// Google no longer takes the sign-in.
     pub expired: bool,
     pub name: String,
@@ -412,6 +437,7 @@ fn view(service: &Service) -> CloudSyncStatus {
     let (phase, at) = match live.phase {
         Phase::Idle => (CloudPhase::Idle, None),
         Phase::SigningIn => (CloudPhase::SigningIn, None),
+        Phase::Connecting => (CloudPhase::Connecting, None),
         Phase::Looking => (CloudPhase::Looking, None),
         Phase::Sealing => (CloudPhase::Sealing, None),
         Phase::Uploading(category) => (CloudPhase::Uploading, Some(category.into())),
@@ -422,6 +448,7 @@ fn view(service: &Service) -> CloudSyncStatus {
     CloudSyncStatus {
         available: service.available(),
         connected: account.is_some(),
+        signing_in: live.sign_in.is_some(),
         expired: live.expired,
         changes: categories.iter().any(|one| {
             one.enabled

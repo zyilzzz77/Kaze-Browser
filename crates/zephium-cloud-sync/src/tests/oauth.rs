@@ -194,8 +194,25 @@ async fn what_google_refuses_is_told_apart() {
             told
         );
     }
-    // The person may untick Drive on Google's page.
-    google.state.lock().unwrap().scope = Some("openid email profile".into());
+    // The person may untick Drive on Google's page, or omit scope entirely.
+    for missing in ["openid email profile", ""] {
+        google.state.lock().unwrap().scope = Some(missing.into());
+        let pkce = Pkce::new().unwrap();
+        assert_eq!(
+            exchange(&google.http, &credentials(), &pkce, "code", "x", 0)
+                .await
+                .unwrap_err(),
+            CloudError::MissingPermission
+        );
+    }
+    google.state.lock().unwrap().refuse.push((
+        200,
+        serde_json::json!({
+            "access_token": "access",
+            "refresh_token": "refresh",
+            "expires_in": 3600
+        }),
+    ));
     let pkce = Pkce::new().unwrap();
     assert_eq!(
         exchange(&google.http, &credentials(), &pkce, "code", "x", 0)
@@ -204,4 +221,43 @@ async fn what_google_refuses_is_told_apart() {
         CloudError::MissingPermission
     );
     assert!(SCOPES.contains("drive.file") && !SCOPES.contains("auth/drive "));
+}
+
+#[tokio::test]
+async fn idle_preconnect_sockets_never_delay_the_oauth_callback() {
+    let pkce = Pkce::new().unwrap();
+    let state = pkce.parts().1.to_owned();
+    let port = Loopback::open().await.unwrap();
+    let address = port.address();
+    let at = address.strip_prefix("http://").unwrap().to_owned();
+
+    // Three idle speculative TCP sockets open ahead of the redirect and send
+    // nothing at all, just like Chromium's preconnect socket pool.
+    let mut idle = Vec::new();
+    for _ in 0..3 {
+        idle.push(tokio::net::TcpStream::connect(&at).await.unwrap());
+    }
+    // Give the accept loop a moment to pick up the silent sockets first.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let started = tokio::time::Instant::now();
+    let addr = address.clone();
+    let callback =
+        tokio::spawn(
+            async move { knock(&addr, &format!("/?state={state}&code=fast-ok"), None).await },
+        );
+    let code = port
+        .code(&pkce, Duration::from_secs(10), std::future::pending())
+        .await
+        .unwrap();
+    assert_eq!(code.as_str(), "fast-ok");
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "callback took {:?}, stalled by idle preconnect",
+        started.elapsed()
+    );
+    let html = callback.await.unwrap();
+    assert!(html.contains("Connection: close"));
+    assert!(html.contains("Terhubung ke Zephium Cloud By Lydev"));
+    drop(idle);
 }

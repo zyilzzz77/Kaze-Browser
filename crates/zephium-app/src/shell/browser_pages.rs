@@ -430,7 +430,7 @@ impl Shell {
         // opens all the same. Its page is not shown before the chrome names it.
         let handed_over = matches!(
             self.browser_after_return.as_deref(),
-            Some(Command::OpenExternal(_))
+            Some(Command::OpenExternal(_) | Command::OpenCloudSignIn { .. })
         );
         if !accepted && handed_over && !std::mem::replace(&mut self.browser_return_retried, true) {
             let _ = self.request_browser_return();

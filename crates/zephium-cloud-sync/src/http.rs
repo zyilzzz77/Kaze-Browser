@@ -66,7 +66,7 @@ impl Http {
             .redirect(Policy::none())
             .connect_timeout(CONNECT)
             .timeout(ANSWER)
-            .pool_max_idle_per_host(1)
+            .pool_max_idle_per_host(6)
             .pool_idle_timeout(Duration::from_secs(20));
         let routed = match route {
             Route::System => base,

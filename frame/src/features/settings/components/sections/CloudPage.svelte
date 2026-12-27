@@ -8,14 +8,7 @@
   } from "@hugeicons/core-free-icons";
   import * as notices from "$session/notice.svelte";
   import * as m from "$shared/i18n/messages";
-  import {
-    commands,
-    type CloudCategory,
-    type CloudImportReport,
-    type CloudProblem,
-    type CloudSyncStatus,
-  } from "$shared/ipc/bindings";
-  import { events } from "$shared/ipc/native-events";
+  import type { CloudCategory, CloudImportReport } from "$shared/ipc/bindings";
   import Badge from "$shared/ui/Badge";
   import Button from "$shared/ui/Button";
   import Checkbox from "$shared/ui/Checkbox";
@@ -23,127 +16,56 @@
   import SettingsGroup from "$shared/ui/SettingsGroup";
   import SettingsRow from "$shared/ui/SettingsRow";
   import Switch from "$shared/ui/Switch";
-  import { backedUp, categories, problemText, progressText, savedAt } from "../../lib/cloud-sync";
+  import { categories, problemText, progressText, savedAt, signInText } from "../../lib/cloud-sync";
+  import * as cloud from "../../lib/cloud-sync-state.svelte";
   import DriveLogo from "../cloud/DriveLogo.svelte";
 
   // Neither dialog is part of looking at the page.
   const loadImport = () => import("../cloud/CloudImport.svelte");
   const loadPassphrase = () => import("../cloud/CloudPassphrase.svelte");
 
-  /** How long a finished backup says so. */
-  const DONE_MS = 4000;
-
-  let status = $state.raw<CloudSyncStatus | null>(null);
-  let loaded = $state(false);
-  let problem = $state<CloudProblem | null>(null);
-  let connecting = $state(false);
-  let exporting = $state(false);
-  let done = $state(false);
-  let doneTimer: ReturnType<typeof setTimeout> | undefined;
   let importing = $state(false);
   /** Whether a backup waits for the passphrase being asked. */
   let asking = $state<"backup" | "set" | null>(null);
   let missing = $state.raw<string[]>([]);
 
-  let signingIn = $derived(connecting || status?.phase === "signing_in");
-  let working = $derived(status !== null && !["idle", "signing_in"].includes(status.phase));
-  let busy = $derived(working || exporting);
+  let status = $derived(cloud.status());
+  let loaded = $derived(cloud.loaded());
+  let signingIn = $derived(cloud.signingIn());
+  let busy = $derived(cloud.busy());
+  let done = $derived(cloud.done());
   let progress = $derived(status ? progressText(status) : null);
   // What was just asked says more than what went wrong before.
-  let shownProblem = $derived(problem ?? (busy ? null : (status?.problem ?? null)));
+  let shownProblem = $derived(cloud.problem() ?? (busy ? null : (status?.problem ?? null)));
   let waiting = $derived(
     status !== null &&
       !status.has_passphrase &&
       status.categories.some((one) => one.category === "passwords" && one.enabled && one.items > 0),
   );
 
-  async function refresh() {
-    try {
-      status = await commands.cloudSyncStatus();
-    } catch {
-      problem = "failed";
-    } finally {
-      loaded = true;
-    }
-  }
-
-  onMount(() => {
-    let gone = false;
-    let stop: (() => void) | undefined;
-    void events.cloudSyncChanged
-      .listen((event) => (status = event.payload.status))
-      .then((unlisten) => {
-        if (gone) unlisten();
-        else stop = unlisten;
-      });
-    void refresh();
-    return () => {
-      gone = true;
-      stop?.();
-      clearTimeout(doneTimer);
-    };
-  });
-
-  /** Runs one command and keeps what it says went wrong. */
-  async function run(
-    work: () => Promise<{ status: "ok" } | { status: "error"; error: CloudProblem }>,
-  ): Promise<boolean> {
-    problem = null;
-    try {
-      const answer = await work();
-      if (answer.status === "ok") return true;
-      // Stopping is no failure, and a choice has its own banner.
-      if (answer.error !== "cancelled" && answer.error !== "held") problem = answer.error;
-    } catch {
-      problem = "failed";
-    }
-    return false;
-  }
-
-  async function connect() {
-    if (signingIn) return;
-    connecting = true;
-    await run(() => commands.cloudSyncConnect());
-    connecting = false;
-    await refresh();
-  }
+  onMount(() => cloud.mount());
 
   async function disconnect() {
-    await run(() => commands.cloudSyncDisconnect());
+    await cloud.disconnect();
     missing = [];
-    await refresh();
-  }
-
-  async function backUp(overwrite = false) {
-    if (!status || busy) return;
-    clearTimeout(doneTimer);
-    done = false;
-    exporting = true;
-    const chosen = backedUp(status);
-    const finished = await run(() => commands.cloudSyncExport(chosen, overwrite));
-    await refresh();
-    exporting = false;
-    if (!finished) return;
-    done = true;
-    doneTimer = setTimeout(() => (done = false), DONE_MS);
   }
 
   /** The first backup with logins needs something to seal them with. */
   function exportNow() {
     if (waiting) asking = "backup";
-    else void backUp();
+    else void cloud.backUp();
   }
 
   async function passphraseSet() {
     const backup = asking === "backup";
     asking = null;
-    await refresh();
-    if (backup) void backUp();
+    await cloud.refresh();
+    if (backup) void cloud.backUp();
   }
 
   function skipPassphrase() {
     asking = null;
-    void backUp();
+    void cloud.backUp();
   }
 
   function restored(report: CloudImportReport) {
@@ -151,24 +73,16 @@
     missing = report.extensions;
     const items = report.changed.reduce((sum, one) => sum + one.items, 0);
     notices.show(m.cloud_import_done({ count: items }), "data");
-    void refresh();
+    void cloud.refresh();
   }
 
-  async function choose(auto: boolean, category?: CloudCategory, on = true) {
-    if (!status) return;
-    const chosen = status.categories
-      .filter((one) => (one.category === category ? on : one.enabled))
-      .map((one) => one.category);
-    await run(() => commands.cloudSyncSetPreferences(auto, chosen));
-    await refresh();
-  }
-
-  async function openFolder() {
-    if (!(await commands.cloudSyncOpenDriveFolder().catch(() => false))) problem = "failed";
+  function handleVisibilityChange() {
+    if (!document.hidden) void cloud.refresh();
   }
 </script>
 
-<svelte:window onfocus={() => void refresh()} />
+<svelte:window onfocus={() => void cloud.refresh()} />
+<svelte:document onvisibilitychange={handleVisibilityChange} />
 
 <div class="cloud-page" data-setting="cloud.root">
   <section class="hero" aria-labelledby="cloud-title">
@@ -179,17 +93,22 @@
         {#if status.name}<p>{status.email}</p>{/if}
       </div>
       <div class="acts">
-        <Badge tone={status.expired ? "warning" : "success"} dot>
-          {status.expired ? m.cloud_expired() : m.cloud_connected()}
-        </Badge>
-        {#if status.expired}
-          <Button variant="primary" pending={signingIn} onclick={() => void connect()}>
-            {m.cloud_sign_in_again()}
+        {#if status.signing_in}
+          <span class="waiting" role="status">{signInText(status)}</span>
+          <Button onclick={() => void cloud.cancel()}>{m.cloud_cancel()}</Button>
+        {:else}
+          <Badge tone={status.expired ? "warning" : "success"} dot>
+            {status.expired ? m.cloud_expired() : m.cloud_connected()}
+          </Badge>
+          {#if status.expired}
+            <Button variant="primary" pending={signingIn} onclick={() => void cloud.connect()}>
+              {m.cloud_sign_in_again()}
+            </Button>
+          {/if}
+          <Button variant="ghost" disabled={busy} onclick={() => void disconnect()}>
+            {m.cloud_disconnect()}
           </Button>
         {/if}
-        <Button variant="ghost" disabled={busy} onclick={() => void disconnect()}>
-          {m.cloud_disconnect()}
-        </Button>
       </div>
       <dl class="facts">
         <div>
@@ -212,7 +131,7 @@
           variant="ghost"
           size="compact"
           disabled={!status.has_folder}
-          onclick={() => void openFolder()}
+          onclick={() => void cloud.openFolder()}
         >
           {m.cloud_open_drive()}<Icon icon={ArrowUpRight01Icon} size={14} />
         </Button>
@@ -228,10 +147,14 @@
       </div>
       <div class="connect">
         {#if signingIn}
-          <span class="waiting" role="status">{m.cloud_waiting()}</span>
-          <Button onclick={() => void commands.cloudSyncCancel()}>{m.cloud_cancel()}</Button>
+          <span class="waiting" role="status">{signInText(status)}</span>
+          <Button onclick={() => void cloud.cancel()}>{m.cloud_cancel()}</Button>
         {:else}
-          <Button variant="primary" disabled={!status?.available} onclick={() => void connect()}>
+          <Button
+            variant="primary"
+            disabled={!status?.available}
+            onclick={() => void cloud.connect()}
+          >
             <DriveLogo size={16} />{m.cloud_connect()}
           </Button>
         {/if}
@@ -269,7 +192,7 @@
             <Button variant="primary" disabled={busy} onclick={() => (importing = true)}>
               {m.cloud_hold_import()}
             </Button>
-            <Button disabled={busy} onclick={() => void backUp(true)}>
+            <Button disabled={busy} onclick={() => void cloud.backUp(true)}>
               {m.cloud_hold_overwrite()}
             </Button>
           </div>
@@ -287,7 +210,7 @@
           label={m.cloud_auto()}
           labelHidden
           checked={status.auto_backup}
-          onchange={(checked) => void choose(checked)}
+          onchange={(checked) => void cloud.choose(checked)}
         />
       </SettingsRow>
     </SettingsGroup>
@@ -302,7 +225,8 @@
               labelHidden
               checked={one.enabled}
               disabled={busy}
-              onchange={(checked) => void choose(status!.auto_backup, one.category, checked)}
+              onchange={(checked: boolean) =>
+                void cloud.choose(status!.auto_backup, one.category as CloudCategory, checked)}
             />
             <div class="what">
               <strong>{about.title()}</strong>

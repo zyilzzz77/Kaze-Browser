@@ -979,6 +979,15 @@ pub enum Command {
     /// `navigation::external_target`. Each opens in a new tab; any that
     /// arrive before the session is restored wait for it.
     OpenExternal(Vec<String>),
+    /// Opens the Cloud & Sync OAuth consent page in a regular tab tracked by
+    /// its ephemeral loopback callback `port`.
+    OpenCloudSignIn {
+        url: String,
+        port: u16,
+    },
+    /// Closes the Cloud & Sync OAuth callback tab matching `http://127.0.0.1:{port}`
+    /// (or the tracked tab of that OAuth session if still on the sign-in flow).
+    CloseCloudSignIn(u16),
     /// The desktop built the native window for a mini window the shell
     /// opened, and the engine took its handle.
     MiniAttached {

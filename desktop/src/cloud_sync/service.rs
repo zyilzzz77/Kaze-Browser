@@ -30,6 +30,8 @@ pub(super) enum Phase {
     Idle,
     /// The person is on Google's page.
     SigningIn,
+    /// Google answered; turning the code into keys and reading who signed in.
+    Connecting,
     Looking,
     Sealing,
     Uploading(Category),
@@ -77,7 +79,7 @@ pub(super) struct Live {
     /// Google no longer takes the keys: the person has to sign in again.
     pub expired: bool,
     pub look: Look,
-    sign_in: Option<Arc<Notify>>,
+    pub sign_in: Option<Arc<Notify>>,
 }
 
 pub(super) struct Service {
@@ -202,7 +204,11 @@ impl Service {
     fn wake(&self) {
         let awake = {
             let live = self.live();
-            live.signed.is_some() && live.choices.auto && !live.expired && live.state.hold.is_none()
+            live.signed.is_some()
+                && live.sign_in.is_none()
+                && live.choices.auto
+                && !live.expired
+                && live.state.hold.is_none()
         };
         self.awake
             .store(awake && self.available(), Ordering::Release);
@@ -410,7 +416,7 @@ impl Service {
             Ok(()) => {
                 self.look_again().await;
                 self.rest();
-                // Back from Google's page to this one.
+                // Ensure Settings is in front even if the person switched away.
                 self.host.show_settings();
                 Ok(())
             }
@@ -419,6 +425,9 @@ impl Service {
                     self.live().problem = Some(error);
                 }
                 self.rest();
+                if error != CloudError::Cancelled {
+                    self.host.show_settings();
+                }
                 Err(error.into())
             }
         }
@@ -429,49 +438,140 @@ impl Service {
         let http = self.http()?;
         let pkce = Pkce::new()?;
         let port = Loopback::open().await?;
+        let callback_port = port.port();
         let back = port.address();
         if !self
             .host
-            .open_page(pkce.page(&http, credentials, &back).as_str())
+            .open_sign_in(pkce.page(&http, credentials, &back).as_str(), callback_port)
         {
             return Err(CloudError::Local);
         }
-        let code = port.code(&pkce, SIGN_IN_FOR, cancelled.notified()).await?;
-        self.enter(Phase::Looking);
-        let tokens = exchange(&http, credentials, &pkce, &code, &back, now()).await?;
-        let account = profile(&http, &tokens).await?;
-        let backups = Backup::list(&http, &tokens.access).await?;
-
-        let mut state = self.live().state.clone();
-        if state.synced.account != account.id {
-            // Another account knows nothing of what went to the last one.
-            state = State::default();
-            state.synced.account.clone_from(&account.id);
-        }
-        // Never backed up from here, while Drive holds a backup: this is a new
-        // computer, or a new Windows on the old one. What it has now must not
-        // go over what is there before the person has said so.
-        let latest = backups
-            .iter()
-            .find_map(|backup| Some((backup, backup.manifest.as_ref()?)))
-            .filter(|(_, manifest)| !manifest.categories.is_empty());
-        state.hold = match latest {
-            Some((backup, manifest)) if !state.settled => Some(found(&backup.version, manifest)),
-            _ => state.hold,
+        let code = match port.code(&pkce, SIGN_IN_FOR, cancelled.notified()).await {
+            Ok(code) => code,
+            Err(error) => {
+                self.host.close_sign_in(callback_port);
+                return Err(error);
+            }
         };
-        state.settled |= state.hold.is_none();
-        if state.hold.is_none() && state.synced.version != self.version {
-            state.layout = Layout::ensure(&http, &tokens.access, &self.version).await?;
+        // Return from Google's callback tab to Settings immediately so the
+        // person watches the live connection progress instead of a dead tab.
+        self.enter(Phase::Connecting);
+        self.host.close_sign_in(callback_port);
+        self.host.show_settings();
+
+        let (tokens, account) = tokio::select! {
+            biased;
+            () = cancelled.notified() => return Err(CloudError::Cancelled),
+            done = async {
+                let tokens = exchange(&http, credentials, &pkce, &code, &back, now()).await?;
+                let account = profile(&http, &tokens).await?;
+                Ok::<_, CloudError>((tokens, account))
+            } => done?,
+        };
+
+        let (previous_signed, previous_state, previous_expired, session, mut state) = {
+            let mut live = self.live();
+            let previous_signed = live.signed.clone();
+            let previous_state = live.state.clone();
+            let previous_expired = live.expired;
+            let mut state = live.state.clone();
+            if state.synced.account != account.id {
+                // Another account knows nothing of what went to the last one.
+                state = State::default();
+                state.synced.account.clone_from(&account.id);
+            }
+            let signed = Signed {
+                account,
+                tokens: tokens.clone(),
+            };
+            live.session += 1;
+            let session = live.session;
+            self.keep.sign(&signed)?;
+            self.keep.set_state(&state)?;
+            live.signed = Some(signed);
+            live.state = state.clone();
+            live.expired = false;
+            live.phase = Phase::Looking;
+            (
+                previous_signed,
+                previous_state,
+                previous_expired,
+                session,
+                state,
+            )
+        };
+        self.tell();
+
+        let prepared = tokio::select! {
+            biased;
+            () = cancelled.notified() => Err(CloudError::Cancelled),
+            done = async {
+                let backups = Backup::list(&http, &tokens.access).await?;
+                // Never backed up from here, while Drive holds a backup: this is
+                // a new computer, or a new Windows on the old one. What it has
+                // now must not go over what is there before the person said so.
+                let latest = backups
+                    .iter()
+                    .find_map(|backup| Some((backup, backup.manifest.as_ref()?)))
+                    .filter(|(_, manifest)| !manifest.categories.is_empty());
+                state.hold = match latest {
+                    Some((backup, manifest)) if !state.settled => {
+                        Some(found(&backup.version, manifest))
+                    }
+                    _ => state.hold,
+                };
+                state.settled |= state.hold.is_none();
+                if state.hold.is_none() && state.synced.version != self.version {
+                    state.layout = Layout::ensure(&http, &tokens.access, &self.version).await?;
+                }
+                Ok::<_, CloudError>(state)
+            } => done,
+        };
+
+        match prepared {
+            Ok(state) => self.keep_state(session, state),
+            Err(error) => {
+                self.rollback_sign_in(
+                    session,
+                    error,
+                    previous_signed,
+                    previous_state,
+                    previous_expired,
+                );
+                Err(error)
+            }
         }
-        let signed = Signed { account, tokens };
+    }
+
+    fn rollback_sign_in(
+        &self,
+        session: u64,
+        error: CloudError,
+        previous_signed: Option<Signed>,
+        previous_state: State,
+        previous_expired: bool,
+    ) {
         let mut live = self.live();
+        if live.session != session {
+            return;
+        }
         live.session += 1;
-        self.keep.sign(&signed)?;
-        self.keep.set_state(&state)?;
-        live.signed = Some(signed);
-        live.state = state;
-        live.expired = false;
-        Ok(())
+        let restore_previous = !matches!(
+            error,
+            CloudError::MissingPermission | CloudError::Denied | CloudError::SignedOut
+        ) && previous_signed.is_some();
+        if let Some(prev) = previous_signed.filter(|_| restore_previous) {
+            let _ = self.keep.sign(&prev);
+            let _ = self.keep.set_state(&previous_state);
+            live.signed = Some(prev);
+            live.state = previous_state;
+            live.expired = previous_expired;
+        } else {
+            self.keep.forget();
+            live.signed = None;
+            live.state = State::default();
+            live.expired = false;
+        }
     }
 
     pub async fn sign_out(&self) {

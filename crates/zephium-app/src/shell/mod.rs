@@ -362,6 +362,7 @@ pub struct Shell {
     pending_external: Vec<String>,
     /// The page a find is running in, so its results and its end go there.
     find_target: Option<ItemId>,
+    cloud_sign_in: Option<cloud::CloudSignIn>,
     native_openers: std::collections::HashMap<ItemId, NativeOpener>,
     #[cfg(debug_assertions)]
     bootstrap_started: Option<std::time::Instant>,
@@ -615,6 +616,7 @@ impl Shell {
             bootstrapped: false,
             pending_external: Vec::new(),
             find_target: None,
+            cloud_sign_in: None,
             native_openers: std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
             bootstrap_started: None,
@@ -1473,6 +1475,8 @@ impl Shell {
                 let _ = self.operation_open_url_background(input);
             }
             Command::OpenExternal(urls) => self.open_external(urls),
+            Command::OpenCloudSignIn { url, port } => self.open_cloud_sign_in(url, port),
+            Command::CloseCloudSignIn(port) => self.close_cloud_sign_in(port),
             Command::MiniAttached { window, size } => self.mini_attached(window, size),
             Command::MiniResized { window, size } => self.mini_resized(window, size),
             Command::Mini { window, action } => {

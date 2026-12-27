@@ -13,6 +13,7 @@ import type {
 import { nativeEventNames } from "$shared/ipc/native-events";
 import * as notices from "$session/notice.svelte";
 import CloudPage from "../components/sections/CloudPage.svelte";
+import * as cloudState from "../lib/cloud-sync-state.svelte";
 
 type Answer<T = null> = { status: "ok"; data: T } | { status: "error"; error: CloudProblem };
 const ok: Answer = { status: "ok", data: null };
@@ -58,6 +59,7 @@ const all: CloudCategory[] = [
 const away: CloudSyncStatus = {
   available: true,
   connected: false,
+  signing_in: false,
   expired: false,
   name: "",
   email: "",
@@ -127,6 +129,7 @@ const fills = () =>
   );
 
 beforeEach(async () => {
+  cloudState.reset();
   vi.clearAllMocks();
   native.status.mockImplementation(async () => status);
   for (const command of [
@@ -353,4 +356,70 @@ test.each([900, 420])("nothing is wider than the page at %ipx", async (width) =>
   await expect.element(page.getByText("Ada backup di Google Drive")).toBeVisible();
   const root = document.querySelector<HTMLElement>(".cloud-page")!;
   expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+});
+
+test("unmounting during Google OAuth preserves live sign-in progress and auto-connects on return", async () => {
+  let settleConnect = (_: Answer) => {};
+  native.connect.mockImplementation(() => new Promise((resolve) => (settleConnect = resolve)));
+
+  const firstView = await show(away);
+  await button("Connect Google Drive").click();
+  await expect.element(page.getByText("Menunggu izin di tab Google…")).toBeVisible();
+
+  // Opening the Google OAuth tab closes Settings and unmounts CloudPage.
+  firstView.unmount();
+
+  // While unmounted, Google redirects to 127.0.0.1 and Rust enters `connecting`.
+  tell({ ...away, signing_in: true, phase: "connecting" });
+
+  // Settings remounts immediately after loopback callback: must show progress
+  // and Cancel (never an idle Connect button).
+  await render(CloudPage);
+  await expect.element(page.getByText("Menghubungkan akun Google…")).toBeVisible();
+  await expect.element(button("Batal")).toBeVisible();
+  expect(document.querySelector(".connect button.primary")).toBeNull();
+
+  // Token + profile succeed; Rust saves account early and prepares Drive folders.
+  tell({
+    ...here,
+    has_folder: false,
+    saved_at: null,
+    signing_in: true,
+    phase: "looking",
+  });
+  await expect.element(page.getByText("lily@example.com")).toBeVisible();
+  await expect
+    .element(page.elementLocator(document.querySelector(".acts")!))
+    .toHaveTextContent("Menyiapkan folder Drive…");
+  await expect.element(button("Batal")).toBeVisible();
+
+  // Drive folder preparation completes -> automatically settles to Connected!
+  tell(here);
+  settleConnect(ok);
+  await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
+  await expect.element(button("Disconnect")).toBeVisible();
+});
+
+test("a slow cloudSyncStatus IPC response never overwrites a newer cloudSyncChanged push event", async () => {
+  await show(away);
+
+  let resolveSlowStatus = (_: CloudSyncStatus) => {};
+  native.status.mockImplementationOnce(
+    () => new Promise((resolve) => (resolveSlowStatus = resolve)),
+  );
+
+  // Trigger a refresh (e.g. window focus) whose IPC reply lags behind.
+  window.dispatchEvent(new Event("focus"));
+  await expect.poll(() => native.status.mock.calls.length).toBe(2);
+
+  // While that status fetch is still in flight, Rust pushes the Connected event.
+  tell(here);
+  await expect.element(page.getByText("lily@example.com")).toBeVisible();
+  await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
+
+  // Late stale IPC response arrives with old disconnected status -> must be ignored.
+  resolveSlowStatus(away);
+  await Promise.resolve();
+  await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("lily@example.com")).toBeVisible();
 });

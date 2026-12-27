@@ -26,6 +26,10 @@ struct Desk {
     places: Mutex<Vec<CloudPlace>>,
     extensions: Mutex<Vec<ListedExtension>>,
     opened: Mutex<Vec<String>>,
+    closed_ports: Mutex<Vec<u16>>,
+    shown_settings: std::sync::atomic::AtomicUsize,
+    seen: Mutex<Vec<(CloudPhase, bool, bool)>>,
+    service: Mutex<Option<std::sync::Weak<Service>>>,
 }
 
 fn place(name: &str) -> CloudPlace {
@@ -152,8 +156,23 @@ impl Host for Desk {
         });
         true
     }
-    fn show_settings(&self) {}
-    fn changed(&self) {}
+    fn close_sign_in(&self, port: u16) {
+        self.closed_ports.lock().unwrap().push(port);
+    }
+    fn show_settings(&self) {
+        self.shown_settings
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn changed(&self) {
+        let weak = self.service.lock().unwrap().clone();
+        if let Some(service) = weak.and_then(|weak| weak.upgrade()) {
+            let status = view(&service);
+            self.seen
+                .lock()
+                .unwrap()
+                .push((status.phase, status.connected, status.signing_in));
+        }
+    }
 }
 
 /// A computer with a Zephium of its own.
@@ -178,6 +197,10 @@ impl Computer {
             places: Mutex::new(vec![place("Utama")]),
             extensions: Mutex::default(),
             opened: Mutex::default(),
+            closed_ports: Mutex::default(),
+            shown_settings: Default::default(),
+            seen: Mutex::default(),
+            service: Mutex::default(),
         });
         known(&desk.store, &desk.places.lock().unwrap());
         let storage = desk.places.lock().unwrap()[0].storage;
@@ -203,7 +226,7 @@ impl Computer {
         name: &str,
         version: &str,
     ) -> Arc<Service> {
-        Arc::new(Service::new(Setup {
+        let service = Arc::new(Service::new(Setup {
             store: desk.store.clone(),
             host: desk.clone(),
             folder: folder.to_owned(),
@@ -214,7 +237,9 @@ impl Computer {
                 secret: Zeroizing::new("quiet".into()),
             }),
             endpoints: google.endpoints.clone(),
-        }))
+        }));
+        *desk.service.lock().unwrap() = Some(Arc::downgrade(&service));
+        service
     }
 
     /// A page is opened, a minute after the last one.
@@ -803,6 +828,81 @@ async fn measured() {
         looked.0, looked.1
     );
     assert_eq!(google.asked(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn sign_in_closes_callback_returns_to_settings_and_rolls_back_on_missing_drive_permission() {
+    let google = Google::start().await;
+    let here = Computer::new(&google, "MEJA");
+
+    // 1. Missing Drive permission (403 insufficientPermissions) during post-profile
+    //    Drive folder check must roll back early-saved credentials & DPAPI files,
+    //    close the callback tab, return to Settings, and surface MissingPermission.
+    google.state.lock().unwrap().refuse = vec![
+        // /token succeeds with drive.file in scope:
+        (
+            200,
+            serde_json::json!({
+                "access_token": "access",
+                "refresh_token": "refresh",
+                "expires_in": 3600,
+                "scope": zephium_cloud_sync::SCOPES,
+            }),
+        ),
+        // /userinfo succeeds:
+        (
+            200,
+            serde_json::json!({
+                "sub": "7",
+                "name": "Lily",
+                "email": "lily@example.com",
+            }),
+        ),
+        // First Drive API call returns 403 insufficientPermissions:
+        (
+            403,
+            serde_json::json!({
+                "error": { "errors": [{ "reason": "insufficientPermissions" }] }
+            }),
+        ),
+    ];
+
+    let err = here.service.clone().sign_in().await.unwrap_err();
+    assert_eq!(err, Stop::Failed(CloudError::MissingPermission));
+    let after_fail = view(&here.service);
+    assert!(!after_fail.connected && !after_fail.signing_in);
+    assert_eq!(after_fail.phase, CloudPhase::Idle);
+    assert_eq!(after_fail.problem, Some(CloudProblem::MissingPermission));
+    assert!(!here.folder.path().join("cloud-sync/keys.bin").exists());
+    assert!(!here.folder.path().join("cloud-sync/state.bin").exists());
+    assert_eq!(here.desk.closed_ports.lock().unwrap().len(), 1);
+    assert!(
+        here.desk
+            .shown_settings
+            .load(std::sync::atomic::Ordering::SeqCst)
+            >= 1
+    );
+
+    // 2. Full successful sign-in emits SigningIn -> Connecting -> Looking (with
+    //    account already visible & cancellable) -> Idle (Connected).
+    here.desk.seen.lock().unwrap().clear();
+    here.desk.closed_ports.lock().unwrap().clear();
+    here.service.clone().sign_in().await.unwrap();
+
+    let seen = here.desk.seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        vec![
+            (CloudPhase::SigningIn, false, true),
+            (CloudPhase::Connecting, false, true),
+            (CloudPhase::Looking, true, true),
+            (CloudPhase::Idle, true, false),
+        ]
+    );
+    assert_eq!(here.desk.closed_ports.lock().unwrap().len(), 1);
+    let final_status = view(&here.service);
+    assert!(final_status.connected && !final_status.signing_in && final_status.has_folder);
+    assert_eq!(final_status.problem, None);
 }
 
 fn walk(folder: &Path) -> Vec<std::path::PathBuf> {

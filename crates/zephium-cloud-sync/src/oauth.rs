@@ -27,6 +27,7 @@ pub const SIGN_IN_FOR: Duration = Duration::from_secs(180);
 /// A key is renewed this long before it ends.
 const EARLY: i64 = 120;
 const MAX_REQUEST: usize = 16 * 1024;
+const MAX_PENDING_SOCKETS: usize = 16;
 
 pub struct Credentials {
     pub id: String,
@@ -88,7 +89,7 @@ pub struct Loopback {
     port: u16,
 }
 
-const DONE: &str = "<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Zephium Cloud By Lydev</title><style>body{font:16px/1.6 system-ui,sans-serif;display:grid;place-content:center;min-height:90vh;margin:0;padding:24px;text-align:center}h1{font-size:22px;font-weight:600;margin:0 0 6px}p{margin:0;opacity:.7}</style><h1>Terhubung ke Zephium Cloud By Lydev</h1><p>Tab ini bisa ditutup.</p></html>";
+const DONE: &str = "<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Zephium Cloud By Lydev</title><style>body{font:16px/1.6 system-ui,sans-serif;display:grid;place-content:center;min-height:90vh;margin:0;padding:24px;text-align:center}h1{font-size:22px;font-weight:600;margin:0 0 6px}p{margin:0;opacity:.7}</style><h1>Terhubung ke Zephium Cloud By Lydev</h1><p>Menyiapkan akun di Zephium… Tab ini bisa ditutup.</p></html>";
 const NOT_DONE: &str = "<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Zephium Cloud By Lydev</title><style>body{font:16px/1.6 system-ui,sans-serif;display:grid;place-content:center;min-height:90vh;margin:0;padding:24px;text-align:center}h1{font-size:22px;font-weight:600;margin:0 0 6px}p{margin:0;opacity:.7}</style><h1>Belum terhubung</h1><p>Izin tidak diberikan. Tab ini bisa ditutup.</p></html>";
 
 enum Heard {
@@ -107,13 +108,18 @@ impl Loopback {
         Ok(Self { listener, port })
     }
 
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     pub fn address(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
 
     /// Waits for the code that answers `pkce`. Any page on this computer may
-    /// knock here, so one with another state changes nothing: the person's own
-    /// answer is still waited for.
+    /// knock here, and browsers often open an idle preconnect socket ahead of
+    /// the redirect, so connections are read concurrently without letting a
+    /// silent socket stall the real answer.
     pub async fn code(
         self,
         pkce: &Pkce,
@@ -122,18 +128,31 @@ impl Loopback {
     ) -> Result<Zeroizing<String>, CloudError> {
         tokio::pin!(cancelled);
         let listen = async {
+            let mut tasks = tokio::task::JoinSet::new();
             loop {
-                let Ok((stream, _)) = self.listener.accept().await else {
-                    return Err(CloudError::Local);
-                };
-                // One that says nothing must not hold up the others.
-                let heard =
-                    tokio::time::timeout(Duration::from_secs(5), self.hear(stream, &pkce.state))
-                        .await;
-                match heard {
-                    Ok(Ok(Heard::Code(code))) => return Ok(code),
-                    Ok(Ok(Heard::Refused)) => return Err(CloudError::Denied),
-                    _ => {}
+                tokio::select! {
+                    accepted = self.listener.accept(), if tasks.len() < MAX_PENDING_SOCKETS => {
+                        let Ok((stream, _)) = accepted else {
+                            return Err(CloudError::Local);
+                        };
+                        let port = self.port;
+                        let state = pkce.state.clone();
+                        tasks.spawn(async move {
+                            tokio::time::timeout(
+                                Duration::from_secs(5),
+                                hear_socket(stream, port, &state),
+                            )
+                            .await
+                            .unwrap_or(Ok(Heard::Other))
+                        });
+                    }
+                    Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
+                        match joined {
+                            Ok(Ok(Heard::Code(code))) => return Ok(code),
+                            Ok(Ok(Heard::Refused)) => return Err(CloudError::Denied),
+                            _ => {}
+                        }
+                    }
                 }
             }
         };
@@ -145,66 +164,66 @@ impl Loopback {
             }
         }
     }
+}
 
-    async fn hear(&self, mut stream: TcpStream, state: &str) -> std::io::Result<Heard> {
-        let mut request = Zeroizing::new(Vec::with_capacity(2048));
-        let mut part = Zeroizing::new([0u8; 2048]);
-        while !request.windows(4).any(|end| end == b"\r\n\r\n") {
-            let read = stream.read(part.as_mut_slice()).await?;
-            if read == 0 || request.len() + read > MAX_REQUEST {
-                return Ok(Heard::Other);
-            }
-            request.extend_from_slice(&part[..read]);
+async fn hear_socket(mut stream: TcpStream, port: u16, state: &str) -> std::io::Result<Heard> {
+    let mut request = Zeroizing::new(Vec::with_capacity(2048));
+    let mut part = Zeroizing::new([0u8; 2048]);
+    while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+        let read = stream.read(part.as_mut_slice()).await?;
+        if read == 0 || request.len() + read > MAX_REQUEST {
+            return Ok(Heard::Other);
         }
-        let heard = self.read(&request, state);
-        let (status, page) = match &heard {
-            Heard::Code(_) => ("200 OK", DONE),
-            Heard::Refused => ("200 OK", NOT_DONE),
-            Heard::Other => ("404 Not Found", ""),
-        };
-        let answer = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{page}",
-            page.len()
-        );
-        stream.write_all(answer.as_bytes()).await?;
-        stream.shutdown().await?;
-        Ok(heard)
+        request.extend_from_slice(&part[..read]);
     }
+    let heard = read_request(&request, port, state);
+    let (status, page) = match &heard {
+        Heard::Code(_) => ("200 OK", DONE),
+        Heard::Refused => ("200 OK", NOT_DONE),
+        Heard::Other => ("404 Not Found", ""),
+    };
+    let answer = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{page}",
+        page.len()
+    );
+    stream.write_all(answer.as_bytes()).await?;
+    stream.shutdown().await?;
+    Ok(heard)
+}
 
-    fn read(&self, request: &[u8], state: &str) -> Heard {
-        let Ok(text) = std::str::from_utf8(request) else {
-            return Heard::Other;
-        };
-        let mut lines = text.split("\r\n");
-        let mut first = lines.next().unwrap_or_default().split(' ');
-        let (Some("GET"), Some(target)) = (first.next(), first.next()) else {
-            return Heard::Other;
-        };
-        // A name that leads here is a page playing tricks with DNS.
-        let host = format!("127.0.0.1:{}", self.port);
-        let named = lines
-            .filter_map(|line| line.split_once(':'))
-            .any(|(name, value)| name.eq_ignore_ascii_case("host") && value.trim() == host);
-        let Some(address) = named
-            .then(|| Url::parse(&format!("http://{host}{target}")).ok())
-            .flatten()
-            .filter(|address| address.path() == "/")
-        else {
-            return Heard::Other;
-        };
-        let value = |name: &str| {
-            address
-                .query_pairs()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| Zeroizing::new(value.into_owned()))
-        };
-        if value("state").is_none_or(|given| given.as_str() != state) {
-            return Heard::Other;
-        }
-        match value("code").filter(|code| !code.is_empty()) {
-            Some(code) => Heard::Code(code),
-            None => Heard::Refused,
-        }
+fn read_request(request: &[u8], port: u16, state: &str) -> Heard {
+    let Ok(text) = std::str::from_utf8(request) else {
+        return Heard::Other;
+    };
+    let mut lines = text.split("\r\n");
+    let mut first = lines.next().unwrap_or_default().split(' ');
+    let (Some("GET"), Some(target)) = (first.next(), first.next()) else {
+        return Heard::Other;
+    };
+    // A name that leads here is a page playing tricks with DNS.
+    let host = format!("127.0.0.1:{port}");
+    let named = lines
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, value)| name.eq_ignore_ascii_case("host") && value.trim() == host);
+    let Some(address) = named
+        .then(|| Url::parse(&format!("http://{host}{target}")).ok())
+        .flatten()
+        .filter(|address| address.path() == "/")
+    else {
+        return Heard::Other;
+    };
+    let value = |name: &str| {
+        address
+            .query_pairs()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| Zeroizing::new(value.into_owned()))
+    };
+    if value("state").is_none_or(|given| given.as_str() != state) {
+        return Heard::Other;
+    }
+    match value("code").filter(|code| !code.is_empty()) {
+        Some(code) => Heard::Code(code),
+        None => Heard::Refused,
     }
 }
 
@@ -302,10 +321,12 @@ pub async fn exchange(
         ],
     )
     .await?;
-    // Google lets the person untick what is asked for.
-    if granted
+    // Google lets the person untick what is asked for, so the granted scope
+    // must explicitly confirm `drive.file`.
+    if !granted
         .scope
-        .is_some_and(|scope| !scope.split(' ').any(|scope| scope == DRIVE_FILE))
+        .as_deref()
+        .is_some_and(|scope| scope.split_whitespace().any(|part| part == DRIVE_FILE))
     {
         return Err(CloudError::MissingPermission);
     }

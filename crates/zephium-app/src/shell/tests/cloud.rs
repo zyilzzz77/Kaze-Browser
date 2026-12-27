@@ -203,3 +203,46 @@ fn profiles_with_spaces_of_one_name_are_never_put_together() {
     assert_eq!(named.storages[1], Some(here.storage));
     assert_ne!(named.storages[0], named.storages[1]);
 }
+
+#[test]
+fn closing_cloud_callback_removes_only_the_oauth_tab_and_tolerates_manual_close() {
+    let (mut shell, _engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let initial = active_id(&screen);
+    navigate_and_commit(&mut shell, initial, "https://docs.example/");
+
+    // Sign-in opens its own tab, then redirects to loopback and closes cleanly.
+    shell.handle(Command::OpenCloudSignIn {
+        url: "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A54123".into(),
+        port: 54123,
+    });
+    let oauth_tab = active_id(&screen);
+    assert_ne!(oauth_tab, initial);
+    navigate_and_commit(
+        &mut shell,
+        oauth_tab,
+        "http://127.0.0.1:54123/?state=abc&code=xyz",
+    );
+    // Another port never closes this session's tab.
+    shell.handle(Command::CloseCloudSignIn(59999));
+    assert_eq!(active_id(&screen), oauth_tab);
+
+    shell.handle(Command::CloseCloudSignIn(54123));
+    assert_eq!(active_id(&screen), initial);
+    assert!(shell.items.tab(oauth_tab).is_none());
+    assert!(shell.recently_closed.is_empty());
+
+    // Calling again after manual close is a harmless no-op.
+    shell.handle(Command::CloseCloudSignIn(54123));
+    assert_eq!(active_id(&screen), initial);
+
+    // If the person navigated that tab to an unrelated site, it is never closed.
+    shell.handle(Command::OpenCloudSignIn {
+        url: "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A54124".into(),
+        port: 54124,
+    });
+    let repurposed = active_id(&screen);
+    navigate_and_commit(&mut shell, repurposed, "https://unrelated.example/");
+    shell.handle(Command::CloseCloudSignIn(54124));
+    assert!(shell.items.tab(repurposed).is_some());
+}

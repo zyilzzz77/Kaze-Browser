@@ -34,14 +34,28 @@ const problems: Record<CloudProblem, () => string> = {
 };
 export const problemText = (problem: CloudProblem) => problems[problem]();
 
+/** What the hero says while a Google sign-in is still under way. */
+export function signInText(status: CloudSyncStatus | null): string {
+  switch (status?.phase) {
+    case "connecting":
+      return m.cloud_phase_connecting();
+    case "looking":
+      return m.cloud_phase_preparing();
+    default:
+      return m.cloud_waiting();
+  }
+}
+
 /** What is happening now, or null while nothing is. */
 export function progressText(status: CloudSyncStatus): string | null {
   switch (status.phase) {
     case "idle":
     case "signing_in":
       return null;
+    case "connecting":
+      return m.cloud_phase_connecting();
     case "looking":
-      return m.cloud_phase_looking();
+      return status.signing_in ? m.cloud_phase_preparing() : m.cloud_phase_looking();
     case "sealing":
       return m.cloud_phase_sealing();
     case "uploading":

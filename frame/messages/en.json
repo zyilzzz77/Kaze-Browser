@@ -4969,6 +4969,8 @@
   "cloud_changed": "Changed",
   "cloud_export": "Export / Backup Sekarang",
   "cloud_import": "Import / Restore dari Drive",
+  "cloud_phase_connecting": "Menghubungkan akun Google…",
+  "cloud_phase_preparing": "Menyiapkan folder Drive…",
   "cloud_phase_looking": "Memeriksa folder…",
   "cloud_phase_sealing": "Mengenkripsi vault…",
   "cloud_phase_uploading": "Mengunggah…",

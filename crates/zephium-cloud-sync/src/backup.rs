@@ -96,19 +96,63 @@ impl Layout {
     /// Finds the folder of `version` and its six, and makes what is missing.
     pub async fn ensure(http: &Http, token: &str, version: &str) -> Result<Self, CloudError> {
         let drive = Drive { http, token };
-        let root = drive.folder(None, &folder_name(version)).await?;
+        let (root, created) = drive.root_folder(&folder_name(version)).await?;
         let mut layout = Self {
             root,
             ..Self::default()
         };
-        for category in Category::ALL {
-            let folder = drive.folder(Some(&layout.root), category.folder()).await?;
-            if let Some(file) = drive.child(&folder, category.file()).await? {
+        let [b, p, s, sp, a, e] = Category::ALL;
+        if created {
+            let (fb, fp, fs, fsp, fa, fe) = tokio::try_join!(
+                drive.make_folder(Some(&layout.root), b.folder()),
+                drive.make_folder(Some(&layout.root), p.folder()),
+                drive.make_folder(Some(&layout.root), s.folder()),
+                drive.make_folder(Some(&layout.root), sp.folder()),
+                drive.make_folder(Some(&layout.root), a.folder()),
+                drive.make_folder(Some(&layout.root), e.folder()),
+            )?;
+            for (category, folder) in [(b, fb), (p, fp), (s, fs), (sp, fsp), (a, fa), (e, fe)] {
+                layout.folders.insert(category, folder);
+            }
+            return Ok(layout);
+        }
+        let existing = drive.sub_folders(&layout.root).await?;
+        let ensure_one = |category: Category| {
+            let existing = existing
+                .iter()
+                .find(|found| found.name == category.folder())
+                .map(|found| found.id.clone());
+            let root = layout.root.as_str();
+            let drive = &drive;
+            async move {
+                match existing {
+                    Some(folder) => {
+                        let file = drive.child(&folder, category.file()).await?;
+                        Ok::<_, CloudError>((category, folder, file))
+                    }
+                    None => {
+                        let folder = drive.make_folder(Some(root), category.folder()).await?;
+                        Ok((category, folder, None))
+                    }
+                }
+            }
+        };
+        let (rb, rp, rs, rsp, ra, re, manifest) = tokio::try_join!(
+            ensure_one(b),
+            ensure_one(p),
+            ensure_one(s),
+            ensure_one(sp),
+            ensure_one(a),
+            ensure_one(e),
+            drive.child(&layout.root, MANIFEST_FILE),
+        )?;
+        for (category, folder, file) in [rb, rp, rs, rsp, ra, re] {
+            if let Some(file) = file {
                 layout.files.insert(category, file);
             }
             layout.folders.insert(category, folder);
         }
-        layout.manifest = drive.child(&layout.root, MANIFEST_FILE).await?;
+        layout.manifest = manifest;
         Ok(layout)
     }
 
