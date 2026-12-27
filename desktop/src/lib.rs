@@ -2287,6 +2287,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             autofill::autofill_prompt_reopen,
             autofill::autofill_prompt_never,
             autofill::autofill_suggestions_dismiss,
+            autofill::autofill_suggestions_hold,
             autofill::autofill_suggestion_pick,
             autofill::autofill_vault_list,
             autofill::autofill_login_reveal,
@@ -7903,6 +7904,9 @@ fn finish_browser_setup(
             }
             use zephium_core::ports::engine::EngineEvent;
             if let EngineEvent::ShortcutPressed { item, command } = &event {
+                if autofill::page_key(&sink_app, *item, command) {
+                    return;
+                }
                 if mini::route_page_key(&sink_app, &item.to_string(), command).is_none() {
                     let _ = execute_command(&sink_app, command);
                 }

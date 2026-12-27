@@ -86,6 +86,8 @@ pub fn set_autofill_observer(observer: AutofillObserver) {
     host::autofill::set_observer(observer);
 }
 
+pub use host::autofill::{set_autofill_list, AUTOFILL_KEY_COMMANDS};
+
 pub use host::translate::{
     set_translate_menu, set_translate_observer, set_translate_offer, PageSample, TranslateDone,
     TranslateMenu, TranslateObserved, TranslateObserver, TranslateOp, TranslatePage, TranslateRect,

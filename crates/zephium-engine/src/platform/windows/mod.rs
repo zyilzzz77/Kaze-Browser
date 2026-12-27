@@ -2268,6 +2268,14 @@ pub fn install_accelerators(
             Shortcut::match_windows(&shortcuts, key, ctrl, shift, alt)
                 .map(|shortcut| shortcut.id.clone())
         };
+        // A list of suggestions over the page has the arrow keys and Escape,
+        // before the preview the page may lie in.
+        let hit = hit.or_else(|| {
+            (!ctrl && !shift && !alt)
+                .then(|| crate::host::autofill::list_command(item(), key))
+                .flatten()
+                .map(str::to_owned)
+        });
         // Escape closes a link preview, wherever in it the caret is.
         let hit = hit.or_else(|| {
             (key == u32::from(VK_ESCAPE.0)

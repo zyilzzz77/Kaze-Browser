@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-svelte";
+import { page, userEvent } from "vitest/browser";
 import { nativeEventNames } from "$shared/ipc/native-events";
 
 const native = vi.hoisted(() => ({
@@ -10,6 +11,7 @@ const native = vi.hoisted(() => ({
   autofillPromptNever: vi.fn().mockResolvedValue(true),
   autofillSuggestionPick: vi.fn().mockResolvedValue("filled"),
   autofillSuggestionsDismiss: vi.fn().mockResolvedValue(true),
+  autofillSuggestionsHold: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock("$shared/ipc/bindings", () => ({
@@ -370,5 +372,141 @@ describe("Autofill non-blocking popups", () => {
     await expect
       .element(screen.getByRole("button", { name: "Manage payment methods" }))
       .toBeVisible();
+  });
+});
+
+describe("a long list of suggestions", () => {
+  const accounts = (count: number, kind = "password") =>
+    Array.from({ length: count }, (_, at) => ({
+      id: `login-${at + 1}`,
+      kind,
+      primary: `account${at + 1}@example.com`,
+      secondary: kind === "payment" ? "•••• 4242 · 08/29" : "accounts.example.com",
+    }));
+
+  async function open(count: number, field: { y: number }, kind = "password") {
+    const screen = await render(AutofillSuggestionDropdown, { onmanage });
+    window.dispatchEvent(
+      new CustomEvent(nativeEventNames.autofillSuggestionsChanged, {
+        detail: {
+          suggestions: {
+            generation: 41,
+            rect: { x: 120, y: field.y, width: 280, height: 32 },
+            items: accounts(count, kind),
+          },
+        },
+      }),
+    );
+    await expect.element(screen.getByRole("listbox")).toBeVisible();
+    const box = screen.container.querySelector<HTMLElement>(".autofill-suggestions")!;
+    const list = screen.container.querySelector<HTMLElement>('[role="listbox"]')!;
+    return { screen, box, list };
+  }
+  const row = (at: number) => document.getElementById(`autofill-option-login-${at}`)!;
+  const inView = (list: HTMLElement, option: HTMLElement) => {
+    const outer = list.getBoundingClientRect();
+    const inner = option.getBoundingClientRect();
+    return inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+  };
+
+  beforeEach(async () => {
+    await page.viewport(1000, 600);
+  });
+
+  // The 7th account of accounts.google.com was cut off by the window.
+  it.each([
+    ["password", 6, 250],
+    ["password", 12, 250],
+    ["password", 50, 100],
+    ["payment", 12, 250],
+  ])("keeps %s lists of %i whole in the window under a field at %i", async (kind, count, y) => {
+    const { box, list } = await open(count, { y }, kind);
+    const outer = box.getBoundingClientRect();
+    expect(outer.top).toBeGreaterThanOrEqual(y + 32);
+    expect(outer.bottom).toBeLessThanOrEqual(window.innerHeight - 8);
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    // What is told to native is what is drawn.
+    await vi.waitFor(() =>
+      expect(native.airspaceCuts).toHaveBeenLastCalledWith("autofill-suggest", [
+        expect.objectContaining({ y: outer.top, height: outer.height }),
+      ]),
+    );
+  });
+
+  it("opens above a field near the bottom, without covering it", async () => {
+    const { box } = await open(12, { y: 540 });
+    const outer = box.getBoundingClientRect();
+    expect(outer.bottom).toBeLessThanOrEqual(540);
+    expect(outer.bottom).toBeGreaterThanOrEqual(530);
+    expect(outer.top).toBeGreaterThanOrEqual(8);
+  });
+
+  it("scrolls with the wheel and stays open, and fills the last account", async () => {
+    const { screen, list } = await open(12, { y: 250 });
+    expect(inView(list, row(12))).toBe(false);
+    await userEvent.hover(row(1));
+    await userEvent.wheel(list, { delta: { y: 2000 } });
+    await vi.waitFor(() => expect(inView(list, row(12))).toBe(true));
+    // The page's field lost the focus: native keeps the list while it is used.
+    expect(native.autofillSuggestionsHold).toHaveBeenCalledWith(41, "pointer");
+    expect(native.autofillSuggestionsDismiss).not.toHaveBeenCalled();
+    await screen.getByRole("option", { name: /account12@/ }).click();
+    expect(native.autofillSuggestionPick).toHaveBeenCalledWith("login-12", 41);
+  });
+
+  it("does not close when its scrollbar is pressed", async () => {
+    const { box, list } = await open(12, { y: 250 });
+    const { right, top } = list.getBoundingClientRect();
+    list.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, clientX: right - 2, clientY: top + 20 }),
+    );
+    expect(box.isConnected).toBe(true);
+    expect(native.autofillSuggestionsDismiss).not.toHaveBeenCalled();
+  });
+
+  it("chooses by Enter only from the list that is walked", async () => {
+    const { list } = await open(3, { y: 250 });
+    const press = (key: string, repeat = false) =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }),
+      );
+    press("Enter");
+    press("ArrowDown");
+    await vi.waitFor(() =>
+      expect(native.autofillSuggestionsHold).toHaveBeenCalledWith(41, "keyboard"),
+    );
+    press("Enter", true);
+    expect(native.autofillSuggestionPick).not.toHaveBeenCalled();
+    // Another list in its place has not been walked.
+    showSuggestions(42, accounts(2, "payment"));
+    await vi.waitFor(() => expect(list.querySelectorAll('[role="option"]')).toHaveLength(2));
+    press("Enter");
+    expect(native.autofillSuggestionPick).not.toHaveBeenCalled();
+    press("ArrowDown");
+    press("Enter");
+    expect(native.autofillSuggestionPick).toHaveBeenCalledWith("login-2", 42);
+  });
+
+  it("follows the keyboard to every account", async () => {
+    const { list } = await open(12, { y: 250 });
+    const press = (key: string) =>
+      window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const chosen = () => list.querySelector('[aria-selected="true"]')!.id;
+    for (let at = 1; at < 12; at += 1) {
+      press("ArrowDown");
+      await vi.waitFor(() => expect(inView(list, row(at + 1))).toBe(true));
+    }
+    expect(chosen()).toBe("autofill-option-login-12");
+    press("Home");
+    await vi.waitFor(() => expect(inView(list, row(1))).toBe(true));
+    press("PageDown");
+    await vi.waitFor(() => expect(chosen()).not.toBe("autofill-option-login-1"));
+    press("End");
+    await vi.waitFor(() => expect(inView(list, row(12))).toBe(true));
+    press("PageUp");
+    await vi.waitFor(() => expect(chosen()).not.toBe("autofill-option-login-12"));
+    press("End");
+    press("Enter");
+    expect(native.autofillSuggestionPick).toHaveBeenCalledWith("login-12", 41);
   });
 });

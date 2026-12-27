@@ -46,7 +46,13 @@ const RESOLVE_SPACE_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long a suggestion list survives its field losing page focus. Clicking
 /// the list moves OS focus to the chrome WebView, so the page reports a blur
 /// before the click lands; the list must stay pickable for that moment only.
+/// A list in use is not timed; see [`AutofillListHold`].
 const BLUR_GRACE: Duration = Duration::from_secs(3);
+/// How long the field that gets the keyboard back may not ask for a list: the
+/// page tells of that as of any focus, and the list just closed would return.
+const QUIET_FOR: Duration = Duration::from_millis(700);
+/// The most logins or cards one list offers; it scrolls.
+const MAX_LISTED: usize = 100;
 /// How long an offer to save outlives the page it came from. A login that
 /// works leaves its page at once, often for another site.
 const PROMPT_AFTER_LEAVING: Duration = Duration::from_secs(120);
@@ -372,8 +378,21 @@ impl PendingPromptState {
     }
 }
 
+/// What the person is doing with an open list of suggestions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AutofillListHold {
+    /// Nothing: a page without the focus may take it away.
+    Released,
+    /// The pointer is over it, to scroll it or to choose.
+    Pointer,
+    /// The arrow keys walk it, so it has the keyboard.
+    Keyboard,
+}
+
 struct ActiveFocusState {
     generation: u32,
+    hold: AutofillListHold,
     /// Set when the page reported a blur; the list stays pickable until
     /// [`BLUR_GRACE`] elapses or a terminal event clears it.
     blurred_at: Option<Instant>,
@@ -390,7 +409,29 @@ struct ActiveFocusState {
 struct RuntimeState {
     prompt: Option<PendingPromptState>,
     focus: Option<ActiveFocusState>,
+    /// The field the keyboard was just given back to, and when.
+    quiet: Option<(ItemId, String, Instant)>,
     steps: steps::LoginSteps,
+}
+
+impl RuntimeState {
+    /// Whether a field that reports the focus gets a list. Not while the person
+    /// walks one by key: the page could put another in its place, of a card for
+    /// a login, just before Enter. Nor when the keyboard only comes back.
+    fn may_list(&mut self, tab: ItemId, field: &str, now: Instant) -> bool {
+        let walked = self
+            .focus
+            .as_ref()
+            .is_some_and(|focus| focus.hold == AutofillListHold::Keyboard);
+        !walked && !self.returns(tab, field, now)
+    }
+
+    /// Whether this focus is only the keyboard coming back to its field.
+    fn returns(&mut self, tab: ItemId, field: &str, now: Instant) -> bool {
+        self.quiet.take().is_some_and(|(quiet, id, since)| {
+            quiet == tab && id == field && now.saturating_duration_since(since) < QUIET_FOR
+        })
+    }
 }
 
 static FOCUS_GENERATION: AtomicU32 = AtomicU32::new(1);
@@ -470,14 +511,24 @@ fn mark_blurred(state: &mut RuntimeState, now: Instant) -> Option<u32> {
 
 /// Clears `generation`'s focus if it is still blurred. True when cleared.
 fn expire_blurred(state: &mut RuntimeState, generation: u32) -> bool {
-    let expired = state
-        .focus
-        .as_ref()
-        .is_some_and(|f| f.generation == generation && f.blurred_at.is_some());
+    let expired = state.focus.as_ref().is_some_and(|f| {
+        f.generation == generation && f.blurred_at.is_some() && f.hold == AutofillListHold::Released
+    });
     if expired {
         state.focus = None;
     }
     expired
+}
+
+/// Notes what the person does with the list of `generation`. `Some(true)`
+/// when its page lost the focus meanwhile and the time it has starts now.
+fn hold_list(state: &mut RuntimeState, generation: u32, hold: AutofillListHold) -> Option<bool> {
+    let focus = state
+        .focus
+        .as_mut()
+        .filter(|focus| focus.generation == generation)?;
+    focus.hold = hold;
+    Some(hold == AutofillListHold::Released && focus.blurred_at.is_some())
 }
 
 /// Forgets the field a form was just sent from: its suggestions are over, and
@@ -569,8 +620,61 @@ fn emit_prompt_state(app: &AppHandle, state: &RuntimeState) {
 }
 
 fn emit_suggestions(app: &AppHandle, suggestions: Option<AutofillSuggestionsView>) {
+    let listed = suggestions.as_ref().and_then(|_| {
+        let state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        state.focus.as_ref().map(|focus| focus.tab_id)
+    });
+    zephium_engine::set_autofill_list(listed);
     let payload = AutofillSuggestionsChanged { suggestions };
     emit_to_privileged(app, MAIN_LABEL, EVENT_SUGGESTIONS, &payload);
+}
+
+/// Takes the list away once its page has been without the focus for a while,
+/// unless the person is using the list by then.
+fn expire_after_grace(app: &AppHandle, generation: u32) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(BLUR_GRACE).await;
+        let expired = {
+            let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+            expire_blurred(&mut state, generation)
+        };
+        if expired {
+            emit_suggestions(&app, None);
+        }
+    });
+}
+
+/// Gives the keyboard back to the field a list stood by.
+fn return_keyboard(tab: ItemId, field: String) {
+    use zephium_core::ports::engine::Engine as _;
+    let Some(engine) = FILL_ENGINE.get().and_then(std::sync::Weak::upgrade) else {
+        return;
+    };
+    {
+        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        state.quiet = Some((tab, field, Instant::now()));
+    }
+    let _ = engine.focus_page(tab);
+}
+
+/// A key pressed in a page while a list of suggestions was over it. False when
+/// `command` is no such key.
+pub(crate) fn page_key(app: &AppHandle, tab: ItemId, command: &str) -> bool {
+    if !zephium_engine::AUTOFILL_KEY_COMMANDS.contains(&command) {
+        return false;
+    }
+    let listed = {
+        let state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        state
+            .focus
+            .as_ref()
+            .is_some_and(|focus| focus.tab_id == tab)
+    };
+    if listed {
+        emit_to_privileged(app, MAIN_LABEL, crate::EVENT_UI, &command);
+    }
+    true
 }
 
 /// Takes down the suggestions of a tab whose form was sent.
@@ -604,17 +708,7 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
                 mark_blurred(&mut state, Instant::now())
             };
             if let Some(generation) = generation {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(BLUR_GRACE).await;
-                    let expired = {
-                        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
-                        expire_blurred(&mut state, generation)
-                    };
-                    if expired {
-                        emit_suggestions(&app, None);
-                    }
-                });
+                expire_after_grace(app, generation);
             }
         }
         AutofillPageSignal::NavigatedAway => {
@@ -685,6 +779,13 @@ fn handle_observed_event(app: &AppHandle, event: AutofillObservedEvent) {
             rect,
             query,
         } => {
+            let listed = {
+                let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+                state.may_list(event.tab_id, &field_id, Instant::now())
+            };
+            if !listed {
+                return;
+            }
             handle_focus(
                 app,
                 &store,
@@ -889,6 +990,7 @@ fn handle_focus(
         let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
         state.focus = Some(ActiveFocusState {
             generation,
+            hold: AutofillListHold::Released,
             blurred_at: None,
             tab_id,
             storage_profile,
@@ -952,7 +1054,7 @@ fn login_items(
     logins
         .iter()
         .filter(|login| typed.is_empty() || login.username.to_ascii_lowercase().contains(typed))
-        .take(8)
+        .take(MAX_LISTED)
         .map(|login| {
             let host = NormalizedOrigin::from_url(&login.origin)
                 .map_or_else(|_| page.host(), |origin| origin.host());
@@ -989,7 +1091,7 @@ fn card_items(
         .filter(|card| {
             CardExpiry::new(card.exp_month, card.exp_year).is_ok_and(|expiry| !expiry.is_over(now))
         })
-        .take(8)
+        .take(MAX_LISTED)
         .map(|card| {
             let brand = brand_name(&card.brand);
             let mut badges = vec![brand.to_owned()];
@@ -1528,14 +1630,47 @@ pub(crate) async fn autofill_prompt_never(caller: WebviewWindow) -> bool {
 
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn autofill_suggestions_dismiss(caller: WebviewWindow) -> bool {
+pub(crate) fn autofill_suggestions_dismiss(caller: WebviewWindow, back_to_page: bool) -> bool {
     if !authorize(&caller, CallerPolicy::Main, "autofill_suggestions_dismiss") {
         return false;
     }
-    let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
-    state.focus = None;
-    drop(state);
+    let ended = {
+        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        state.focus.take()
+    };
     emit_suggestions(caller.app_handle(), None);
+    if let Some(focus) = ended.filter(|_| back_to_page) {
+        return_keyboard(focus.tab_id, focus.field_id);
+    }
+    true
+}
+
+/// Says what the person does with the open list, so that it stays while they
+/// scroll or walk it. False when that list is gone.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn autofill_suggestions_hold(
+    caller: WebviewWindow,
+    generation: u32,
+    hold: AutofillListHold,
+) -> bool {
+    if !authorize(&caller, CallerPolicy::Main, "autofill_suggestions_hold") {
+        return false;
+    }
+    let held = {
+        let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+        hold_list(&mut state, generation, hold)
+    };
+    let Some(timed) = held else {
+        return false;
+    };
+    if timed {
+        expire_after_grace(caller.app_handle(), generation);
+    }
+    if hold == AutofillListHold::Keyboard {
+        let chrome: &tauri::Webview = caller.as_ref();
+        return chrome.set_focus().is_ok();
+    }
     true
 }
 
@@ -1570,16 +1705,15 @@ pub(crate) async fn autofill_suggestion_pick(
             AutofillPickOutcome::Filled | AutofillPickOutcome::Stale
         );
         if settled {
-            let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
-            if state
-                .focus
-                .as_ref()
-                .is_some_and(|f| f.generation == generation)
-            {
-                state.focus = None;
-            }
-            drop(state);
+            let ended = {
+                let mut state = runtime_state().lock().unwrap_or_else(|p| p.into_inner());
+                state.focus.take_if(|focus| focus.generation == generation)
+            };
             emit_suggestions(&app, None);
+            // Chosen by key, the caret goes on in the page.
+            if let Some(focus) = ended.filter(|focus| focus.hold == AutofillListHold::Keyboard) {
+                return_keyboard(focus.tab_id, focus.field_id);
+            }
         }
         outcome
     })
@@ -2454,6 +2588,7 @@ mod tests {
     fn focus_state(generation: u32) -> ActiveFocusState {
         ActiveFocusState {
             generation,
+            hold: AutofillListHold::Released,
             blurred_at: None,
             tab_id: ItemId::generate(),
             storage_profile: ProfileId::generate(),
@@ -2508,6 +2643,64 @@ mod tests {
     }
 
     #[test]
+    fn a_list_in_use_outlives_the_focus_of_its_page() {
+        let mut state = RuntimeState {
+            focus: Some(focus_state(5)),
+            ..RuntimeState::default()
+        };
+        for hold in [AutofillListHold::Pointer, AutofillListHold::Keyboard] {
+            assert_eq!(hold_list(&mut state, 5, hold), Some(false));
+            mark_blurred(&mut state, Instant::now());
+            // Pressing the scrollbar took the focus: three seconds later the
+            // list used to go, however busy the person was with it.
+            assert!(!expire_blurred(&mut state, 5), "{hold:?}");
+            // Let go, it has the usual moment from then on.
+            assert_eq!(
+                hold_list(&mut state, 5, AutofillListHold::Released),
+                Some(true)
+            );
+        }
+        assert!(expire_blurred(&mut state, 5));
+        assert_eq!(hold_list(&mut state, 5, AutofillListHold::Pointer), None);
+        state.focus = Some(focus_state(6));
+        assert_eq!(hold_list(&mut state, 5, AutofillListHold::Pointer), None);
+    }
+
+    #[test]
+    fn a_page_cannot_swap_the_list_under_the_persons_keys() {
+        let now = Instant::now();
+        let mut state = RuntimeState {
+            focus: Some(focus_state(5)),
+            ..RuntimeState::default()
+        };
+        let tab = state.focus.as_ref().map(|focus| focus.tab_id).unwrap();
+        assert!(state.may_list(tab, "card", now));
+        hold_list(&mut state, 5, AutofillListHold::Keyboard);
+        for other in [tab, ItemId::generate()] {
+            assert!(!state.may_list(other, "card", now));
+        }
+        // The list that is walked is the one that Enter chooses from.
+        assert!(pick_target(&state, 5).is_some());
+        hold_list(&mut state, 5, AutofillListHold::Released);
+        assert!(state.may_list(tab, "card", now));
+    }
+
+    #[test]
+    fn the_keyboard_coming_back_opens_no_second_list() {
+        let (tab, now) = (ItemId::generate(), Instant::now());
+        let mut state = RuntimeState::default();
+        assert!(!state.returns(tab, "f1", now));
+        state.quiet = Some((tab, "f1".into(), now));
+        assert!(state.returns(tab, "f1", now + Duration::from_millis(50)));
+        // Once only, and neither for another field nor much later.
+        assert!(!state.returns(tab, "f1", now));
+        state.quiet = Some((tab, "f1".into(), now));
+        assert!(!state.returns(tab, "f2", now));
+        state.quiet = Some((tab, "f1".into(), now));
+        assert!(!state.returns(tab, "f1", now + QUIET_FOR));
+    }
+
+    #[test]
     fn a_sent_form_ends_the_suggestions_of_its_own_tab_only() {
         let mut state = RuntimeState {
             focus: Some(focus_state(4)),
@@ -2538,6 +2731,24 @@ mod tests {
         for failed in [O::ScriptError, O::Timeout, O::Unavailable] {
             assert_eq!(pick_outcome(failed), P::Failed);
         }
+    }
+
+    #[test]
+    fn the_picker_lists_every_account_of_a_site() {
+        let (_dir, store, profile) = vault();
+        let page = NormalizedOrigin::from_url("https://accounts.example.com").unwrap();
+        for at in 0..60 {
+            assert!(save_login(
+                &store,
+                profile,
+                None,
+                &page,
+                format!("account{at}@example.com"),
+                "pw"
+            ));
+        }
+        let logins = site_logins(&store, profile, &page);
+        assert_eq!(login_items(&logins, &page, "").len(), 60);
     }
 
     #[test]

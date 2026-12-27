@@ -770,7 +770,12 @@ export const commands = {
 	autofillPromptDismiss: () => __TAURI_INVOKE<boolean>("autofill_prompt_dismiss"),
 	autofillPromptReopen: () => __TAURI_INVOKE<boolean>("autofill_prompt_reopen"),
 	autofillPromptNever: () => __TAURI_INVOKE<boolean>("autofill_prompt_never"),
-	autofillSuggestionsDismiss: () => __TAURI_INVOKE<boolean>("autofill_suggestions_dismiss"),
+	autofillSuggestionsDismiss: (backToPage: boolean) => __TAURI_INVOKE<boolean>("autofill_suggestions_dismiss", { backToPage }),
+	/**
+	 *  Says what the person does with the open list, so that it stays while they
+	 *  scroll or walk it. False when that list is gone.
+	 */
+	autofillSuggestionsHold: (generation: number, hold: AutofillListHold) => __TAURI_INVOKE<boolean>("autofill_suggestions_hold", { generation, hold }),
 	autofillSuggestionPick: (itemId: string, generation: number) => __TAURI_INVOKE<AutofillPickOutcome>("autofill_suggestion_pick", { itemId, generation }),
 	autofillVaultList: (spaceId: string | null) => __TAURI_INVOKE<{
 	space_id: string | null,
@@ -1443,6 +1448,15 @@ export type AutofillCardSaveInput = {
 	billing_postal: string,
 	billing_country: string,
 };
+
+/**  What the person is doing with an open list of suggestions. */
+export type AutofillListHold =
+/**  Nothing: a page without the focus may take it away. */
+"released" |
+/**  The pointer is over it, to scroll it or to choose. */
+"pointer" |
+/**  The arrow keys walk it, so it has the keyboard. */
+"keyboard";
 
 export type AutofillLoginSaveInput = {
 	id: string | null,

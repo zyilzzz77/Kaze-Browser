@@ -7,7 +7,7 @@
 //! binding every event and fill action to WebView2's committed URL, exact
 //! `storage_profile`, and `NavigationEpoch`.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use zeroize::Zeroizing;
@@ -251,6 +251,46 @@ pub struct AutofillFillRequest {
 }
 
 pub type AutofillObserver = Arc<dyn Fn(AutofillObservedEvent) + Send + Sync>;
+
+/// The key commands a page's own keys send to the list of suggestions over
+/// it: the next row, the one before, and away with it.
+pub const AUTOFILL_KEY_COMMANDS: [&str; 3] = [
+    "autofill.list.next",
+    "autofill.list.previous",
+    "autofill.list.close",
+];
+
+/// The tab whose field has a list of suggestions open.
+static LISTED: Mutex<Option<ItemId>> = Mutex::new(None);
+
+/// Says which tab's field has a list of suggestions open, if any does. The
+/// caret stays in the page, so its arrow keys and Escape are the list's.
+pub fn set_autofill_list(tab: Option<ItemId>) {
+    *LISTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = tab;
+}
+
+/// What a key means for the list over page `item`: a Windows virtual key,
+/// pressed with no modifier. `None` leaves the key to the page. Native reads
+/// it, so no page can press one.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn list_command(item: ItemId, key: u32) -> Option<&'static str> {
+    const ESCAPE: u32 = 0x1B;
+    const UP: u32 = 0x26;
+    const DOWN: u32 = 0x28;
+    let [next, previous, close] = AUTOFILL_KEY_COMMANDS;
+    let command = match key {
+        DOWN => next,
+        UP => previous,
+        ESCAPE => close,
+        _ => return None,
+    };
+    let listed = *LISTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    (listed == Some(item)).then_some(command)
+}
 
 fn observer_slot() -> &'static RwLock<Option<AutofillObserver>> {
     static OBSERVER: OnceLock<RwLock<Option<AutofillObserver>>> = OnceLock::new();
@@ -1181,6 +1221,27 @@ impl EngineHost {
 #[cfg(test)]
 mod fill_outcome_tests {
     use super::*;
+
+    #[test]
+    fn only_the_page_with_a_list_gives_its_arrows_and_escape_away() {
+        const KEYS: [(u32, Option<&str>); 6] = [
+            (0x28, Some("autofill.list.next")),
+            (0x26, Some("autofill.list.previous")),
+            (0x1B, Some("autofill.list.close")),
+            // Enter still sends the form: nothing is chosen in the page.
+            (0x0D, None),
+            (0x09, None),
+            (0x25, None),
+        ];
+        let (listed, other) = (ItemId::generate(), ItemId::generate());
+        for (key, command) in KEYS {
+            assert_eq!(list_command(listed, key), None);
+            set_autofill_list(Some(listed));
+            assert_eq!(list_command(listed, key), command, "{key:#x}");
+            assert_eq!(list_command(other, key), None);
+            set_autofill_list(None);
+        }
+    }
 
     #[test]
     fn page_script_results_map_to_typed_outcomes() {

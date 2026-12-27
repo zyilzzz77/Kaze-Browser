@@ -1,6 +1,7 @@
 import * as m from "$shared/i18n/messages";
 import {
   commands,
+  type AutofillListHold,
   type AutofillPickOutcome,
   type AutofillPromptAcceptInput,
   type AutofillPromptView,
@@ -16,6 +17,8 @@ let currentSuggestions = $state<AutofillSuggestionsView | null>(null);
 let currentNotice = $state<{ message: string; rect: AutofillRectView } | null>(null);
 let stops: Array<() => void> = [];
 let picking = false;
+/** What the person is doing with the open list, as native was last told. */
+let held: AutofillListHold = "released";
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 const NOTICE_MS = 4000;
@@ -61,6 +64,7 @@ export const autofill = {
     void events.autofillSuggestionsChanged
       .listen(({ payload }) => {
         currentSuggestions = payload.suggestions;
+        held = "released";
         if (payload.suggestions) currentNotice = null;
       })
       .then((unlisten) => {
@@ -132,10 +136,27 @@ export const autofill = {
     return outcome;
   },
 
-  async dismissSuggestions() {
+  /** Whether the arrow keys walk the list, which has the keyboard then. */
+  walked: () => held === "keyboard",
+
+  /**
+   * Says that the person is using the list, which would else go soon after its
+   * page lost the focus: pressing the scrollbar alone takes it. The pointer
+   * passing over a list walked by key changes nothing.
+   */
+  async holdSuggestions(hold: AutofillListHold) {
+    if (!currentSuggestions || held === hold || (held === "keyboard" && hold !== "keyboard"))
+      return;
+    held = hold;
+    await commands.autofillSuggestionsHold(currentSuggestions.generation, hold);
+  },
+
+  /** `backToPage` gives the keyboard back to the field the list stood by. */
+  async dismissSuggestions(backToPage = false) {
     if (!currentSuggestions) return;
     currentSuggestions = null;
+    held = "released";
     setNotice(null, { x: null, y: null, width: null, height: null });
-    await commands.autofillSuggestionsDismiss();
+    await commands.autofillSuggestionsDismiss(backToPage);
   },
 };

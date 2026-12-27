@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onMount, tick } from "svelte";
   import * as m from "$shared/i18n/messages";
   import type { AutofillRectView, AutofillSuggestionItemView } from "$shared/ipc/bindings";
+  import { events } from "$shared/ipc/native-events";
   import { airspaceCut } from "$session/airspace.svelte";
   import { autofill } from "../lib/autofill.svelte";
 
@@ -9,11 +11,11 @@
 
   const GAP = 6;
   const EDGE = 8;
-  const ROW_HEIGHT = 48;
-  const LIST_PADDING = 12;
-  const MAX_HEIGHT = 288;
-  const NOTICE_HEIGHT = 36;
-  const MANAGE_HEIGHT = 38;
+  const MAX_HEIGHT = 340;
+  /** With less room than this below the field, the list goes where more is. */
+  const TIGHT = 180;
+  /** The least a list is worth showing in; else it lies over the field. */
+  const LEAST = 96;
 
   let suggestions = $derived(autofill.suggestions());
   let notice = $derived(autofill.notice());
@@ -21,45 +23,45 @@
   let selectedIndex = $state(0);
   // What is kept in the vault is managed there; form answers are not.
   let vaulted = $derived(suggestions?.items.some((item) => item.kind !== "form") ?? false);
+  let viewport = $state({ width: window.innerWidth, height: window.innerHeight });
+  let list = $state<HTMLElement>();
 
   $effect(() => {
     void suggestions?.generation;
     selectedIndex = 0;
   });
 
-  /** Sits under the field, flips above when the viewport is tight, and never leaves the viewport. */
-  function place(rect: AutofillRectView, rows: number, extra: number) {
+  /**
+   * Hangs the list from the field, or stands it on the field where there is
+   * more room, and gives it no more height than is left there. It is anchored
+   * by the edge that touches the field, so nothing has to guess how tall the
+   * rows are: what does not fit is scrolled to.
+   */
+  function place(rect: AutofillRectView) {
     const x = rect.x ?? 0;
     const y = rect.y ?? 0;
-    const rw = rect.width ?? 260;
-    const rh = rect.height ?? 32;
-    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
-    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-    const width = Math.min(Math.max(240, Math.min(360, rw)), vw - EDGE * 2);
-    const height = Math.min(MAX_HEIGHT, rows * ROW_HEIGHT + LIST_PADDING) + extra;
+    const { width: vw, height: vh } = viewport;
+    const width = Math.min(Math.max(240, Math.min(360, rect.width ?? 260)), vw - EDGE * 2);
     const left = Math.max(EDGE, Math.min(x, vw - width - EDGE));
-    const below = y + rh + GAP;
-    const fitsBelow = below + height <= vh - EDGE;
-    const above = y - height - GAP;
-    const top = fitsBelow ? below : Math.max(EDGE, above);
+    // A field may be scrolled partly out of sight.
+    const top = Math.max(EDGE, y + (rect.height ?? 32) + GAP);
+    const bottom = Math.max(EDGE, vh - y + GAP);
+    const below = vh - EDGE - top;
+    const above = vh - EDGE - bottom;
+    const up = below < TIGHT && above > below;
+    const room = up ? above : below;
+    const height = Math.round(Math.min(MAX_HEIGHT, room < LEAST ? vh - EDGE * 2 : room));
     return {
       left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
       width: `${Math.round(width)}px`,
-      maxHeight: `${Math.max(120, Math.round(vh - EDGE * 2))}px`,
+      top: room < LEAST ? `${EDGE}px` : up ? "auto" : `${Math.round(top)}px`,
+      bottom: room >= LEAST && up ? `${Math.round(bottom)}px` : "auto",
+      maxHeight: `${height}px`,
     };
   }
 
-  let stylePos = $derived(
-    suggestions
-      ? place(
-          suggestions.rect,
-          suggestions.items.length,
-          (notice ? NOTICE_HEIGHT : 0) + (vaulted ? MANAGE_HEIGHT : 0),
-        )
-      : { left: "0px", top: "0px", width: "260px", maxHeight: "288px" },
-  );
-  let noticePos = $derived(notice ? place(notice.rect, 0, NOTICE_HEIGHT - LIST_PADDING) : null);
+  let stylePos = $derived(suggestions ? place(suggestions.rect) : null);
+  let noticePos = $derived(notice ? place(notice.rect) : null);
 
   type Category = "email" | "password" | "card" | "form";
 
@@ -86,28 +88,77 @@
     onmanage();
   }
 
+  const optionId = (item: AutofillSuggestionItemView) => `autofill-option-${item.id}`;
+
+  /** Chooses a row for the keyboard, which has to see it. */
+  function choose(index: number) {
+    const last = (suggestions?.items.length ?? 0) - 1;
+    selectedIndex = Math.max(0, Math.min(index, last));
+    void autofill.holdSuggestions("keyboard");
+    void tick().then(() => {
+      list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  /** The rows one page key covers, less one to keep one's place by. */
+  function pageStep() {
+    const row = list?.querySelector<HTMLElement>('[role="option"]')?.offsetHeight;
+    return Math.max(1, Math.floor((list?.clientHeight ?? 0) / (row || 1)) - 1);
+  }
+
   function onKeydown(event: KeyboardEvent) {
     if (!open || !suggestions || event.isComposing) return;
-    const len = suggestions.items.length;
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      event.stopPropagation();
-      selectedIndex = (selectedIndex + 1) % len;
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      event.stopPropagation();
-      selectedIndex = (selectedIndex - 1 + len) % len;
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
-      const chosen = suggestions.items[selectedIndex];
-      if (chosen) void autofill.pickSuggestion(chosen.id);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      void autofill.dismissSuggestions();
-    }
+    const count = suggestions.items.length;
+    const moves: Record<string, () => void> = {
+      ArrowDown: () => choose((selectedIndex + 1) % count),
+      ArrowUp: () => choose((selectedIndex - 1 + count) % count),
+      Home: () => choose(0),
+      End: () => choose(count - 1),
+      PageDown: () => choose(selectedIndex + pageStep()),
+      PageUp: () => choose(selectedIndex - pageStep()),
+      Enter: () => {
+        // Only from the list the person walks. A list that came since, or a key
+        // still held down, chooses nothing.
+        const chosen = suggestions?.items[selectedIndex];
+        if (chosen && autofill.walked() && !event.repeat) void autofill.pickSuggestion(chosen.id);
+      },
+      Escape: () => void autofill.dismissSuggestions(true),
+    };
+    // Walked by key the list has the keyboard: typing on, or leaving the field,
+    // is the page's again.
+    const away = autofill.walked() && (event.key === "Tab" || event.key.length === 1);
+    const act = moves[event.key] ?? (away ? moves["Escape"] : undefined);
+    if (!act) return;
+    event.preventDefault();
+    event.stopPropagation();
+    act();
   }
+
+  // The caret is in the page, which never hears these: native takes them there
+  // and the list asks for the keyboard, to have the rest by itself.
+  onMount(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void events.uiCommand
+      .listen(({ payload }) => {
+        if (!open || !suggestions) return;
+        if (payload === "autofill.list.close") void autofill.dismissSuggestions(true);
+        const next = payload === "autofill.list.next";
+        if (!next && payload !== "autofill.list.previous") return;
+        const walking = autofill.walked();
+        const count = suggestions.items.length;
+        const step = next ? 1 : count - 1;
+        choose(walking ? (selectedIndex + step) % count : next ? selectedIndex : count - 1);
+      })
+      .then((unlisten) => {
+        if (gone) unlisten();
+        else stop = unlisten;
+      });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  });
 
   function onPointerDown(event: PointerEvent) {
     if (!open) return;
@@ -123,54 +174,73 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} onpointerdowncapture={onPointerDown} />
+<svelte:window
+  onkeydowncapture={onKeydown}
+  onpointerdowncapture={onPointerDown}
+  onresize={() => (viewport = { width: window.innerWidth, height: window.innerHeight })}
+/>
 
-{#if open && suggestions}
+{#if open && suggestions && stylePos}
   <div
     class="autofill-suggestions"
-    role="listbox"
-    aria-label={m.autofill_suggestions_label()}
+    role="presentation"
     data-airspace-key="autofill-suggest"
     style:left={stylePos.left}
     style:top={stylePos.top}
+    style:bottom={stylePos.bottom}
     style:width={stylePos.width}
     style:max-height={stylePos.maxHeight}
+    onpointerenter={() => void autofill.holdSuggestions("pointer")}
+    onpointerleave={() => void autofill.holdSuggestions("released")}
     use:airspaceCut={{ key: "autofill-suggest", active: open, radius: 14 }}
   >
-    {#each suggestions.items as item, index (item.id)}
-      {@const category = categoryOf(item)}
-      {@const detail = detailOf(item, category)}
-      <button
-        type="button"
-        role="option"
-        class="suggestion-row"
-        data-kind={category}
-        aria-selected={index === selectedIndex}
-        onpointerdown={keepFocus}
-        onmouseenter={() => {
-          selectedIndex = index;
-        }}
-        onclick={() => void autofill.pickSuggestion(item.id)}
-      >
-        <span class="text">
-          <span class="primary">
-            {#each item.badges ?? [] as badge (badge)}<span class="badge">{badge}</span>
-            {/each}{item.primary}
+    <div
+      class="list scrolls"
+      role="listbox"
+      tabindex="-1"
+      aria-label={m.autofill_suggestions_label()}
+      aria-activedescendant={suggestions.items[selectedIndex]
+        ? optionId(suggestions.items[selectedIndex])
+        : undefined}
+      bind:this={list}
+    >
+      {#each suggestions.items as item, index (item.id)}
+        {@const category = categoryOf(item)}
+        {@const detail = detailOf(item, category)}
+        <button
+          type="button"
+          role="option"
+          id={optionId(item)}
+          tabindex="-1"
+          class="suggestion-row"
+          data-kind={category}
+          aria-selected={index === selectedIndex}
+          onpointerdown={keepFocus}
+          onpointermove={() => {
+            selectedIndex = index;
+          }}
+          onclick={() => void autofill.pickSuggestion(item.id)}
+        >
+          <span class="text">
+            <span class="primary">
+              {#each item.badges ?? [] as badge (badge)}<span class="badge">{badge}</span>
+              {/each}{item.primary}
+            </span>
+            {#if category === "password"}<span class="dots" aria-hidden="true">••••••••</span>{/if}
+            <span class="secondary">
+              {#if labelOf(category)}<span class="kind">
+                  {labelOf(category)}
+                </span>{/if}{#if detail}<span class="dot" aria-hidden="true">·</span><span
+                  class="detail"
+                  data-elsewhere={item.elsewhere || undefined}
+                >
+                  {detail}
+                </span>{/if}
+            </span>
           </span>
-          {#if category === "password"}<span class="dots" aria-hidden="true">••••••••</span>{/if}
-          <span class="secondary">
-            {#if labelOf(category)}<span class="kind">
-                {labelOf(category)}
-              </span>{/if}{#if detail}<span class="dot" aria-hidden="true">·</span><span
-                class="detail"
-                data-elsewhere={item.elsewhere || undefined}
-              >
-                {detail}
-              </span>{/if}
-          </span>
-        </span>
-      </button>
-    {/each}
+        </button>
+      {/each}
+    </div>
     {#if notice}
       <p class="notice" role="alert">{notice.message}</p>
     {/if}
@@ -188,6 +258,7 @@
     data-airspace-key="autofill-suggest"
     style:left={noticePos.left}
     style:top={noticePos.top}
+    style:bottom={noticePos.bottom}
     style:width={noticePos.width}
     use:airspaceCut={{ key: "autofill-suggest", active: true, radius: 14 }}
   >
@@ -201,20 +272,36 @@
 
     /* Over the card of a link preview, whose page may be the one asking. */
     z-index: 60;
-    display: grid;
-    gap: 2px;
+    display: flex;
+    flex-direction: column;
     box-sizing: border-box;
     padding: 6px;
-    overflow-y: auto;
     border-radius: var(--radius-control);
     background: var(--color-surface);
     color: var(--color-text);
     box-shadow: var(--shadow-menu);
-    scrollbar-width: thin;
+  }
+
+  /* Only the rows scroll: what stands under them is always in reach. */
+  .list {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    outline: none;
+  }
+
+  /* The bar is drawn at rest as well, or nothing would tell of more rows. */
+  .list::-webkit-scrollbar-thumb {
+    background-color: var(--scroll-thumb);
   }
 
   .suggestion-row {
     display: grid;
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
     align-items: center;
     gap: 10px;
@@ -233,8 +320,7 @@
     outline-offset: -2px;
   }
 
-  .suggestion-row[aria-selected="true"],
-  .suggestion-row:hover {
+  .suggestion-row[aria-selected="true"] {
     background: var(--row-active);
   }
 
@@ -272,6 +358,7 @@
   }
 
   .manage {
+    flex: none;
     height: 32px;
     margin-top: 4px;
     padding: 0 10px;
@@ -315,6 +402,7 @@
   }
 
   .notice {
+    flex: none;
     margin: 0;
     padding: 6px 10px;
     font-size: var(--text-caption);
