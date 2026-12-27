@@ -844,44 +844,47 @@
               <ModeTabs compact standalone />
             </div>{/if}
         </div>
-        <!-- Back, forward and reload sit against the address they act on. -->
+        <!-- Back, forward and reload stand beside the mode switch, and never
+             yield: the Space name and the address do. -->
+        <div
+          class="top-nav"
+          role="group"
+          aria-label={m.ui_navigation()}
+          data-tauri-drag-region="false"
+        >
+          <IconButton
+            icon={ArrowLeft02Icon}
+            label={m.ui_back()}
+            shape="rounded"
+            buttonSize={28}
+            size={16}
+            disabled={tabs.activeTab()?.can_go_back !== true}
+            onclick={tabs.backActive}
+            onmenu={(anchor) => openHistoryMenu(false, anchor)}
+          />
+          <IconButton
+            icon={ArrowRight02Icon}
+            label={m.ui_forward()}
+            shape="rounded"
+            buttonSize={28}
+            size={16}
+            disabled={tabs.activeTab()?.can_go_forward !== true}
+            onclick={tabs.forwardActive}
+            onmenu={(anchor) => openHistoryMenu(true, anchor)}
+          />
+          <IconButton
+            icon={Refresh01Icon}
+            label={m.ui_reload()}
+            shape="rounded"
+            buttonSize={28}
+            size={16}
+            disabled={tabs.activeTab() === undefined}
+            onclick={tabs.reloadActive}
+          />
+        </div>
+        <!-- Whatever the address leaves on either side moves the window. -->
+        <span class="top-drag-gap" aria-hidden="true"></span>
         <div class="toolbar-main">
-          <div
-            class="top-nav"
-            role="group"
-            aria-label={m.ui_navigation()}
-            data-tauri-drag-region="false"
-          >
-            <IconButton
-              icon={ArrowLeft02Icon}
-              label={m.ui_back()}
-              shape="rounded"
-              buttonSize={28}
-              size={16}
-              disabled={tabs.activeTab()?.can_go_back !== true}
-              onclick={tabs.backActive}
-              onmenu={(anchor) => openHistoryMenu(false, anchor)}
-            />
-            <IconButton
-              icon={ArrowRight02Icon}
-              label={m.ui_forward()}
-              shape="rounded"
-              buttonSize={28}
-              size={16}
-              disabled={tabs.activeTab()?.can_go_forward !== true}
-              onclick={tabs.forwardActive}
-              onmenu={(anchor) => openHistoryMenu(true, anchor)}
-            />
-            <IconButton
-              icon={Refresh01Icon}
-              label={m.ui_reload()}
-              shape="rounded"
-              buttonSize={28}
-              size={16}
-              disabled={tabs.activeTab() === undefined}
-              onclick={tabs.reloadActive}
-            />
-          </div>
           <div class="toolbar-center" data-tauri-drag-region="false">
             <AddressField compact={false} sidebarVisible={true} storeAction={false}>
               {#snippet trailing(page)}
@@ -912,7 +915,6 @@
             </AddressField>
           </div>
         </div>
-        <span class="top-drag-gap" aria-hidden="true"></span>
         <div class="toolbar-right">
           <div class="top-extensions" data-tauri-drag-region="false"><PinnedExtensions /></div>
           {#if browserMcp.clients().length > 0}<div class="top-mcp" data-tauri-drag-region="false">
@@ -1394,14 +1396,13 @@
     min-width: 0;
   }
 
-  /* Keeps its natural floor (the buttons plus the address minimum): it is
-     the left cluster that yields, never this one. */
+  /* Keeps its natural floor, the address minimum: it is the left cluster
+     that yields, never this one. */
   .toolbar-main {
     display: flex;
     flex: 1 1 auto;
     align-items: center;
     justify-content: center;
-    gap: 4px;
   }
 
   /* Sized by the row, not by its contents: without containment the field's
@@ -1411,7 +1412,7 @@
 
     /* The floor grows with the window, so the Space label and pinned
        extensions give way before the URL is squeezed to a few letters. */
-    min-width: clamp(140px, 50vw - 170px, 360px);
+    min-width: clamp(140px, 50vw - 176px, 360px);
     max-width: 640px;
     contain: inline-size;
   }
@@ -1506,6 +1507,12 @@
     display: flex;
     flex: none;
     align-items: center;
+  }
+
+  /* The room a rail keeps around the switch would lift it off this row's
+     midline. */
+  .top-toolbar .top-modes :global(.mode-switch) {
+    margin-block: 0;
   }
 
   /* Pinned extensions are the one right-hand item that yields: they clip
@@ -1722,6 +1729,11 @@
     .top-toolbar {
       gap: 4px;
       padding-inline: 6px;
+    }
+
+    /* With the smaller gaps beside it, still enough to take hold of. */
+    .top-toolbar > .top-drag-gap {
+      width: 18px;
     }
 
     .toolbar-left {

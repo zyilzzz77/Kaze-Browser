@@ -10,6 +10,13 @@ import { surface } from "$domain/surface";
 import { uiCommands } from "$domain/ui-commands";
 import Shell from "../Shell.svelte";
 
+const native = vi.hoisted(() => ({
+  back: vi.fn(async () => {}),
+  forward: vi.fn(async () => {}),
+  reload: vi.fn(async () => {}),
+  history: vi.fn(async () => {}),
+}));
+
 // Windows: the toolbar must leave room for the native caption buttons.
 vi.mock("$shared/platform", () => ({ IS_MAC: false, IS_WINDOWS: true }));
 vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
@@ -29,6 +36,10 @@ vi.mock("$shared/ipc/bindings", async () => {
       return { accepted: true, operation_id: null };
     },
     tabsBootstrap: async () => {},
+    tabsBack: native.back as never,
+    tabsForward: native.forward as never,
+    tabsReload: native.reload as never,
+    historyMenuPopup: native.history as never,
     sidebarSetHidden: async () => {},
   });
 });
@@ -176,26 +187,56 @@ test("top bar controls never overlap one another or the caption buttons at any w
   }
 });
 
-test("back, forward and reload sit directly against the address, after Space and mode", async () => {
+test("back, forward and reload stand right after the mode switch, on its midline", async () => {
   await page.viewport(1280, 720);
   const screen = await showTopBar("Home");
-  for (const width of [680, 1280, 1920]) {
+  for (const width of [680, 720, 960, 1280, 1920]) {
     await page.viewport(width, 720);
     await new Promise(requestAnimationFrame);
     const row = toolbarRow(screen.container);
     const at = (name: string) => row.find((entry) => entry.name === name)!;
-    expect(at("space").right).toBeLessThanOrEqual(at("back").left);
-    expect(at("modes").right).toBeLessThanOrEqual(at("back").left);
+    const middle = (name: string) => (at(name).top + at(name).bottom) / 2;
+    const gap = at("back").left - at("modes").right;
+    expect(gap, `mode to nav at ${width}px`).toBeGreaterThanOrEqual(4);
+    expect(gap, `mode to nav at ${width}px`).toBeLessThanOrEqual(12);
     expect(at("forward").left - at("back").right, `nav gap at ${width}px`).toBeLessThanOrEqual(4);
     expect(at("reload").left - at("forward").right).toBeLessThanOrEqual(4);
-    expect(
-      at("address").left - at("reload").right,
-      `nav to address at ${width}px`,
-    ).toBeGreaterThanOrEqual(0);
-    expect(
-      at("address").left - at("reload").right,
-      `nav to address at ${width}px`,
-    ).toBeLessThanOrEqual(4);
+    for (const name of ["back", "forward", "reload"]) {
+      expect(at(name).right - at(name).left, `${name} at ${width}px`).toBe(28);
+      const switcher = screen.container.querySelector(".mode-switch")!.getBoundingClientRect();
+      expect(Math.abs(middle(name) - (switcher.top + switcher.bottom) / 2)).toBeLessThanOrEqual(1);
+      expect(Math.abs(middle(name) - middle("address"))).toBeLessThanOrEqual(1);
+    }
+
+    // What lies between them and the address moves the window.
+    const [from, to] = [at("reload").right, at("address").left];
+    expect(to - from, `room before the address at ${width}px`).toBeGreaterThanOrEqual(20);
+    for (const x of [from + 2, (from + to) / 2, to - 2])
+      expect(pressAt(x, middle("reload")), `press at ${x} of ${width}px`).toBe(DRAG);
+  }
+  // With room to spare the address stands about the middle of the window.
+  const address = toolbarRow(screen.container).find((entry) => entry.name === "address")!;
+  expect(address.right - address.left).toBe(640);
+  expect(Math.abs((address.left + address.right) / 2 - 960)).toBeLessThanOrEqual(48);
+});
+
+test("going to Work and back, or pointing at a button, moves nothing before the address", async () => {
+  await page.viewport(1280, 720);
+  const screen = await showTopBar("Home");
+  const places = () =>
+    [".mode-switch", ".top-nav", ".toolbar-center"].map((selector) => {
+      const { x, y, width } = screen.container.querySelector(selector)!.getBoundingClientRect();
+      return [x, y, width];
+    });
+  const before = places();
+  await userEvent.hover(page.getByRole("button", { name: "Reload", exact: true }));
+  expect(places()).toEqual(before);
+  for (const on of ["work", "return"]) {
+    emitNativeEvent("uiCommand", `browser.${on}`);
+    await expect
+      .poll(() => screen.container.querySelector(".mode-switch")?.getAttribute("data-work"))
+      .toBe(String(on === "work"));
+    expect(places()).toEqual(before);
   }
 });
 
@@ -438,4 +479,35 @@ test("the download button stands right before the bookmarks, alike, in either la
   // Nothing floats over the page or the foot of the column any more.
   expect(document.querySelector(".download-indicator, .pill")).toBeNull();
   expect(document.querySelectorAll(".downloads-menu-trigger")).toHaveLength(1);
+});
+
+// Last: the later projection it needs is kept by the tabs, past their disposal.
+test("back, forward and reload act on the page from where they stand", async () => {
+  await page.viewport(1280, 720);
+  const screen = await showTopBar("Home");
+  const tab = tabFixture({ id: "between", can_go_back: true, can_go_forward: true });
+  emitNativeEvent("itemsChanged", {
+    projection_revision: revision(900),
+    profile: { id: "profile", name: "Personal", kind: "default" },
+    spaces: [spaceFixture("space", "Home")],
+    active_space_id: "space",
+    nodes: [],
+    tabs: [tab],
+    active: tab.id,
+    split_group: null,
+  });
+  for (const [name, asked] of [
+    ["Back", native.back],
+    ["Forward", native.forward],
+    ["Reload", native.reload],
+  ] as const) {
+    const button = page.elementLocator(screen.container.querySelector(".top-nav")!);
+    await button.getByRole("button", { name, exact: true }).click();
+    expect(asked, name).toHaveBeenCalledOnce();
+  }
+  // A right click still lists the pages behind.
+  await userEvent.click(page.getByRole("button", { name: "Back", exact: true }), {
+    button: "right",
+  });
+  await expect.poll(() => native.history.mock.calls.length).toBe(1);
 });
