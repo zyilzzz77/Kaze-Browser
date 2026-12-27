@@ -34,6 +34,7 @@ const PAGES = [
   "privacy",
   "network",
   "autofill",
+  "cloud",
   "downloads",
   "clipboard",
   "focus",

@@ -76,6 +76,7 @@ it("groups sections as Browser, Work and App with stable ids", async () => {
     "privacy",
     "network",
     "autofill",
+    "cloud",
     "downloads",
     "clipboard",
     "focus",

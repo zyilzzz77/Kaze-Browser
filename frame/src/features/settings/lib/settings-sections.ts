@@ -26,6 +26,7 @@ import {
   Key01Icon,
   Download04Icon,
   ClipboardIcon,
+  CloudSavingDone01Icon,
 } from "@hugeicons/core-free-icons";
 /** Navigation order: groups in `groups` order, sections within a group as
  *  listed here. Ids are deep-link targets, so a rename changes titles only. */
@@ -92,6 +93,13 @@ const allSections = [
     title: m.section_autofill,
     description: m.section_autofill_description,
     icon: Key01Icon,
+  },
+  {
+    id: "cloud",
+    group: "browser",
+    title: m.section_cloud,
+    description: m.section_cloud_description,
+    icon: CloudSavingDone01Icon,
   },
   {
     id: "downloads",
@@ -214,6 +222,7 @@ export const sections = allSections.filter(
 /** Pages that leave with their feature's switch, or that a platform lacks. */
 const featureSections: Partial<Record<SettingsSection, () => boolean>> = {
   clipboard: () => IS_WINDOWS,
+  cloud: () => IS_WINDOWS,
   work: () => preferences.enabled("work"),
   focus: () => preferences.enabled("time"),
   ai: preferences.aiEnabled,

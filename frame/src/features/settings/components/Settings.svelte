@@ -28,6 +28,7 @@
     privacy: () => import("./sections/PrivacyPage.svelte"),
     network: () => import("./sections/NetworkPage.svelte"),
     autofill: () => import("./sections/AutofillPage.svelte"),
+    cloud: () => import("./sections/CloudPage.svelte"),
     downloads: () => import("./sections/DownloadsPage.svelte"),
     clipboard: () => import("./sections/ClipboardPage.svelte"),
     shortcuts: () => import("./sections/KeyboardPage.svelte"),
