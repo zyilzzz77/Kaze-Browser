@@ -16,6 +16,7 @@ vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
     captionReplay: async () => {},
+    translateServiceGet: (async () => null) as never,
     downloadIndicatorRects: async () => false,
     prismPickerTab: async () => true,
     airspaceCuts: async () => false,
