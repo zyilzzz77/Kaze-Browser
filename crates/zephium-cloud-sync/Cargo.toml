@@ -1,0 +1,23 @@
+[package]
+name = "zephium-cloud-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "zeroize"] }
+base64.workspace = true
+reqwest = { version = "=0.13.4", default-features = false, features = ["http2", "rustls", "socks", "system-proxy"] }
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.10.9"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
+url.workspace = true
+zeroize = { version = "=1.9.2", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }

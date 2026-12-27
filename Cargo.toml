@@ -44,6 +44,7 @@ zephium-app = { path = "crates/zephium-app", version = "=0.1.0" }
 zephium-work-composition = { path = "crates/zephium-work-composition", version = "=0.1.0" }
 zephium-page-assist = { path = "crates/zephium-page-assist", version = "=0.1.0" }
 zephium-browser-mcp = { path = "crates/zephium-browser-mcp", version = "=0.1.0" }
+zephium-cloud-sync = { path = "crates/zephium-cloud-sync", version = "=0.1.0" }
 zephium-translate = { path = "crates/zephium-translate", version = "=0.1.0" }
 
 tauri = { version = "=2.11.3", features = ["macos-private-api"] }
