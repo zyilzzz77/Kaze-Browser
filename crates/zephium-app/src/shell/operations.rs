@@ -392,6 +392,15 @@ impl Shell {
                 return self.operation_activate(open);
             }
         }
+        self.open_url_in_own_tab_at(input, position)
+    }
+
+    /// The same, whether or not a tab shows the address already.
+    fn open_url_in_own_tab_at(
+        &mut self,
+        input: String,
+        position: tabs::NewTabPosition,
+    ) -> OperationDisposition {
         let Some((id, mut effects)) = self.open_tab_at(position) else {
             // Reaching the bounded item limit must not repurpose and navigate
             // the caller's existing active tab.
@@ -479,8 +488,13 @@ impl Shell {
         if self.private_shown() {
             let _ = self.operation_leave_private();
         }
-        // A browser page in front hands the whole batch to Browse at once.
+        // A browser page in front hands the whole batch to Browse at once, and
+        // links that come while it closes join those that wait already.
         if self.active_browser_page().is_some() && !self.browser_return_ready {
+            if let Some(Command::OpenExternal(waiting)) = self.browser_after_return.as_deref() {
+                urls.splice(0..0, waiting.iter().cloned());
+                urls.truncate(limit);
+            }
             self.browser_after_return = Some(Box::new(Command::OpenExternal(urls)));
             let _ = self.operation_show_browser_page(None);
             return;
@@ -501,8 +515,11 @@ impl Shell {
         } else {
             std::mem::take(&mut urls)
         };
+        // Each has a tab of its own even where its address is open: programs
+        // sign in at the same address every time, and the page left there from
+        // the last time would not start over.
         for url in now {
-            let _ = self.open_url_in_new_tab_at(url, position);
+            let _ = self.open_url_in_own_tab_at(url, position);
         }
         if !urls.is_empty() {
             self.open_unloaded_before_front(urls);

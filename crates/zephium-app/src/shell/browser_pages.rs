@@ -419,10 +419,25 @@ impl Shell {
                 && &current.splits == splits
         });
         self.browser_return = None;
-        if !applied || !exact {
+        let accepted = applied && exact;
+        if !accepted {
             crate::diagnostic!(
                 "browser: return to Browse refused (chrome applied={applied}, snapshot exact={exact})"
             );
+        }
+        // Nobody presses again for a link another application handed over: it
+        // is waited for there, often to sign in. It gets a second try, and then
+        // opens all the same. Its page is not shown before the chrome names it.
+        let handed_over = matches!(
+            self.browser_after_return.as_deref(),
+            Some(Command::OpenExternal(_))
+        );
+        if !accepted && handed_over && !std::mem::replace(&mut self.browser_return_retried, true) {
+            let _ = self.request_browser_return();
+            return;
+        }
+        self.browser_return_retried = false;
+        if !accepted && !handed_over {
             self.browser_after_return = None;
             self.browser_page_after_return = None;
             self.project_browser_page();

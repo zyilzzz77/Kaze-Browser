@@ -31,6 +31,32 @@ impl Forward {
     }
 }
 
+/// Puts the arguments of a second launch back together. They come joined by
+/// `|`, which an address may hold as well: one in a sign-in's scopes cut the
+/// address off there. Windows hands over one address at a time, so what follows
+/// one and is neither an address nor a flag belongs to it.
+fn rejoined(arguments: impl IntoIterator<Item = String>) -> Vec<String> {
+    let is_address = |text: &str| {
+        ["http://", "https://"].iter().any(|scheme| {
+            text.get(..scheme.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+        })
+    };
+    let mut whole: Vec<String> = Vec::new();
+    for argument in arguments {
+        match whole.last_mut() {
+            Some(address)
+                if is_address(address) && !is_address(&argument) && !argument.starts_with("--") =>
+            {
+                address.push('|');
+                address.push_str(&argument);
+            }
+            _ => whole.push(argument),
+        }
+    }
+    whole
+}
+
 /// The addresses among `arguments` that Zephium opens for another application.
 fn admitted(arguments: impl IntoIterator<Item = String>) -> Vec<String> {
     arguments
@@ -47,7 +73,7 @@ fn admitted(arguments: impl IntoIterator<Item = String>) -> Vec<String> {
 /// the main window for a tab, a mini window on its own. A launch in the
 /// background came for an agent, which has what it needs: a running browser.
 pub(crate) fn second_launch(app: &tauri::AppHandle, arguments: impl IntoIterator<Item = String>) {
-    let arguments: Vec<String> = arguments.into_iter().collect();
+    let arguments = rejoined(arguments);
     if background_launch::is_alone(&arguments) {
         return;
     }
@@ -83,7 +109,14 @@ fn open(app: &tauri::AppHandle, urls: Vec<String>, forward: bool) {
         return;
     };
     FORWARD.request(forward);
-    if !shell.dispatch(Command::OpenExternal(urls)) {
+    // How many, never which: enough to tell a link that did not arrive from
+    // one that did not open.
+    let count = urls.len();
+    let taken = shell.dispatch(Command::OpenExternal(urls));
+    crate::write_diagnostic(format_args!(
+        "external: links={count} running={forward} taken={taken}"
+    ));
+    if !taken {
         FORWARD.request(false);
     }
 }
@@ -109,7 +142,11 @@ pub(crate) fn adopt(app: &tauri::AppHandle) {
     );
     hand_off(
         app,
-        waiting.into_iter().chain(std::env::args().skip(1)),
+        waiting.into_iter().chain(
+            std::env::args_os()
+                .skip(1)
+                .filter_map(|argument| argument.into_string().ok()),
+        ),
         false,
     );
 }
@@ -157,6 +194,50 @@ mod tests {
             "--background",
             "https://example.com/"
         ])));
+    }
+
+    #[test]
+    fn sign_in_addresses_arrive_as_they_were_sent() {
+        let long = format!(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=1-a.apps.googleusercontent.com\
+             &scope=openid%20email%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform\
+             &redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&code_challenge={}#state=1",
+            "A".repeat(6000)
+        );
+        for address in [
+            long.as_str(),
+            "https://github.com/login/device",
+            "https://github.com/login/oauth/authorize?client_id=1&scope=repo%20gist&state=x%2By%3D1",
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback#state=1",
+            "http://127.0.0.1:54321/auth",
+            "http://localhost:1455/success?id_token=a.b.c",
+            "https://login.example/authorize?scope=a|b|c&state=1",
+            "https://login.example/authorize?scope=a||c|",
+        ] {
+            // As the single-instance plugin sends them: joined, then split.
+            let sent = ["zephium-desktop.exe", address].join("|");
+            let arrived = sent.split('|').skip(1).map(str::to_owned);
+            assert_eq!(admitted(rejoined(arrived)), [address], "a second launch");
+            assert_eq!(admitted(arguments(&[address])), [address], "a first");
+        }
+        // Other arguments stay what they are.
+        for (sent, whole) in [
+            (
+                &["--flag", "https://a.example/"][..],
+                &["https://a.example/"][..],
+            ),
+            (&["https://a.example/", "--flag"], &["https://a.example/"]),
+            (
+                &["https://a.example/", "HTTPS://b.example/"],
+                &["https://a.example/", "https://b.example/"],
+            ),
+            (&["C:\\page.html", "nothing"], &[]),
+        ] {
+            assert_eq!(admitted(rejoined(arguments(sent))), whole, "{sent:?}");
+        }
+        assert!(background_launch::is_alone(rejoined(arguments(&[
+            "--background"
+        ]))));
     }
 
     #[test]

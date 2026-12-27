@@ -2374,3 +2374,112 @@ fn a_destination_tab_that_navigated_away_can_close_after_returning() {
     assert_eq!(shell.recently_closed.len(), 1);
     assert_eq!(shell.recently_closed[0].url, NEW_TAB_DESTINATION);
 }
+
+fn open_external(shell: &mut Shell, url: &str) {
+    shell.handle(Command::OpenExternal(vec![url.into()]));
+}
+
+/// The chrome says whether it shows Browse again.
+fn answer_return(shell: &mut Shell, chrome: &AsyncChrome, applied: bool) {
+    let (revision, _) = chrome.complete_browser_return(applied);
+    shell.handle(Command::BrowserChromeRestored { revision, applied });
+}
+
+#[test]
+fn a_link_from_another_app_gets_a_tab_of_its_own_though_its_address_is_open() {
+    const LOGIN: &str = "https://github.com/login/device";
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let first = open_page(&mut shell, &screen, LOGIN);
+    let other = open_page(&mut shell, &screen, "https://elsewhere.example/");
+
+    // The page left from the last sign-in is over. The new one has to load.
+    open_external(&mut shell, LOGIN);
+    let opened = active_id(&screen);
+    assert!(![first, other].contains(&opened));
+    assert!(engine
+        .calls()
+        .iter()
+        .any(|call| call.starts_with(&format!("create {opened} {LOGIN}"))));
+
+    // An address the person types still goes to the tab that shows it.
+    navigate_and_commit(&mut shell, opened, "https://done.example/");
+    shell.handle(Command::OpenUrl {
+        input: LOGIN.into(),
+        new_tab: true,
+    });
+    assert_eq!(active_id(&screen), first);
+}
+
+#[test]
+fn a_link_from_another_app_loads_at_once_however_many_pages_are_loaded() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    shell.residency.live_view_pressure_limit = 1;
+    open_page(&mut shell, &screen, "https://first.example/");
+    open_page(&mut shell, &screen, "https://second.example/");
+    shell.handle(Command::SetWindowVisible(false));
+    assert!(shell.opens_unloaded(1));
+    let login = "https://accounts.example/o/oauth2/auth?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback#state=1";
+    open_external(&mut shell, login);
+    let opened = active_id(&screen);
+    assert!(shell.items.tab(opened).unwrap().has_view());
+    assert!(engine
+        .calls()
+        .iter()
+        .any(|call| call.starts_with(&format!("create {opened} {login}"))));
+}
+
+#[test]
+fn links_from_other_apps_all_open_when_settings_or_work_is_in_front() {
+    for page in [
+        crate::BrowserPage::Settings,
+        crate::BrowserPage::Work,
+        crate::BrowserPage::History,
+    ] {
+        let (mut shell, engine, chrome, _screen) = setup_with_async_chrome();
+        shell.handle(Command::Bootstrap);
+        shell.handle_operation(Command::ShowBrowserPage(Some(page)));
+        assert_eq!(shell.active_browser_page(), Some(page));
+
+        // The second comes while the page still closes for the first.
+        open_external(&mut shell, "https://one.example/");
+        open_external(&mut shell, "https://two.example/");
+        answer_return(&mut shell, &chrome, true);
+        assert_eq!(shell.active_browser_page(), None);
+        for host in ["one.example", "two.example"] {
+            assert!(
+                engine
+                    .calls()
+                    .iter()
+                    .any(|call| call.starts_with("create ") && call.contains(host)),
+                "{host} over {page:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_link_from_another_app_outlives_a_refused_return_to_browse() {
+    let (mut shell, engine, chrome, _screen) = setup_with_async_chrome();
+    shell.handle(Command::Bootstrap);
+    shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::Settings)));
+    open_external(&mut shell, "https://login.example/");
+    // The chrome may be busy, or lie: asked again, and then not any more.
+    answer_return(&mut shell, &chrome, false);
+    answer_return(&mut shell, &chrome, false);
+    assert_eq!(shell.active_browser_page(), None);
+    assert!(engine
+        .calls()
+        .iter()
+        .any(|call| call.starts_with("create ") && call.contains("login.example")));
+
+    // What waits for a refused return otherwise is dropped, as before.
+    shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::Settings)));
+    shell.handle_operation(Command::Open);
+    answer_return(&mut shell, &chrome, false);
+    assert_eq!(
+        shell.active_browser_page(),
+        Some(crate::BrowserPage::Settings)
+    );
+}

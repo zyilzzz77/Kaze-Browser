@@ -338,6 +338,9 @@ pub struct Shell {
     browser_return_revision: u64,
     browser_after_return: Option<Box<Command>>,
     browser_return_ready: bool,
+    /// A refused return was asked for once more, for a link another
+    /// application handed over.
+    browser_return_retried: bool,
     /// Set while the window lays out for a return that a queued command is about to change.
     browser_return_hidden: bool,
     /// One of the browser's own dialogs is open over the window.
@@ -596,6 +599,7 @@ impl Shell {
             browser_return_revision: 0,
             browser_after_return: None,
             browser_return_ready: false,
+            browser_return_retried: false,
             browser_return_hidden: false,
             chrome_modal: false,
             laid_out: std::cell::Cell::new(None),
