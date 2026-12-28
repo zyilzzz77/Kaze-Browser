@@ -48,6 +48,7 @@ mod external_links;
 mod favicon_probe;
 mod file_handoff;
 mod focus_alerts;
+mod github_updater;
 mod haptics;
 mod help;
 mod history_menu;
@@ -2131,6 +2132,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             cloud_sync::cloud_sync_list_backups,
             cloud_sync::cloud_sync_import,
             cloud_sync::cloud_sync_open_drive_folder,
+            github_updater::updater_get_info,
+            github_updater::updater_check,
+            github_updater::updater_download,
+            github_updater::updater_cancel_download,
+            github_updater::updater_install_and_restart,
             autofill::autofill_suggestion_pick,
             autofill::autofill_vault_list,
             autofill::autofill_login_reveal,
