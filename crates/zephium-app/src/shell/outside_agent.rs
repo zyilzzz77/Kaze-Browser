@@ -384,7 +384,6 @@ impl Shell {
             .tab(id)
             .filter(|tab| tab.content == TabContent::Web)
             .filter(|_| self.item_in_scope(id, scope.profile, scope.space))
-            .filter(|_| self.work_pane.as_ref().is_none_or(|pane| pane.tab != id))
             .ok_or(AgentTabRefusal::NotFound)?;
         match &tab.url {
             Some(url) if !navigation::outside_agent_may_see(url) => Err(AgentTabRefusal::Blocked),

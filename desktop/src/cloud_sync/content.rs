@@ -26,7 +26,6 @@ const NOT_PORTABLE: &[&str] = &[
     "network.proxy",
     "network.proxy-address",
     "privacy.smartscreen",
-    "work.screenshots",
     "mcp.enabled",
     "mcp.port",
     "mcp.space",

@@ -905,6 +905,42 @@ async fn sign_in_closes_callback_returns_to_settings_and_rolls_back_on_missing_d
     assert_eq!(final_status.problem, None);
 }
 
+#[test]
+fn legacy_work_keys_in_cloud_backup_are_silently_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(SqliteStore::open(dir.path()).unwrap());
+    let desk = Desk {
+        store: store.clone(),
+        places: Mutex::new(Vec::new()),
+        extensions: Mutex::new(Vec::new()),
+        opened: Mutex::new(Vec::new()),
+        closed_ports: Mutex::new(Vec::new()),
+        shown_settings: std::sync::atomic::AtomicUsize::new(0),
+        seen: Mutex::new(Vec::new()),
+        service: Mutex::new(None),
+    };
+    let legacy_json = br#"{
+        "schema": 1,
+        "values": {
+            "mode": "work",
+            "work.enabled": "true",
+            "work.screenshots": "true",
+            "work.favourite-models": "anthropic/claude-opus-4",
+            "ai.enabled": "true",
+            "ui.density": "compact"
+        }
+    }"#;
+    let mut plan = restore::Plan::default();
+    plan.take(Category::Settings, legacy_json)
+        .expect("legacy Work keys must deserialize cleanly");
+    let restored = restore::write(&store, &desk, plan, true)
+        .expect("legacy Work keys must be silently skipped during restore");
+    assert_eq!(restored.changed.get(&Category::Settings), Some(&1));
+    assert_eq!(store.app_setting("ui.density").as_deref(), Some("compact"));
+    assert_eq!(store.app_setting("work.enabled"), None);
+    assert_eq!(store.app_setting("mode"), None);
+}
+
 fn walk(folder: &Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {

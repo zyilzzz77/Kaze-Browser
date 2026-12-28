@@ -1,7 +1,3 @@
-#[cfg(feature = "agentic-browser")]
-mod agent_context;
-#[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-mod agent_cookie_source;
 pub(crate) mod autofill;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod automatic_pip;
@@ -56,11 +52,6 @@ mod page_open;
 mod page_ops;
 #[cfg(target_os = "macos")]
 mod page_permissions;
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-pub(crate) mod page_reader;
 #[cfg(target_os = "windows")]
 mod payment_frames;
 pub(crate) mod peek;
@@ -92,37 +83,10 @@ mod webext_downloads;
 mod webext_windows;
 #[cfg(target_os = "windows")]
 mod webext_windows_native;
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-pub(crate) mod work_frames;
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-mod work_resource;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use work_resource::visual_store::{FreshNativeStore, FreshStoreLoss};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod work_session_presence;
-#[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-mod work_windows;
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-pub(crate) use work_resource::notify_work_resource;
-
 #[cfg(test)]
 pub(crate) use dispatch::make_unavailable_for_test;
 #[cfg(target_os = "macos")]
 pub(crate) use dispatch::try_perform_extension_command;
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-pub(crate) use dispatch::try_with_agent_context_terminal;
 pub(crate) use dispatch::try_with_discard_state_erasure;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) use dispatch::try_with_window_release;
@@ -130,8 +94,6 @@ pub(crate) use dispatch::try_with_window_release;
 pub(crate) use dispatch::with_extension_browser_request_terminal;
 #[cfg(target_os = "macos")]
 pub(crate) use dispatch::with_page_permission_terminal;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use dispatch::{agent_context_terminal_depth_for_audit, try_with_agent_context};
 pub(crate) use dispatch::{
     best_effort_with, install, shutdown, try_with, try_with_close, try_with_profile_erasure,
 };
@@ -139,8 +101,6 @@ pub(crate) use dispatch::{
 pub(crate) use profiles::release_linux_erasure_obligations;
 #[cfg(target_os = "macos")]
 pub(crate) use profiles::release_macos_erasure_obligation;
-#[cfg(all(target_os = "macos", feature = "agentic-browser-qa"))]
-pub(crate) use scripts::protected_script_specs_for_native_probe;
 
 #[cfg(target_os = "windows")]
 use dispatch::queue_windows_cleanup_debt;
@@ -338,11 +298,6 @@ struct ObservedView {
     media_grab: media_grabber::MediaGrabSlot,
     // Before `view`: the Ask panel's reader removes its scripts and
     // handlers from the view's controller while the view lives.
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    page_reader: page_reader::ReaderSlot,
     view: WebView,
     // Keep this after `view`: fields drop in declaration order, so the native
     // WebView wrapper completes its teardown path before capacity can be
@@ -597,32 +552,6 @@ pub(crate) struct EngineHost {
     #[cfg(target_os = "windows")]
     private_runtime: zephium_core::webview2::RuntimeGeneration,
     views: HashMap<ItemId, ObservedView>,
-    // Run-owned agent pages are intentionally absent from ordinary tab,
-    // session, stage, navigation-snapshot, and extension-principal maps. The
-    // feature-gated private owner is the only native identity projection.
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    agent_contexts: HashMap<zephium_agentic::ContextId, agent_context::AgentOwnedContext>,
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    work_resources: HashMap<zephium_agentic::ContextId, work_resource::WorkNativeResource>,
-    // Native cookie callbacks retain their exact port task and deadline owner
-    // outside the context map. At most two exist and each destination context
-    // carries the matching id, so navigation/lifecycle cannot race mutation.
-    #[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-    agent_cookie_transfers: HashMap<
-        zephium_agentic::ContextCookieTransferId,
-        agent_context::AgentPendingCookieTransfer,
-    >,
-    // An unproven cleanup quarantines only the stable automation subprofile;
-    // ordinary Browse/extension principals for the logical profile continue
-    // to use their existing environment and default WebView2 profile.
-    #[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-    agent_cookie_quarantined_profiles: HashSet<ProfileId>,
     native_resources: NativeResourceLedger,
     // Allocates only after an explicit Shell publication. Ordinary inert
     // startup retains the empty map and creates no native delegate graph.
@@ -764,18 +693,6 @@ pub(crate) struct EngineHost {
     // at this retained store; distinct profile ids can never share one.
     #[cfg(target_os = "macos")]
     macos_ephemeral_data_stores: HashMap<ProfileId, crate::platform::imp::WebsiteDataStore>,
-    #[cfg(all(target_os = "macos", feature = "agentic-browser"))]
-    anonymous_work_stores:
-        HashMap<zephium_agentic::ContextRunId, work_resource::AnonymousWorkStore>,
-    /// Work's own persistent store per durable profile, shared by every Work
-    /// page that opens without the person's session. Never removed on page
-    /// teardown; profile erasure and clearing own its data.
-    #[cfg(all(target_os = "macos", feature = "agentic-browser"))]
-    work_data_stores: HashMap<ProfileId, crate::platform::imp::WebsiteDataStore>,
-    /// Finished page loads per profile and host in ordinary tabs: a count,
-    /// never a URL, path or page fact.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    work_site_loads: HashMap<(ProfileId, String), u64>,
     #[cfg(target_os = "macos")]
     webext: webext::WebextHost,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -833,17 +750,6 @@ pub(crate) struct EngineHost {
     browser_version_observers: HashMap<ProfileId, crate::platform::imp::BrowserVersionObserver>,
     #[cfg(target_os = "windows")]
     environments: HashMap<ProfileId, ICoreWebView2Environment>,
-    #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-    work_site_stores:
-        HashMap<(ProfileId, String), std::rc::Rc<crate::platform::windows::WorkStoreSeed>>,
-    /// The person's own profile, borrowed by a Work site page's cookie sync
-    /// while no tab of that profile is open; released when the sync ends.
-    #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-    work_profile_cookie_sources:
-        HashMap<zephium_agentic::ContextId, construction::WindowsEnvironmentBootstrap>,
-    #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-    anonymous_work_environments:
-        HashMap<zephium_agentic::ContextRunId, work_windows::AnonymousWorkEnvironment>,
     #[cfg(target_os = "windows")]
     browser_processes: HashMap<ProfileId, crate::platform::imp::BrowserProcess>,
     #[cfg(target_os = "windows")]
@@ -894,9 +800,6 @@ pub(crate) struct EngineHost {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-pub(crate) mod anonymous_session_probe;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod tab_preview;

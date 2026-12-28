@@ -112,35 +112,6 @@ const MAX_CACHE_IDENTIFIERS_PER_PAGE: usize = 128;
 const MAX_CACHE_IDENTIFIER_CURSOR: usize = 4_096;
 const MAX_CACHE_IDENTIFIER_BYTES: usize = "app.zephium.rules.v1.".len() + 64;
 
-#[cfg(feature = "agentic-browser")]
-pub(crate) fn install_on_view(
-    view: &wry::WebView,
-    policy: &NativeContentPolicy,
-) -> Result<ContentPolicyRegistration, ContentRuleApplyFailure> {
-    match policy {
-        NativeContentPolicy::AllowAll => Ok(ContentPolicyRegistration::allow_all()),
-        NativeContentPolicy::Declarative {
-            identifier, list, ..
-        } => {
-            let native_identifier = unsafe { list.identifier() }.to_string();
-            if native_identifier != identifier.as_ref() {
-                return Err(ContentRuleApplyFailure::NativeInstallation);
-            }
-            let manager = view.manager();
-            // The compiled list and controller are both retained and
-            // main-thread-bound. This call has no fallible native return;
-            // validating the identifier above excludes the only application
-            // identity precondition.
-            unsafe { manager.addContentRuleList(list) };
-            Ok(ContentPolicyRegistration {
-                manager: Some(manager),
-                list: Some(list.clone()),
-                _pause: None,
-            })
-        }
-    }
-}
-
 pub(crate) fn install_scoped_on_view(
     view: &wry::WebView,
     policy: &NativeContentPolicy,

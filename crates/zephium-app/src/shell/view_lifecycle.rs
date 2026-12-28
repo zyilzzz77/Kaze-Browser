@@ -841,7 +841,6 @@ impl Shell {
         if self.windows.focused().is_none() {
             return false;
         }
-        self.prune_work_pane();
         self.residency
             .capacity_blocked
             .retain(|id, _| self.items.tab(*id).is_some_and(|tab| !tab.has_view()));
@@ -1141,20 +1140,16 @@ impl Shell {
         let Some(window) = self.windows.focused() else {
             return protected;
         };
-        if self.active_browser_page().is_some() {
-            if let Some(id) = self.work_pane_tab() {
-                if self.item_in_scope(id, window.profile, window.space) {
-                    protected.insert(id);
-                }
-            }
-        } else if let Some(active) = window.active {
-            if self.item_in_scope(active, window.profile, window.space) {
-                protected.insert(active);
-                if let Some(tree) = &window.splits {
-                    if tree.contains(active)
-                        && self.pane_in_scope(tree, window.profile, window.space)
-                    {
-                        protected.extend(tree.tabs());
+        if self.active_browser_page().is_none() {
+            if let Some(active) = window.active {
+                if self.item_in_scope(active, window.profile, window.space) {
+                    protected.insert(active);
+                    if let Some(tree) = &window.splits {
+                        if tree.contains(active)
+                            && self.pane_in_scope(tree, window.profile, window.space)
+                        {
+                            protected.extend(tree.tabs());
+                        }
                     }
                 }
             }
@@ -1541,10 +1536,7 @@ impl Shell {
             return false;
         };
         let active = if self.active_browser_page().is_some() {
-            self.work_pane
-                .as_ref()
-                .filter(|pane| pane.window == window.id)
-                .and_then(|_| self.work_pane_tab())
+            None
         } else {
             window.active
         };
@@ -1687,8 +1679,7 @@ impl Shell {
         // the replacement generation.
         let active = self.windows.focused().and_then(|window| window.active);
         // A mini window shows its page whatever the main window shows.
-        let visible =
-            active == Some(id) || self.work_pane_shows(id) || self.mini_window_of(id).is_some();
+        let visible = active == Some(id) || self.mini_window_of(id).is_some();
         self.retire_crashed_view(id, visible);
         self.items.set_loading(id, false);
         let recent = self

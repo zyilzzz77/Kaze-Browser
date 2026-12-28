@@ -295,9 +295,6 @@ pub(crate) fn release_macos_erasure_obligation(profile: ProfileId, attempt: Arc<
     let _ = try_with_profile_erasure(move |host| {
         if macos_erasure_release_matches(host.erasure_attempts.get(&profile), &attempt) {
             host.macos_ephemeral_data_stores.remove(&profile);
-            #[cfg(feature = "agentic-browser")]
-            host.anonymous_work_stores
-                .retain(|_, entry| entry.profile != profile);
         }
     });
 }
@@ -433,21 +430,6 @@ impl EngineHost {
         self.capture_windows_environment_impl(profile, environment, None)
     }
 
-    #[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-    pub(super) fn capture_windows_work_environment(
-        &mut self,
-        profile: ProfileId,
-        environment: ICoreWebView2Environment,
-        deadline: std::time::Instant,
-    ) -> windows_core::Result<(u32, crate::platform::imp::BrowserProcessGeneration)> {
-        if self.construction_unproven.contains(&profile) {
-            return Err(windows_core::Error::from_hresult(
-                windows::Win32::Foundation::E_UNEXPECTED,
-            ));
-        }
-        self.capture_windows_environment_impl(profile, environment, Some(deadline))
-    }
-
     #[cfg(target_os = "windows")]
     pub(super) fn capture_windows_environment_impl(
         &mut self,
@@ -458,8 +440,6 @@ impl EngineHost {
         let process = match crate::platform::imp::browser_process_for_environment(&environment) {
             Ok(process) => process,
             Err(error) => {
-                #[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-                eprintln!("windows-work-construction: stage=process_capture capture_failed=true; content=redacted");
                 self.unproven_environments
                     .entry(profile)
                     .or_insert(environment);
@@ -509,8 +489,6 @@ impl EngineHost {
                         version_observed: self.browser_version_observers.contains_key(&profile),
                     })
                 );
-                #[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-                eprintln!("windows-work-construction: stage=process_reuse observer_matches={observer_matches} environment_matches={environment_matches} retained_pid={} observer_pid={:?} returned_pid={process_id} observer_generation={:?} version_observer={} retained_running={} exit_observer_pending={}; content=redacted", existing.id(), observer.map(|observer| observer.expected_process_id()), observer.map(|observer| observer.generation()), self.browser_version_observers.contains_key(&profile),existing.is_running(), observer.is_some_and(|observer|observer.is_pending()));
                 self.unproven_environments
                     .entry(profile)
                     .or_insert(environment);
@@ -545,8 +523,6 @@ impl EngineHost {
             || self.browser_process_exit_observers.contains_key(&profile)
             || self.browser_version_observers.contains_key(&profile)
         {
-            #[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-            eprintln!("windows-work-construction: stage=process_partial_provenance refused=true; content=redacted");
             self.unproven_environments
                 .entry(profile)
                 .or_insert(environment);
@@ -654,24 +630,6 @@ impl EngineHost {
         returned_process_id: Option<u32>,
         deadline: std::time::Instant,
     ) -> bool {
-        #[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-        if returned_process_id.is_some_and(|id| {
-            self.browser_processes
-                .get(&profile)
-                .is_some_and(|process| process.id() != id)
-        }) {
-            eprintln!(
-                "windows-work-construction: stage=idle_generation owners_extension_partition_spare_agent_work={:?} remaining_ms={}; content=redacted",
-                [
-                    self.windows_extensions.has_native_views_for_profile(profile),
-                    self.partitions.values().any(|partition| partition.profile() == profile),
-                    self.spare.as_ref().is_some_and(|spare| spare.partition.profile() == profile),
-                    self.has_windows_agent_view_or_transfer_for_profile(profile),
-                    self.work_resources.values().any(|resource| resource.view.as_ref().is_some_and(|view| view.work_native_profile() == Some(profile))),
-                ],
-                deadline.saturating_duration_since(std::time::Instant::now()).as_millis()
-            );
-        }
         if self.erasure_tombstones.contains(&profile)
             || self.unverifiable_browser_processes.contains(&profile)
             || self.unproven_browser_processes.contains_key(&profile)
@@ -694,17 +652,6 @@ impl EngineHost {
                 .is_some_and(|spare| spare.partition.profile() == profile)
             || !self.environments.get(&profile).is_some_and(|existing| {
                 crate::platform::imp::same_environment(existing, environment)
-            })
-        {
-            return false;
-        }
-        #[cfg(feature = "agentic-browser")]
-        if self.has_windows_agent_view_or_transfer_for_profile(profile)
-            || self.work_resources.values().any(|resource| {
-                resource
-                    .view
-                    .as_ref()
-                    .is_some_and(|view| view.work_native_profile() == Some(profile))
             })
         {
             return false;
@@ -885,27 +832,6 @@ impl EngineHost {
             return;
         }
         self.forget_discarded_state(profile, None);
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        if self.has_agent_context_for_profile(profile) {
-            // The shell-side profile lease is the primary deletion fence. A
-            // native caller bypassing it still cannot clear storage out from
-            // under an owned context. Preserve the process-lifetime tombstone
-            // and every exact native obligation for an orderly close + retry.
-            completion.finish(zephium_core::ports::engine::ProfileDataErasureOutcome::Failed);
-            return;
-        }
-        #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-        let completion = self.prepare_windows_anonymous_erasure(profile, completion);
-        #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-        let completion = self.prepare_windows_work_store_erasure(profile, completion);
-        #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-        self.work_site_stores
-            .retain(|(selected, _), _| *selected != profile);
-        #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-        self.release_work_profile_cookie_sources(Some(profile));
         // Durable erasure tombstones the profile and synchronously retires
         // every transient extension routing projection before native cleanup.
         self.retire_extension_browser_surface(profile);
@@ -927,16 +853,6 @@ impl EngineHost {
             .cloned()
             .into_iter()
             .collect::<Vec<_>>();
-        #[cfg(all(target_os = "macos", feature = "agentic-browser"))]
-        let ephemeral_stores = ephemeral_stores
-            .into_iter()
-            .chain(
-                self.anonymous_work_stores
-                    .values()
-                    .filter(|entry| entry.profile == profile)
-                    .map(|entry| entry.store.clone()),
-            )
-            .collect();
 
         #[cfg(all(unix, not(target_os = "macos")))]
         let managers = self
@@ -1042,8 +958,6 @@ impl EngineHost {
         crate::network::clear_applied_for(profile);
 
         // WebKit removes a named store only once nothing holds it.
-        #[cfg(all(target_os = "macos", feature = "agentic-browser"))]
-        self.work_data_stores.remove(&profile);
         #[cfg(target_os = "macos")]
         crate::platform::imp::erase_profile_data(profile, ephemeral_stores, completion);
         #[cfg(all(unix, not(target_os = "macos")))]

@@ -113,6 +113,15 @@ impl Shell {
         main
     }
 
+    /// Leaves the engine may show now: the split tree in Browse, none over a browser page.
+    pub(super) fn visible_tree(&self) -> Option<Pane> {
+        if self.active_browser_page().is_some() {
+            None
+        } else {
+            self.pane_tree()
+        }
+    }
+
     fn relayout_main_with(&self, travel: bool) -> NativeDispatch {
         let filling = self.window_filling_fullscreen();
         let Some(win) = self.windows.focused() else {
@@ -123,9 +132,7 @@ impl Shell {
         // to is untouched and returns with the next layout after it.
         let tree = if let Some(id) = filling {
             Some(Pane::Leaf(id))
-        } else if browser_page_active {
-            self.work_pane_tree()
-        } else if self.browser_return_hidden {
+        } else if browser_page_active || self.browser_return_hidden {
             None
         } else {
             self.pane_tree()
@@ -156,17 +163,6 @@ impl Shell {
         );
         if !self.window_visible || !native_policy_available || privileged_overlay_active {
             l.content = None;
-        }
-        // The Work pane is the one content rect that coexists with full-window
-        // chrome: the native leaf floats above the canvas inside a hole the
-        // chrome draws around the applied rect. Modal prompts still win.
-        let pane_admitted = browser_page_active
-            && !self.page_permissions.is_visible()
-            && self.window_visible
-            && native_policy_available;
-        let work_pane = self.work_pane_layout(pane_admitted && present);
-        if let Some(pane) = work_pane.as_ref().filter(|pane| pane.presented) {
-            l.content = Some(Rect::new(pane.x, pane.y, pane.width, pane.height));
         }
         if filling.is_some() {
             l.content = Some(Rect::new(0.0, 0.0, win.size.width, win.size.height));
@@ -222,10 +218,7 @@ impl Shell {
             }
             _ => Vec::new(),
         };
-        (self.emit)(Projection::Layout(LayoutState {
-            dividers,
-            work_pane,
-        }));
+        (self.emit)(Projection::Layout(LayoutState { dividers }));
         let active = l.content.and_then(|_| {
             tree.as_ref().and_then(|tree| {
                 filling

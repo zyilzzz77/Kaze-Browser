@@ -1,47 +1,12 @@
 use super::*;
-use zephium_core::work::{environment::*, port::*, WorkRevision};
-
-fn composer(
-    store: &SqliteStore,
-    space: SpaceId,
-    expected: Option<WorkRevision>,
-) -> WorkComposerDraft {
-    let (send, receive) = mpsc::channel();
-    store
-        .work_document(
-            ProfileId::from(1),
-            WorkRequest::Environment {
-                call: expected.map_or(WorkEnvironmentCall::ComposerRead { space }, |expected| {
-                    WorkEnvironmentCall::ComposerSave {
-                        space,
-                        expected,
-                        text: "unsent words survive failed starts".into(),
-                    }
-                }),
-                space_available: true,
-                browser_available: false,
-                note_available: false,
-            },
-            Box::new(move |result| {
-                send.send(result).unwrap();
-            }),
-        )
-        .unwrap();
-    match receive.recv_timeout(REPLY_TIMEOUT).unwrap().unwrap() {
-        WorkReply::Environment(WorkEnvironmentReply::Composer { draft }) => draft,
-        _ => panic!("expected composer"),
-    }
-}
 
 #[test]
-fn explicit_startup_recovery_preserves_exact_session_and_drafts_without_restoring_tabs() {
+fn explicit_startup_recovery_preserves_exact_session_without_restoring_tabs() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(dir.path()).unwrap();
     let state = sample();
-    let space = state.spaces[0].id;
     store.save_session(state.clone());
     assert!(store.flush());
-    let kept = composer(&store, space, Some(WorkRevision::INITIAL));
     let metadata = Connection::open(dir.path().join("meta.sqlite")).unwrap();
     let original: Vec<u8> = metadata
         .query_row(
@@ -61,14 +26,12 @@ fn explicit_startup_recovery_preserves_exact_session_and_drafts_without_restorin
     assert!(recovered.items.is_empty());
     assert_eq!(recovered.spaces, state.spaces);
     assert_eq!(std::fs::read(artifact.unwrap()).unwrap(), original);
-    assert_eq!(composer(&store, space, None), kept);
     drop(store);
     let store = SqliteStore::open(dir.path()).unwrap();
     let SessionLoad::Loaded { state, .. } = store.load_session() else {
         panic!("expected reload");
     };
     assert!(state.items.is_empty());
-    assert_eq!(composer(&store, space, None), kept);
 }
 
 #[test]

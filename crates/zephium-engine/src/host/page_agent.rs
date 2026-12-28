@@ -75,7 +75,6 @@ impl EngineHost {
         }
         // What is written here must not be lost to a tab put to sleep: the
         // page's own events tell of a person's typing only.
-        #[cfg(feature = "agentic-browser")]
         if matches!(
             op,
             PageAgentOp::Type { .. } | PageAgentOp::Select { .. } | PageAgentOp::SetFiles { .. }

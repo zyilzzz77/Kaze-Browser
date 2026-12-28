@@ -122,7 +122,7 @@ impl Shell {
         let page = if tab.is_some() {
             tab.filter(|id| self.item_in_focused_scope(*id))
         } else if self.active_browser_page().is_some() {
-            self.work_pane_tab()
+            None
         } else {
             self.windows.focused().and_then(|window| window.active)
         };

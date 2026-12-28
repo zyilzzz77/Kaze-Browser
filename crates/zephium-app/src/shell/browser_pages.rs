@@ -313,9 +313,6 @@ impl Shell {
         self.browser_page = page.map(|page| (window, page));
         self.cancel_page_permission_if_not_foreground();
         self.drop_divider();
-        if page != Some(crate::BrowserPage::Work) {
-            self.retire_work_pane();
-        }
         if self.relayout() != NativeDispatch::Scheduled {
             self.browser_page = previous;
             self.browser_extensions_return = previous_extensions_return;
@@ -344,11 +341,6 @@ impl Shell {
         let Some(revision) = self.browser_return_revision.checked_add(1) else {
             return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
         };
-        // Retiring a URL pane closes its temporary tab. Both chrome and the
-        // return check must see the tabs and splits that survive that close.
-        if self.retire_work_pane() {
-            let _ = self.relayout();
-        }
         let Some(items) = self.items_snapshot() else {
             return operation_result(OperationOutcome::Rejected, OperationReason::NoFocusedWindow);
         };

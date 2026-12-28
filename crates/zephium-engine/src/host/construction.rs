@@ -764,16 +764,6 @@ impl EngineHost {
             self.sink.clone(),
             id.clone(),
         );
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        let page_reader: super::page_reader::ReaderSlot = Rc::default();
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        let load_reader = Rc::downgrade(&page_reader);
         #[cfg(target_os = "macos")]
         super::webext::bind_auth_cleanup_fence(
             partition.profile(),
@@ -1393,8 +1383,6 @@ impl EngineHost {
         #[cfg(target_os = "macos")]
         {
             let replay = replay_safety.clone();
-            #[cfg(feature = "agentic-browser")]
-            let action_reader = Rc::downgrade(&page_reader);
             let auth_tab = id.clone();
             let action_app_link = app_link.clone();
             let action_refused = navigation_refused.clone();
@@ -1452,13 +1440,6 @@ impl EngineHost {
                     && action_refused(&target, action.target_is_main_frame == Some(false))
                 {
                     return false;
-                }
-                #[cfg(feature = "agentic-browser")]
-                if admitted && action.target_is_main_frame == Some(true) {
-                    super::page_reader::back_forward(
-                        &action_reader,
-                        action.navigation_type == wry::AppleNavigationType::BackForward,
-                    );
                 }
                 if admitted {
                     replay.observe(&target, action.clone());
@@ -1641,12 +1622,8 @@ impl EngineHost {
         #[cfg(target_os = "macos")]
         {
             let scope = site_scope.clone();
-            #[cfg(feature = "agentic-browser")]
-            let attempt_reader = Rc::downgrade(&page_reader);
             builder = builder.with_main_frame_navigation_attempt_handler(move |target| {
                 scope.navigating(&target);
-                #[cfg(feature = "agentic-browser")]
-                super::page_reader::attempt(&attempt_reader, &target);
             });
         }
         for script in wry_document_start_scripts(&scripts) {
@@ -2182,8 +2159,6 @@ impl EngineHost {
                     if let Some(watch) = load_certificates.upgrade() {
                         watch.navigating(&event.url);
                     }
-                    #[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-                    super::page_reader::begin_load(&load_reader);
                     #[cfg(target_os = "macos")]
                     super::page_permissions::queue_navigation_revocation(
                         id,
@@ -2228,15 +2203,6 @@ impl EngineHost {
                     // SourceChanged ordering, authorizes rendered-content
                     // attribution to the final redirect destination.
                     if load_navigation.is_current(epoch) {
-                        #[cfg(all(
-                            feature = "agentic-browser",
-                            any(target_os = "macos", target_os = "windows")
-                        ))]
-                        super::page_reader::commit(
-                            &load_reader,
-                            epoch.presentation_id().into_raw(),
-                            &event.url,
-                        );
                         queue_navigation_commit(id, &load_permit, &load_navigation, epoch);
                         let _ = super::try_with(move |host| host.translate_left(id));
                     }
@@ -2409,22 +2375,6 @@ impl EngineHost {
             unsafe { crate::platform::imp::native_webview(&view).setInspectable(true) };
         }
         // Private windows never get the Ask panel's reader.
-        #[cfg(all(feature = "agentic-browser", target_os = "macos"))]
-        if !matches!(partition, Partition::Ephemeral(_)) {
-            let committed = navigation.clone();
-            let settled = navigation.clone();
-            *page_reader.borrow_mut() = crate::platform::macos::browse_reader::BrowseReader::new(
-                &crate::platform::imp::native_webview(&view),
-                id.clone(),
-                super::page_reader::enabled(),
-                Rc::new(move || {
-                    committed
-                        .current_committed()
-                        .map(|epoch| epoch.presentation_id().into_raw())
-                }),
-                Rc::new(move || settled.current() == settled.current_committed()),
-            );
-        }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             // Capture before every fallible post-build step. In particular,
@@ -2716,20 +2666,6 @@ impl EngineHost {
         )
         .ok();
         // Private windows never get the Ask panel's reader.
-        #[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-        if !matches!(partition, Partition::Ephemeral(_)) {
-            let committed = navigation.clone();
-            *page_reader.borrow_mut() = crate::platform::windows::browse_reader::BrowseReader::new(
-                wry::WebViewExtWindows::webview(&view),
-                id.clone(),
-                super::page_reader::enabled(),
-                Rc::new(move || {
-                    committed
-                        .current_committed()
-                        .map(|epoch| epoch.presentation_id().into_raw())
-                }),
-            );
-        }
         #[cfg(all(unix, not(target_os = "macos")))]
         if let Err(error) = crate::platform::imp::configure(
             &view,
@@ -3208,11 +3144,6 @@ impl EngineHost {
             media_grab: media_grab_slot,
             #[cfg(not(target_os = "windows"))]
             media_grab: super::media_grabber::MediaGrabSlot::default(),
-            #[cfg(all(
-                feature = "agentic-browser",
-                any(target_os = "macos", target_os = "windows")
-            ))]
-            page_reader,
             view,
             native_resource: None,
         })
@@ -3245,23 +3176,6 @@ pub(super) struct WindowsEnvironmentBootstrap {
     view: wry::WebView,
     profile: zephium_core::ids::ProfileId,
     resource: Option<super::resources::NativeResourceLease>,
-}
-#[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-impl WindowsEnvironmentBootstrap {
-    /// The person's own profile cookies, through this controller of that
-    /// profile in the exact expected environment.
-    pub(super) fn profile_cookie_manager(
-        &self,
-        expected_environment: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment,
-    ) -> Result<
-        webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2CookieManager,
-        zephium_agentic::ContextCookieTransferFailure,
-    > {
-        crate::platform::imp::selected_profile_cookie_manager(&self.view, expected_environment)
-    }
-    pub(super) const fn profile(&self) -> zephium_core::ids::ProfileId {
-        self.profile
-    }
 }
 #[cfg(target_os = "windows")]
 impl Drop for WindowsEnvironmentBootstrap {
@@ -3300,10 +3214,7 @@ impl EngineHost {
     /// Keep the exact bootstrap generation alive until a Work controller owns
     /// the same environment, starting a new bootstrap even when the
     /// environment is already live.
-    #[cfg_attr(
-        all(target_os = "windows", not(feature = "agentic-browser")),
-        allow(dead_code)
-    )]
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub(super) fn begin_windows_work_profile_environment(
         &mut self,
         profile: zephium_core::ids::ProfileId,
@@ -3474,29 +3385,6 @@ impl EngineHost {
         };
 
         let mut built = builder.build_as_child(&parent);
-        #[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-        {
-            use wry::WebViewExtWindows;
-            let mut bootstrap_pid = 0;
-            let bootstrap_pid = built.as_ref().ok().and_then(|view| {
-                // SAFETY: this diagnostic reads the exact live bootstrap core
-                // on its owning apartment; no process authority is changed.
-                unsafe { view.webview().BrowserProcessId(&mut bootstrap_pid) }
-                    .ok()
-                    .map(|()| bootstrap_pid)
-            });
-            let live_work_views = self
-                .work_resources
-                .values()
-                .filter(|resource| {
-                    resource
-                        .view
-                        .as_ref()
-                        .is_some_and(|view| view.work_native_profile() == Some(profile))
-                })
-                .count();
-            eprintln!("windows-work-construction: stage=bootstrap_process bootstrap_pid={bootstrap_pid:?} retained_pid={:?} live_work_views={live_work_views}; content=redacted", self.browser_processes.get(&profile).map(|process| process.id()));
-        }
         if let Err(error) = &built {
             eprintln!("extensions: native bootstrap build failed: {error}");
         }

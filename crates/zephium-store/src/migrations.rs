@@ -6,15 +6,9 @@ use std::sync::{Mutex, OnceLock};
 
 use rusqlite::{Connection, Transaction};
 
-// Keep META v16's fixed audit payload and append ceiling tied to the adapter.
-const _: [(); 128] = [(); zephium_agentic::AGENT_AUDIT_RECORD_V1_BYTES];
-const _: [(); 16] = [(); zephium_agentic::MAX_AGENT_AUDIT_DELIVERY_EVENTS];
-const _: [(); 262_144] = [(); crate::hub::MAX_DURABLE_AGENT_AUDIT_EVENTS];
+// Keep shipped schema constants pinned for historical migration compatibility.
 const _: [(); 128] = [(); crate::hub::MAX_TIME_BATCH_RECEIPTS];
 const _: [(); 512] = [(); zephium_core::session::MAX_SESSION_SPACES];
-const _: [(); 262_144] = [(); zephium_core::work::environment::MAX_COMPOSER_DRAFT_BYTES];
-const _: [(); 64] = [(); zephium_core::work::environment::MAX_COMPOSER_DRAFTS_PER_PROFILE];
-const _: [(); 4_194_304] = [(); zephium_core::work::environment::MAX_COMPOSER_DRAFT_PROFILE_BYTES];
 
 pub struct Migration {
     pub version: i64,
@@ -5287,7 +5281,7 @@ mod tests {
         let delivery = 1_u64.to_be_bytes();
         let event = 1_u64.to_be_bytes();
         let recorded_at = 100_u64.to_be_bytes();
-        let mut record = vec![0_u8; zephium_agentic::AGENT_AUDIT_RECORD_V1_BYTES];
+        let mut record = vec![0_u8; 128];
         record[0] = 1;
         conn.execute(
             "INSERT INTO agent_audit_deliveries(

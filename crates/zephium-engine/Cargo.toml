@@ -14,48 +14,9 @@ native-page-permission-probes = []
 # Compiles the intentionally non-product Windows CDP feasibility harness. The
 # default product must not contain this path until Phase 0a's live gates pass.
 windows-cdp-spike = []
-# Builds the non-shipping macOS native-input/isTrusted risk probe. Its fixture
-# dependency independently refuses optimized builds, and the engine repeats
-# that refusal at its own boundary below.
-native-agentic-input-probe = [
-    "dep:serde",
-    "dep:tempfile",
-    "dep:windows-probe-sys",
-    "dep:zephium-agentic",
-    "zephium-agentic/probe-harness",
-]
-# Builds the non-shipping platform production semantic-runtime qualifiers.
-# They reuse the production agent-context adapters but add only fixed loopback
-# fixtures and content-free pass/fail runners. The raw Windows bindings remain
-# target-specific and support only the Windows resource evidence path.
-native-agentic-semantic-probe = [
-    "agentic-browser",
-    "dep:tempfile",
-    "dep:windows-probe-sys",
-    "zephium-agentic/probe-harness",
-]
-# Actual desktop-lifecycle evidence only; never a product rendering capability.
-native-agentic-foreground-probe = ["native-agentic-semantic-probe"]
-# Two execution leases over one page in that same actual-app qualification shell.
-native-agentic-work-resource-probe = ["native-agentic-foreground-probe"]
-native-agentic-public-resource-probe = ["native-agentic-work-resource-probe"]
-# Content-free first lifetime-failure cause; no witness or rendering authority.
-native-agentic-work-lifetime-diagnostic = ["agentic-browser"]
-# Compiles the production, zero-idle agent-browser native port. The feature is
-# intentionally separate from the release-excluded probe vocabulary.
-agentic-browser = ["dep:zephium-agentic", "dep:image"]
-agentic-browser-qa = ["agentic-browser", "objc2-web-kit/WKHTTPCookieStore"]
 # Page script evaluation for the protection QA benchmark driver. Only the
 # desktop `adblock-qa` feature enables it; optimized builds refuse it.
 blocker-bench = []
-# Builds the headless loopback qualification of the Ask panel's Browse
-# reader and its measurements. Never part of a shipped binary.
-page-reader-probe = ["agentic-browser"]
-
-[[bin]]
-name = "macos-agentic-liveness-probe"
-path = "src/bin/macos_agentic_liveness_probe.rs"
-required-features = ["agentic-browser-qa"]
 
 [[bin]]
 name = "macos-principal-isolation-probe"
@@ -67,47 +28,14 @@ name = "macos-page-permission-probe"
 path = "src/bin/macos_page_permission_probe.rs"
 required-features = ["native-page-permission-probes"]
 
-[[bin]]
-name = "macos-page-reader-probe"
-path = "src/bin/macos_page_reader_probe.rs"
-required-features = ["page-reader-probe"]
-
-[[bin]]
-name = "macos-agentic-input-probe"
-path = "src/bin/macos_agentic_input_probe.rs"
-required-features = ["native-agentic-input-probe"]
-
-[[bin]]
-name = "windows-agentic-input-probe"
-path = "src/bin/windows_agentic_input_probe.rs"
-required-features = ["native-agentic-input-probe"]
-
-[[bin]]
-name = "macos-agentic-semantic-probe"
-path = "src/bin/macos_agentic_semantic_probe.rs"
-required-features = ["native-agentic-semantic-probe"]
-
-[[bin]]
-name = "windows-agentic-semantic-probe"
-path = "src/bin/windows_agentic_semantic_probe.rs"
-required-features = ["native-agentic-semantic-probe"]
-
-[[bin]]
-name = "windows-cookie-persistence-control"
-path = "src/bin/windows_cookie_persistence_control.rs"
-required-features = ["native-agentic-semantic-probe"]
-
 [dependencies]
-zephium-agentic = { workspace = true, optional = true }
 zephium-core.workspace = true
 wry = { workspace = true, features = ["devtools"] }
 dirs = "7"
 serde_json.workspace = true
 base64 = "0.22"
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"], optional = true }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 sha2 = "=0.10.9"
-serde = { workspace = true, optional = true }
-tempfile = { workspace = true, optional = true }
 url.workspace = true
 zeroize = "=1.9.2"
 
@@ -156,11 +84,6 @@ windows = { version = "0.61", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
-] }
-windows-probe-sys = { package = "windows-sys", version = "=0.61.2", optional = true, features = [
-    "Win32_Foundation",
-    "Win32_System_ProcessStatus",
-    "Win32_System_Threading",
 ] }
 windows-core = "0.61"
 windows-numerics = "0.2"

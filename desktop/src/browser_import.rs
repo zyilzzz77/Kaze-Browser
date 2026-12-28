@@ -340,12 +340,9 @@ async fn run(
     }
     // Icons ride along unannounced: the source already holds them, so the
     // imported rows show real marks without asking any site.
-    #[cfg(feature = "work-product")]
     if !job.cancelled && !cancelled.load(Ordering::Acquire) {
         import_icons(app, browser, &profile, destination, sites.wanted()).await;
     }
-    #[cfg(not(feature = "work-product"))]
-    let _ = sites;
     job.finished = true;
     publish(app, &job);
 }
@@ -412,7 +409,6 @@ impl ImportedOrigins {
     }
 }
 
-#[cfg(feature = "work-product")]
 async fn import_icons(
     app: &tauri::AppHandle,
     browser: Browser,

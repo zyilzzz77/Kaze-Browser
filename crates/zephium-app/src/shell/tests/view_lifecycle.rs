@@ -1907,42 +1907,6 @@ fn private_notification_grants_survive_unavailable_refresh_and_protect_only_thei
     assert!(shell.items.tab(allowed).unwrap().has_view());
 }
 
-#[test]
-fn minimized_work_pane_keeps_the_presented_native_page_awake() {
-    let (mut shell, engine, screen) = setup();
-    shell.handle(Command::Bootstrap);
-    let pane_tab = active_id(&screen);
-    navigate_and_commit(&mut shell, pane_tab, "pane.example");
-    shell.handle(Command::Open);
-    let browse_tab = active_id(&screen);
-    navigate_and_commit(&mut shell, browse_tab, "browse.example");
-    shell.handle(Command::ShowBrowserPage(Some(crate::BrowserPage::Work)));
-    shell.operation_work_pane_show(
-        crate::api::WorkPaneTarget::Tab(pane_tab),
-        Rect::new(300.0, 120.0, 720.0, 560.0),
-    );
-    assert_eq!(shell.work_pane_tab(), Some(pane_tab));
-    assert_eq!(shell.windows.focused().unwrap().active, Some(browse_tab));
-    assert_eq!(engine.last_layout(), [pane_tab.to_string()]);
-    shell.residency.dormant_min = std::time::Duration::ZERO;
-    shell.handle(Command::SetWindowVisible(false));
-    assert!(engine.last_layout().is_empty());
-    let dormant = engine
-        .calls()
-        .into_iter()
-        .rev()
-        .find(|call| call.starts_with("dormant "))
-        .unwrap();
-    assert!(
-        !dormant.contains(&pane_tab.to_string()),
-        "minimized Work keeps its currently presented native page awake"
-    );
-    assert!(
-        dormant.contains(&browse_tab.to_string()),
-        "the covered Browse selection is a background page"
-    );
-}
-
 fn open_from(shell: &mut Shell, source: ItemId, address: &str) -> ItemId {
     let child = ItemId::generate();
     shell.handle(Command::Engine(EngineEvent::NativeTabOpened {

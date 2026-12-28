@@ -20,50 +20,10 @@ compile_error!("protection QA requires a macOS or Windows debug or protection-qa
 compile_error!("file workflows QA requires a macOS or Windows debug build");
 
 #[cfg(all(
-    any(feature = "resource-ui-qa", feature = "work-integration-qa"),
+    feature = "resource-ui-qa",
     any(not(debug_assertions), not(target_os = "macos"))
 ))]
 compile_error!("resource UI QA is macOS debug-only");
-
-#[cfg(all(
-    feature = "macos-work-rendering-probe",
-    any(not(debug_assertions), not(target_os = "macos"))
-))]
-compile_error!("the actual-lifecycle rendering witness is macOS debug-only");
-#[cfg(all(feature = "macos-work-rendering-probe", target_os = "macos"))]
-mod foreground_rendering_probe;
-
-#[cfg(all(
-    feature = "macos-work-navigation-probe",
-    any(not(debug_assertions), not(target_os = "macos"))
-))]
-compile_error!("the actual-application navigation witness is macOS debug-only");
-#[cfg(all(feature = "macos-work-navigation-probe", target_os = "macos"))]
-#[cfg_attr(feature = "macos-work-profile-enrollment", allow(dead_code))]
-mod navigation_probe;
-#[cfg(all(
-    feature = "macos-work-profile-enrollment",
-    any(
-        feature = "macos-work-retained-notion-probe",
-        feature = "macos-work-retained-notion-write-probe"
-    )
-))]
-compile_error!("profile enrollment and authenticated execution are separate application builds");
-
-#[cfg(feature = "macos-work")]
-pub use zephium_work_composition::{
-    MacosWorkComposition, PublicReadWorkAccount, PublicReadWorkInvocation, PublicReadWorkObjective,
-    PublicReadWorkSettings, TrustedWorkRequest,
-};
-#[cfg(feature = "macos-work")]
-mod work;
-#[cfg(feature = "macos-work-public-inspection")]
-mod work_development;
-#[cfg(feature = "macos-work")]
-pub use work::{
-    admit_retained_trusted_work, admit_successor_trusted_work, admit_trusted_work,
-    launch_public_read_work, selected_work_profile, WorkAdmissionFailure,
-};
 
 mod about;
 mod account;
@@ -85,7 +45,6 @@ mod diagnostics;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod edge_reach;
 mod external_links;
-#[cfg(feature = "work-product")]
 mod favicon_probe;
 mod file_handoff;
 mod focus_alerts;
@@ -114,11 +73,11 @@ mod notes;
 #[cfg(target_os = "windows")]
 mod onboarding_host;
 mod overlay;
-mod page_assist;
 mod page_source;
 #[cfg(target_os = "macos")]
 mod panel;
 mod platform;
+mod preferred_languages;
 mod presence;
 mod prism_downloads;
 mod private_window;
@@ -136,18 +95,13 @@ mod smooth_scroll;
 mod spaces;
 mod startup_alert;
 mod startup_recovery;
-#[cfg(feature = "work-development-traces")]
-mod startup_styles;
 mod swipe;
 mod system_time;
 mod tab_fade;
 mod tab_previews;
 mod tab_switcher;
-#[cfg(all(target_os = "windows", feature = "work-product"))]
-mod taskbar_badge;
 mod translate;
 mod updates;
-mod voice;
 mod webext;
 #[cfg(any(
     all(target_os = "windows", feature = "webext-qa"),
@@ -157,25 +111,6 @@ mod webext_qa;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod window_frame;
 mod windows_privacy;
-#[cfg(feature = "work-product")]
-mod work_activity;
-#[cfg(feature = "work-integration-qa")]
-mod work_captures;
-mod work_connections;
-mod work_decision;
-#[cfg(feature = "work-development-traces")]
-mod work_diagnostics;
-mod work_folders;
-mod work_memory;
-mod work_models;
-#[cfg(any(feature = "work-product", test))]
-mod work_operations;
-mod work_personal;
-mod work_product;
-#[cfg(feature = "work-product")]
-mod work_provider;
-mod work_sites;
-mod work_website_data;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -514,8 +449,6 @@ impl UiStartupGate {
         if loaded_url != &self.expected() {
             return;
         }
-        #[cfg(feature = "work-development-traces")]
-        startup_styles::capture(window, &self.expected(), "document-loaded");
         self.document_loaded.store(true, Ordering::Release);
         self.show_if_ready(window);
     }
@@ -609,8 +542,6 @@ impl UiStartupGate {
         if current_url != self.expected() {
             return false;
         }
-        #[cfg(feature = "work-development-traces")]
-        startup_styles::capture(window, &self.expected(), "frontend-ready");
         self.frontend_ready.store(true, Ordering::Release);
         self.show_if_ready(window);
         true
@@ -660,8 +591,6 @@ impl UiStartupGate {
                 return;
             }
             on_main_window_mapped(window);
-            #[cfg(feature = "work-development-traces")]
-            startup_styles::after_show(window, &self.expected());
         }
     }
 
@@ -1184,19 +1113,6 @@ impl ShutdownCoordinator {
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         let deadline = tao::event_loop::system_termination_deadline()
             .map_or(deadline, |system| system.min(deadline));
-        #[cfg(feature = "work-product")]
-        if let Some(work) = app.try_state::<work_product::WorkProductState>() {
-            let operations = work.operations.clone();
-            let coordinator = self.clone();
-            tauri::async_runtime::spawn(async move {
-                if !operations.shutdown().await {
-                    coordinator.terminal_failure.store(true, Ordering::Release);
-                    diagnostic!("shutdown: Work operation cleanup was not proven");
-                }
-                coordinator.request_after_work(app, shell, deadline);
-            });
-            return;
-        }
         self.request_after_work(app, shell, deadline);
     }
 
@@ -1745,20 +1661,6 @@ fn request_unrecoverable_native_failure(app: &tauri::AppHandle, reason: &str) {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
-struct WorkChanged(zephium_ipc::work::WorkChangedV1);
-
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
-#[tauri_specta(event_name = "zephium:work-human-changed")]
-struct WorkHumanChanged(zephium_ipc::work::WorkHumanChangedV1);
-
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
-#[tauri_specta(event_name = "zephium:work-decision-preference-changed")]
-struct WorkDecisionPreferenceChanged(zephium_ipc::work::WorkDecisionPreferenceChangedV1);
-
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
-struct WorkEnvironmentChanged(zephium_ipc::work::WorkEnvironmentChangedV1);
-
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
 struct NoteOpenRequested {
     profile: String,
     id: String,
@@ -1995,72 +1897,8 @@ fn record_and_deliver_operation(
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(collect_commands![
-            work_product::work_call,
-            work_product::work_save_calendar,
-            work_product::work_edit_draft,
-            work_product::work_operation,
-            work_product::work_operation_status,
-            work_product::work_running,
-            work_product::work_context_preview,
             media::media_import,
             media::media_open,
-            media::media_admit_remote,
-            media::link_describe,
-            media::work_admit_folder,
-            media::work_pick_folder,
-            media::work_reveal_path,
-            work_memory::work_release_memory,
-            work_folders::work_choose_folder,
-            work_product::work_activity,
-            work_product::human::work_human_pages,
-            work_product::human::work_human_present,
-            work_product::human::work_human_continue,
-            work_product::human::work_human_release,
-            work_product::human::work_human_extend,
-            work_product::human::work_human_check,
-            work_decision::work_decision_preference,
-            work_decision::work_set_decision_preference,
-            work_decision::work_set_decision_key,
-            work_decision::work_clear_decision_key,
-            work_models::work_models,
-            work_models::work_models_ready,
-            work_models::work_choose_model,
-            work_models::work_set_model_effort,
-            work_models::work_set_provider_key,
-            work_models::work_test_provider_key,
-            work_models::work_clear_provider_key,
-            work_models::work_set_model_endpoint,
-            work_models::work_more_models,
-            work_models::work_local_servers,
-            voice::voice_status,
-            voice::voice_choose_engine,
-            voice::voice_choose_language,
-            voice::voice_start,
-            voice::voice_stop,
-            voice::voice_cancel,
-            voice::voice_open_privacy,
-            page_assist::page_assist_status,
-            page_assist::page_assist_ask,
-            page_assist::page_assist_stop,
-            page_assist::page_assist_cite,
-            page_assist::page_assist_focus,
-            page_assist::page_assist_decide,
-            page_assist::page_assist_resume,
-            page_assist::page_assist_continue,
-            page_assist::page_assist_new,
-            page_assist::page_assist_history,
-            page_assist::page_assist_open,
-            page_assist::page_assist_delete,
-            page_assist::page_assist_pick,
-            page_assist::page_assist_pick_cancel,
-            page_assist::page_assist_detach,
-            page_assist::page_assist_close,
-            page_assist::page_styles,
-            page_assist::page_style_toggle,
-            page_assist::page_style_remove,
-            page_assist::page_styles_all,
-            page_assist::page_style_toggle_for,
-            page_assist::page_style_remove_for,
             account::account_get,
             account::account_send_code,
             account::account_verify,
@@ -2090,23 +1928,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             account::avatar::account_avatar_save,
             account::avatar::account_avatar_discard,
             account::avatar::account_avatar_remove,
-            work_sites::work_sites,
-            work_sites::work_set_site,
-            work_sites::work_screenshot_sites,
-            work_sites::work_set_screenshot_site,
-            work_website_data::work_clear_website_data,
-            work_connections::work_connections,
-            work_connections::work_save_connection,
-            work_connections::work_preview_connection,
-            work_connections::work_remove_connection,
-            work_connections::work_check_connection,
-            work_connections::work_sign_in_connection,
-            work_connections::work_cancel_connection_sign_in,
-            work_personal::work_memories,
-            work_personal::work_change_memory,
-            work_personal::work_skills,
-            work_personal::work_skill_text,
-            work_personal::work_change_skill,
             tabs_bootstrap,
             tabs_open,
             tabs_activate,
@@ -2129,9 +1950,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             diagnostic_report::diagnostics_report,
             tabs_back,
             tabs_forward,
-            work_pane_show,
-            work_pane_set_rect,
-            work_pane_hide,
             tabs_split,
             tabs_unsplit,
             tabs_leave_split,
@@ -2374,14 +2192,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .events(collect_events![
             keymap::KeymapChanged,
             browser_import::ImportJobView,
-            WorkEnvironmentChanged,
-            WorkChanged,
-            WorkHumanChanged,
-            WorkDecisionPreferenceChanged,
-            work_models::WorkModelsChanged,
-            voice::VoiceChanged,
-            voice::VoiceLevels,
-            page_assist::PageAssistChanged,
             swipe::SwipeScroll,
             account::AccountChanged,
             ItemsChanged,
@@ -3683,98 +3493,6 @@ fn tabs_forward(
     dispatch_with_id(caller.app_handle(), &shell, &id, Command::GoForward)
 }
 
-fn work_pane_rect(rect: zephium_ipc::WorkPaneRect) -> Option<zephium_core::geometry::Rect> {
-    (point_in_bounds(rect.x, rect.y)
-        && rect.width.is_finite()
-        && rect.height.is_finite()
-        && rect.width > 0.0
-        && rect.height > 0.0
-        && rect.width <= MAX_WINDOW_COORDINATE
-        && rect.height <= MAX_WINDOW_COORDINATE)
-        .then(|| zephium_core::geometry::Rect::new(rect.x, rect.y, rect.width, rect.height))
-}
-
-fn trusted_web_url(url: &str) -> bool {
-    url.len() <= 8192
-        && !url.chars().any(char::is_control)
-        && tauri::Url::parse(url).is_ok_and(|parsed| {
-            matches!(parsed.scheme(), "https" | "http")
-                && parsed.host_str().is_some()
-                && parsed.username().is_empty()
-                && parsed.password().is_none()
-        })
-}
-
-/// Shows the transient Work browser pane over a Space tab or a fresh tab at
-/// an explicit trusted URL. The rect is the chrome's measured hole.
-#[tauri::command]
-#[specta::specta]
-fn work_pane_show(
-    caller: WebviewWindow,
-    shell: State<'_, Handle>,
-    target: zephium_ipc::WorkPaneTarget,
-    rect: zephium_ipc::WorkPaneRect,
-) -> zephium_ipc::OperationAdmission {
-    if !authorize(&caller, CallerPolicy::Main, "work_pane_show") {
-        return rejected_operation();
-    }
-    let Some(rect) = work_pane_rect(rect) else {
-        return rejected_operation();
-    };
-    let target = match target {
-        zephium_ipc::WorkPaneTarget::Tab { id } => {
-            if !bounded(&id, MAX_ITEM_ID_BYTES) {
-                return rejected_operation();
-            }
-            match ItemId::parse(&id) {
-                Some(id) => zephium_app::WorkPaneTarget::Tab(id),
-                None => return rejected_operation(),
-            }
-        }
-        zephium_ipc::WorkPaneTarget::Url { url } => {
-            if !trusted_web_url(&url) {
-                return rejected_operation();
-            }
-            zephium_app::WorkPaneTarget::Url(url)
-        }
-    };
-    dispatch_operation(
-        caller.app_handle(),
-        &shell,
-        Command::WorkPaneShow { target, rect },
-    )
-}
-
-#[tauri::command]
-#[specta::specta]
-fn work_pane_set_rect(
-    caller: WebviewWindow,
-    shell: State<'_, Handle>,
-    rect: zephium_ipc::WorkPaneRect,
-    generation: u32,
-) {
-    if !authorize(&caller, CallerPolicy::Main, "work_pane_set_rect") {
-        return;
-    }
-    let Some(rect) = work_pane_rect(rect) else {
-        return;
-    };
-    shell.dispatch(Command::WorkPaneSetRect { rect, generation });
-}
-
-#[tauri::command]
-#[specta::specta]
-fn work_pane_hide(
-    caller: WebviewWindow,
-    shell: State<'_, Handle>,
-) -> zephium_ipc::OperationAdmission {
-    if !authorize(&caller, CallerPolicy::Main, "work_pane_hide") {
-        return rejected_operation();
-    }
-    work_product::release_human_presentations(caller.app_handle());
-    dispatch_operation(caller.app_handle(), &shell, Command::WorkPaneHide)
-}
-
 #[tauri::command]
 #[specta::specta]
 fn tabs_split(
@@ -4569,7 +4287,6 @@ fn execute_command_or(
     }
     if let Some(destination) = id.strip_prefix("browser.") {
         let page = match destination {
-            "work" => Some(zephium_app::BrowserPage::Work),
             "settings" => Some(zephium_app::BrowserPage::Settings),
             "extensions" => Some(zephium_app::BrowserPage::Extensions),
             "history" => Some(zephium_app::BrowserPage::History),
@@ -5846,10 +5563,6 @@ async fn setting_get(caller: WebviewWindow, key: String) -> Option<String> {
     if !SETTING_KEYS.contains(&key.as_str()) {
         return None;
     }
-    #[cfg(feature = "work-product")]
-    if key == "work.screenshots" {
-        return Some(zephium_app::work_screenshots::enabled().to_string());
-    }
     // A synchronous command runs on the main thread, and the store may be
     // busy for seconds (an import, a deletion); the read waits off it.
     tauri::async_runtime::spawn_blocking(move || {
@@ -5882,33 +5595,6 @@ fn setting_set(
         return rejected_operation();
     }
     if SETTING_KEYS.contains(&key.as_str()) && setting_value_allowed(&key, &value) {
-        #[cfg(feature = "work-product")]
-        if key == "work.screenshots" {
-            let Some(change) = zephium_app::work_screenshots::begin_preference(value == "true")
-            else {
-                return rejected_operation();
-            };
-            return dispatch_operation(&app, &shell, Command::SetWorkScreenshots(change));
-        }
-        #[cfg(feature = "work-product")]
-        if matches!(key.as_str(), "ai.enabled" | "work.enabled") {
-            let Some(owner) = app.try_state::<work_product::WorkProductState>() else {
-                return rejected_operation();
-            };
-            return owner
-                .operations
-                .preference(&key, &value, || {
-                    dispatch_operation(
-                        &app,
-                        &shell,
-                        Command::SetAppSetting {
-                            key: key.clone(),
-                            value: value.clone(),
-                        },
-                    )
-                })
-                .unwrap_or_else(|_| rejected_operation());
-        }
         return dispatch_operation(&app, &shell, Command::SetAppSetting { key, value });
     }
     rejected_operation()
@@ -7497,20 +7183,6 @@ fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
             shutdown.authorized_exit_code.store(1, Ordering::Release);
         }
     }
-    #[cfg(feature = "macos-work-public-inspection")]
-    work_development::on_run_event(app, &event);
-    #[cfg(all(
-        feature = "macos-work-navigation-probe",
-        not(feature = "macos-work-profile-enrollment"),
-        target_os = "macos"
-    ))]
-    if navigation_probe::on_run_event(app, &event) {
-        return;
-    }
-    #[cfg(all(feature = "macos-work-rendering-probe", target_os = "macos"))]
-    if foreground_rendering_probe::on_run_event(app, &event) {
-        return;
-    }
     #[cfg(target_os = "linux")]
     if matches!(&event, tauri::RunEvent::Exit) {
         linux_global_shortcuts::shutdown(app);
@@ -7637,7 +7309,6 @@ fn finish_browser_setup(
     windows_privacy::initialize(app, store.clone());
     menu_text::set_language(store.app_setting("ui.language").as_deref());
     updates::schedule_native_checks(app);
-    work_models::install(app);
     // The benchmark must not reach the person's keychain or the
     // account server: the keychain asks for their password.
     #[cfg(feature = "adblock-qa")]
@@ -7695,8 +7366,6 @@ fn finish_browser_setup(
         .devtools(cfg!(debug_assertions))
         .general_autofill_enabled(false)
         .initialization_script_for_all_frames(zephium_engine::PAGE_PRINT_DENY_SCRIPT);
-    #[cfg(feature = "work-development-traces")]
-    let main_builder = main_builder.initialization_script(startup_styles::SCRIPT);
     #[cfg(target_os = "windows")]
     let main_builder = main_builder
         .decorations(false)
@@ -7738,8 +7407,6 @@ fn finish_browser_setup(
     let window = main_builder
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .on_web_resource_request(|request, response| {
-            #[cfg(feature = "work-development-traces")]
-            startup_styles::stylesheet_response(&request, response);
             harden_privileged_headers(response.headers_mut());
             // Onboarding is left for good: never kept in the
             // back-forward cache behind the browser that replaced it.
@@ -7920,20 +7587,6 @@ fn finish_browser_setup(
         move |event| {
             #[cfg(feature = "adblock-qa")]
             blocker_bench::engine_event(&event);
-            #[cfg(all(feature = "macos-work-retained-controller-probe", target_os = "macos"))]
-            if zephium_work_composition::retained_qualification::retained_controller_policy_event(
-                &event,
-            ) {
-                return;
-            }
-            #[cfg(all(feature = "macos-work-resource-probe", target_os = "macos"))]
-            if zephium_engine::work_resource_policy_event(&event) {
-                return;
-            }
-            #[cfg(all(feature = "macos-work-rendering-probe", target_os = "macos"))]
-            if zephium_engine::foreground_rendering_policy_event(&event) {
-                return;
-            }
             use zephium_core::ports::engine::EngineEvent;
             if let EngineEvent::ShortcutPressed { item, command } = &event {
                 if autofill::page_key(&sink_app, *item, command) {
@@ -8083,15 +7736,6 @@ fn finish_browser_setup(
     let emit_handle = handle.clone();
     let disposition_ledger = operation_ledger.clone();
     let emit: EmitFn = Box::new(move |projection| match projection {
-        Projection::WorkEnvironmentChanged(change) => emit_to_privileged(
-            &emit_handle,
-            MAIN_LABEL,
-            "zephium:work-environment-changed",
-            &change,
-        ),
-        Projection::WorkChanged(change) => {
-            emit_to_privileged(&emit_handle, MAIN_LABEL, "zephium:work-changed", &change)
-        }
         Projection::TabSwitcher { session, state } => {
             tab_switcher::project(&emit_handle, session, state)
         }
@@ -8100,13 +7744,11 @@ fn finish_browser_setup(
             #[cfg(feature = "adblock-qa")]
             blocker_bench::items(&state);
             spaces::follow(&emit_handle, &state);
-            page_assist::observe_items(&state);
             emit_to_privileged(&emit_handle, MAIN_LABEL, EVENT_ITEMS, &state)
         }
         Projection::Tab(tab) => {
             #[cfg(feature = "adblock-qa")]
             blocker_bench::tab(&tab);
-            page_assist::observe_tab(&tab);
             emit_to_privileged(&emit_handle, MAIN_LABEL, EVENT_TAB, &tab)
         }
         Projection::Favicons(favicons) => emit_to_privileged(
@@ -8182,7 +7824,6 @@ fn finish_browser_setup(
                 .strip_prefix("preference.")
                 .and_then(|rest| rest.split_once('='))
             {
-                page_assist::preference_changed(key, value);
                 smooth_scroll::preference_changed(&emit_handle, key, value);
                 tab_fade::preference_changed(&emit_handle, key, value);
                 clipboard::preference_changed(key, value);
@@ -8226,9 +7867,6 @@ fn finish_browser_setup(
             &results,
         ),
         Projection::Layout(layout) => {
-            if let Some(keymap) = emit_handle.try_state::<keymap::Keymap>() {
-                keymap.set_work_pane_shown(&emit_handle, layout.work_pane.is_some());
-            }
             emit_to_privileged(&emit_handle, MAIN_LABEL, EVENT_LAYOUT, &layout)
         }
         Projection::HostFullscreen(active) => content_fullscreen::follow(&emit_handle, active),
@@ -8267,7 +7905,6 @@ fn finish_browser_setup(
             blocker_bench::operation_processed(&disposition);
             let panel_result = disposition.clone();
             if record_and_deliver_operation(&disposition_ledger, disposition, |disposition| {
-                work_product::preference_processed(&emit_handle, disposition);
                 try_emit_to_privileged(
                     &emit_handle,
                     MAIN_LABEL,
@@ -8368,45 +8005,13 @@ fn finish_browser_setup(
     });
     let cleanup_app = app.clone();
     let profile_cleanup = zephium_app::profile_cleanup::CleanupWorker::start(move |profile| {
-        #[cfg(feature = "work-product")]
-        {
-            let Some(connections) = zephium_app::work_connections::store::shared() else {
-                return false;
-            };
-            if connections
-                .retire_profile(
-                    &profile.to_string(),
-                    &zephium_app::work_connections::client::keychain::SystemVault,
-                )
-                .is_err()
-            {
-                return false;
-            }
-            let Some(blobs) = cleanup_app.try_state::<media::MediaBlobs>() else {
-                return false;
-            };
-            if blobs.0.retire_profile(profile).is_err() {
-                return false;
-            }
-            let Some(frames) = cleanup_app.try_state::<work_product::WorkFrames>() else {
-                return false;
-            };
-            if frames.0.retire_profile(profile).is_err() {
-                return false;
-            }
-            let Some(work) = cleanup_app.try_state::<work_product::WorkProductState>() else {
-                return false;
-            };
-            if work.retire_profile(profile).is_err() {
-                return false;
-            }
-            media::retire_profile_thumbnails(&cleanup_app, profile).is_ok()
+        let Some(blobs) = cleanup_app.try_state::<media::MediaBlobs>() else {
+            return false;
+        };
+        if blobs.0.retire_profile(profile).is_err() {
+            return false;
         }
-        #[cfg(not(feature = "work-product"))]
-        {
-            let _ = (&cleanup_app, profile);
-            false
-        }
+        media::retire_profile_thumbnails(&cleanup_app, profile).is_ok()
     })?;
     let shell = match zephium_app::spawn_suspended_with_profile_cleanup(
         engine.clone(),
@@ -8442,10 +8047,8 @@ fn finish_browser_setup(
         );
         return Err(error.into());
     }
-    #[cfg(feature = "work-product")]
     let public_routes = {
-        let routes =
-            zephium_agentic::public_asset::RouteSource::new(tauri::async_runtime::handle().inner());
+        let routes = zephium_public_fetch::RouteSource::new(tauri::async_runtime::handle().inner());
         let reported = routes.clone();
         if !shell.dispatch(Command::AttachAppProxy(zephium_app::AppProxyAttachment(
             Arc::new(move |proxy| reported.set_app_proxy(proxy)),
@@ -8457,27 +8060,6 @@ fn finish_browser_setup(
         app.manage(routes.clone());
         routes
     };
-    #[cfg(feature = "work-product")]
-    if !work_product::install(
-        app,
-        engine.clone(),
-        store.clone(),
-        app.try_state::<work_product::WorkFrames>()
-            .map(|frames| frames.0.clone()),
-        public_routes.clone(),
-    ) {
-        let error = std::io::Error::other("Work product owner is already installed");
-        shutdown.request_terminal_startup_failure(
-            app.clone(),
-            TerminalStartupResources {
-                shell: Some(shell),
-                ..TerminalStartupResources::default()
-            },
-        );
-        return Err(error.into());
-    }
-    #[cfg(feature = "work-product")]
-    page_assist::install(app, engine.clone(), store.clone());
     mini::install(
         app,
         engine.clone(),
@@ -8488,35 +8070,10 @@ fn finish_browser_setup(
     notes::install(app, &data_dir, store.clone(), &shell);
     external_links::adopt(app);
     cloud_sync::init(app, &data_dir, store.clone());
-    #[cfg(feature = "work-product")]
     favicon_probe::install(&shell, public_routes);
     let web_extensions = webext::WebExtensions::new(&data_dir);
     web_extensions.restore(&shell);
     app.manage(web_extensions);
-    #[cfg(feature = "macos-work")]
-    if !work::install(app, engine.clone(), store.clone()) {
-        let error = std::io::Error::other("Work composition owner is already installed");
-        shutdown.request_terminal_startup_failure(
-            app.clone(),
-            TerminalStartupResources {
-                shell: Some(shell),
-                ..TerminalStartupResources::default()
-            },
-        );
-        return Err(error.into());
-    }
-    #[cfg(all(feature = "macos-work-rendering-probe", target_os = "macos"))]
-    if !foreground_rendering_probe::install(app, engine.clone(), store.clone()) {
-        return Err(std::io::Error::other("rendering probe owner already installed").into());
-    }
-    #[cfg(all(
-        feature = "macos-work-navigation-probe",
-        not(feature = "macos-work-profile-enrollment"),
-        target_os = "macos"
-    ))]
-    navigation_probe::install(app)?;
-    #[cfg(feature = "macos-work-public-inspection")]
-    work_development::install(app)?;
     // Before admission: the shell's one profile projection can come
     // right after it, and the driver waits on that projection.
     #[cfg(feature = "adblock-qa")]
@@ -8721,7 +8278,6 @@ fn finish_browser_setup(
                     // an OS-minimized window hides all content views.
                     tauri::WindowEvent::Focused(false) => {
                         resize_shell.dispatch(Command::SetWindowFocused(false));
-                        voice::window_blurred(resize_window.app_handle());
                         #[cfg(target_os = "windows")]
                         if let Ok(hwnd) = resize_window.hwnd() {
                             zephium_engine::settle_tab_fade(hwnd.0 as isize);
@@ -9195,24 +8751,14 @@ pub fn run() {
                 let data_dir = webext_qa::data_dir(data_dir, qa_session.as_deref())?;
                 #[cfg(feature = "adblock-qa")]
                 let data_dir = webext_qa::data_dir(data_dir, blocker_bench::session()?.as_deref())?;
-                #[cfg(all(feature = "macos-work-rendering-probe", target_os = "macos"))]
-                foreground_rendering_probe::validate_data_root(&data_dir)?;
-                #[cfg(all(feature = "macos-work-navigation-probe", target_os = "macos"))]
-                navigation_probe::validate_data_root(&data_dir)?;
                 std::fs::create_dir_all(&data_dir)?;
                 #[cfg(target_os = "windows")]
                 updates::restore(app.handle(), &data_dir);
-                #[cfg(feature = "work-product")]
-                zephium_app::work_lead::skills::install_root(data_dir.clone());
-                #[cfg(feature = "work-product")]
-                zephium_app::work_files::trash::install_root(data_dir.clone());
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700))?;
                 }
-                #[cfg(all(feature = "macos-work-profile-enrollment", target_os = "macos"))]
-                navigation_probe::mark_profile_enrollment(&data_dir)?;
                 #[cfg(target_os = "windows")]
                 {
                     // Release builds have no console. Establish the bounded,
@@ -9237,31 +8783,9 @@ pub fn run() {
                 // private data root is secured. A corrupt/newer database must
                 // fail before either privileged chrome or raw content creates
                 // native renderer state.
-                #[cfg(all(target_os = "windows", feature = "work-product"))]
-                let store = {
-                    #[cfg(feature = "webext-qa")]
-                    let session = qa_session.as_deref();
-                    #[cfg(not(feature = "webext-qa"))]
-                    let session = None;
-                    let work_storage = zephium_store::WindowsWorkStorage::for_application(
-                        &app.config().identifier,
-                        session,
-                    )?;
-                    Arc::new(SqliteStore::open_with_windows_work_storage(
-                        &data_dir,
-                        work_storage,
-                    )?)
-                };
-                #[cfg(not(all(target_os = "windows", feature = "work-product")))]
                 let store = Arc::new(SqliteStore::open(&data_dir)?);
                 app.manage(media::MediaBlobs(zephium_store::MediaStore::new(
                     data_dir.join("media"),
-                )));
-                #[cfg(feature = "work-product")]
-                zephium_app::work_connections::store::install(&data_dir);
-                #[cfg(feature = "work-product")]
-                app.manage(work_product::WorkFrames(Arc::new(
-                    zephium_store::WorkFrameStore::new(data_dir.join("work-frames")),
                 )));
                 let startup_store = app.try_state::<StartupStore>().ok_or_else(|| {
                     std::io::Error::other("startup storage cleanup owner is unavailable")
@@ -9826,7 +9350,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_bar_hosts_pane_keys_in_view_and_lists_each_panel_once() {
+    fn menu_bar_lists_each_panel_once() {
         let source = include_str!("lib.rs");
         let menu = source
             .split("fn build_menu(")
@@ -9834,13 +9358,6 @@ mod tests {
             .and_then(|rest| rest.split("fn install_menu_bar").next())
             .expect("menu builder");
         assert!(!menu.contains("\"Work\""), "the menu bar has no Work menu");
-        assert!(menu.contains("for id in WORK_PANE_MENU_COMMAND_IDS"));
-        let pane: Vec<_> = zephium_core::commands::REGISTRY
-            .iter()
-            .filter(|command| command.group == zephium_core::commands::Group::Work)
-            .map(|command| command.id)
-            .collect();
-        assert_eq!(pane, super::WORK_PANE_MENU_COMMAND_IDS);
         for id in [
             "tool.notes",
             "tool.tasks",
@@ -10075,13 +9592,6 @@ mod tests {
             .join("\n")
             + "\n";
         std::fs::write(path, normalized).expect("normalize generated bindings");
-        std::fs::write(
-            "../frame/src/shared/ipc/work-constants.ts",
-            format!(
-                "// Generated by export_typescript_bindings. Do not edit.\nexport const WORK_PLACEMENT_PIN = {} as const;\n",
-                zephium_core::work::environment::WORK_PLACEMENT_PIN
-            ),
-        ).expect("export Work constants");
         std::fs::write(
             "../frame/src/shared/ipc/theme-presets.json",
             zephium_core::theme::presets_json(),
@@ -12039,39 +11549,6 @@ mod tests {
             super::MIN_SIDEBAR_WIDTH - 1.0
         ));
         assert!(!super::sidebar_width_in_bounds(f64::NAN));
-    }
-
-    #[test]
-    fn work_pane_inputs_are_finite_positive_and_trusted() {
-        let rect = |x, y, width, height| {
-            super::work_pane_rect(zephium_ipc::WorkPaneRect {
-                x,
-                y,
-                width,
-                height,
-            })
-        };
-        assert_eq!(
-            rect(10.0, 20.0, 640.0, 480.0),
-            Some(zephium_core::geometry::Rect::new(10.0, 20.0, 640.0, 480.0))
-        );
-        assert_eq!(rect(-5.0, 20.0, 640.0, 480.0).map(|r| r.x), Some(-5.0));
-        assert!(rect(10.0, 20.0, 0.0, 480.0).is_none());
-        assert!(rect(10.0, 20.0, 640.0, -1.0).is_none());
-        assert!(rect(f64::NAN, 20.0, 640.0, 480.0).is_none());
-        assert!(rect(10.0, 20.0, f64::INFINITY, 480.0).is_none());
-        assert!(rect(10.0, 20.0, super::MAX_WINDOW_COORDINATE + 1.0, 480.0).is_none());
-
-        assert!(super::trusted_web_url("https://example.com/path?q=1"));
-        assert!(super::trusted_web_url("http://example.com"));
-        assert!(!super::trusted_web_url("javascript:alert(1)"));
-        assert!(!super::trusted_web_url("https://user:pw@example.com"));
-        assert!(!super::trusted_web_url("file:///etc/hosts"));
-        assert!(!super::trusted_web_url("https://example.com/\u{7}"));
-        assert!(!super::trusted_web_url(&format!(
-            "https://example.com/{}",
-            "a".repeat(8192)
-        )));
     }
 
     #[test]

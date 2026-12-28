@@ -8,7 +8,7 @@ use zephium_core::blocker::{ContentPolicyGeneration, ProfileContentPolicyStatus}
 use zephium_core::extensions::{
     ExtensionActionRevision, ExtensionButtonMenuRow, ExtensionPopupAnchor, ExtensionRuntimeInstance,
 };
-use zephium_core::geometry::{Rect, Size};
+use zephium_core::geometry::Size;
 use zephium_core::ids::{ItemId, ProfileId, SpaceId, WindowId};
 use zephium_core::ports::blocker::ContentBlocker;
 use zephium_core::ports::chrome::Chrome as GeometryChrome;
@@ -22,9 +22,6 @@ use zephium_core::split::Axis;
 use zephium_ipc::{BlockerStatusView, Projection, TabView};
 
 use crate::store_reads::StoreReadResult;
-
-#[cfg(feature = "agentic-browser")]
-use zephium_agentic::AgentBrowserLifecycle;
 
 pub type SharedEngine = Arc<dyn Engine + Send + Sync>;
 pub type SharedStore = Arc<dyn Store + Send + Sync>;
@@ -215,8 +212,6 @@ pub enum AgentTabRefusal {
 /// This exists only in the dormant agentic composition graph. It is consumed
 /// before terminal Store and engine teardown and has no cloneable shutdown
 /// surface.
-#[cfg(feature = "agentic-browser")]
-pub type AgentLifecycle = Box<dyn AgentBrowserLifecycle>;
 /// Redacted terminal reason delivered to the desktop composition root when
 /// the shell can no longer continue safely in the current process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,7 +353,6 @@ pub enum ContentPolicyStatusQueryOutcome {
 /// A bounded browser-owned destination rendered by the existing chrome view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrowserPage {
-    Work,
     Settings,
     Extensions,
     History,
@@ -374,7 +368,6 @@ pub enum BrowserPage {
 impl BrowserPage {
     pub fn command_id(self) -> &'static str {
         match self {
-            Self::Work => "browser.work",
             Self::Settings => "browser.settings",
             Self::Extensions => "browser.extensions",
             Self::History => "browser.history",
@@ -389,7 +382,6 @@ impl BrowserPage {
     /// The feature switch the page belongs to, if any.
     pub fn feature(self) -> Option<&'static str> {
         match self {
-            Self::Work => Some("work"),
             Self::Tasks => Some("tasks"),
             Self::Notes => Some("notes"),
             Self::Time => Some("time"),
@@ -403,12 +395,6 @@ pub struct TabMetadata {
     pub id: ItemId,
     pub title: String,
     pub url: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum WorkPaneTarget {
-    Tab(ItemId),
-    Url(String),
 }
 
 /// What the tab menu can do to a tab, beyond the commands it shares with the
@@ -517,11 +503,6 @@ pub enum Command {
         revision: u64,
         done: std::sync::mpsc::SyncSender<Option<Vec<u8>>>,
     },
-    WorkDocument(crate::WorkDocumentSubmission),
-    WorkChanged(zephium_ipc::work::WorkChangedV1),
-    WorkEnvironmentChanged(zephium_ipc::work::WorkEnvironmentChangedV1),
-    #[cfg(feature = "work-execution")]
-    AttachRetainedWork(crate::work_resources::product::RetainedWorkAttachment),
     ResourceCall {
         expected_profile: ProfileId,
         call: Arc<zephium_core::resources::ResourceCall>,
@@ -632,14 +613,6 @@ pub enum Command {
         call: Arc<zephium_core::notes::NoteCall>,
         done: NoteCompletion,
     },
-    #[cfg(feature = "work-execution")]
-    AttachWork(crate::work::WorkAttachment),
-    #[cfg(feature = "work-execution")]
-    AdmitWork(crate::work::WorkSubmission),
-    #[cfg(feature = "work-execution")]
-    WorkControl(Box<crate::work::WorkCommand>),
-    #[cfg(feature = "work-execution")]
-    WorkWake,
     /// A privileged user mutation with an externally visible admission and
     /// actor-order disposition identity. Engine callbacks and replaceable UI
     /// facts never use this wrapper.
@@ -782,19 +755,6 @@ pub enum Command {
     /// it shows.
     SetChromeModal(bool),
     ShowBrowserPage(Option<BrowserPage>),
-    /// Shows the transient Work browser pane over an existing Space tab or a
-    /// fresh tab navigated to `Url`. `rect` is window-local and clamped.
-    WorkPaneShow {
-        target: WorkPaneTarget,
-        rect: Rect,
-    },
-    /// Replaceable geometry fact carrying the pane generation it measured.
-    WorkPaneSetRect {
-        rect: Rect,
-        generation: u32,
-    },
-    /// Hides the pane; its tab keeps every page state.
-    WorkPaneHide,
     BrowserChromeRestored {
         revision: u64,
         applied: bool,
@@ -1008,8 +968,6 @@ pub enum Command {
         value: String,
     },
     /// Already-revoked global image preference waiting for exact persistence.
-    #[cfg(feature = "work-planning")]
-    SetWorkScreenshots(crate::work_screenshots::PreferenceChange),
     /// Permanently removes one inactive named profile through the durable
     /// cross-store deletion coordinator. The profile id comes only from
     /// privileged chrome and is revalidated against authoritative state.
@@ -1087,10 +1045,6 @@ pub enum Command {
         reply: SyncSender<BlockerStatusView>,
     },
     /// Trusted Rust-only Work binding query. No caller-selected profile/session.
-    #[cfg(feature = "work-execution")]
-    WorkProfileBinding {
-        reply: SyncSender<crate::AgentWorkProfileReadiness>,
-    },
     /// Title and URL of Space tabs owned by `profile`, for context admission.
     /// Never page content; a page read is a separately authorized capability.
     TabMetadata {

@@ -5,9 +5,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-pub mod page_assist;
 mod time;
-pub mod work;
 mod zoom;
 
 pub use time::*;
@@ -690,7 +688,6 @@ pub enum SearchAction {
 pub enum ToolKind {
     Notes,
     Tasks,
-    Ai,
     History,
     Downloads,
     Bookmarks,
@@ -1306,35 +1303,6 @@ pub struct DividerView {
     pub vertical: bool,
 }
 
-/// The Work browser pane's applied native hole in window logical coordinates.
-/// `presented` is false while the pane's tab has no live view (crash, discard,
-/// or a modal prompt that removes content from the stage).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
-pub struct WorkPaneLayout {
-    pub tab: String,
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub presented: bool,
-    pub generation: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
-pub struct WorkPaneRect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum WorkPaneTarget {
-    Tab { id: String },
-    Url { url: String },
-}
-
 /// Outcome of a native file import into the profile's media store.
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1346,30 +1314,6 @@ pub enum MediaImportV1 {
     Refused {
         error: zephium_core::resources::ResourceError,
     },
-}
-
-/// Outcome of admitting one public image for a subject on the canvas.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum MediaAdmitV1 {
-    /// The media element now on the canvas, related to the subject.
-    Admitted {
-        element: zephium_core::work::WorkElementId,
-    },
-    Refused {
-        error: zephium_core::resources::ResourceError,
-    },
-}
-
-/// Outcome of admitting one folder the person dropped or named for a canvas.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum WorkFolderAdmitV1 {
-    /// The canonical path and display name to place as a Folder element.
-    Admitted { path: String, name: String },
-    /// Outside the home folder, protected, or missing (`not_a_folder` false),
-    /// or an existing path that is not a folder.
-    Refused { not_a_folder: bool },
 }
 
 /// A mini window's chrome: its window and the one page in it, if any yet.
@@ -1446,7 +1390,6 @@ pub struct MiniClosedView {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 pub struct LayoutState {
     pub dividers: Vec<DividerView>,
-    pub work_pane: Option<WorkPaneLayout>,
 }
 
 /// Immediate result returned by a privileged IPC command. `accepted` with an
@@ -1913,8 +1856,6 @@ pub struct PanelOwner {
 /// Snapshots for structural changes, single-row deltas for per-tab churn.
 #[derive(Clone, Debug)]
 pub enum Projection {
-    WorkEnvironmentChanged(work::WorkEnvironmentChangedV1),
-    WorkChanged(work::WorkChangedV1),
     PanelOwner(PanelOwner),
     TabSwitcher {
         session: u64,

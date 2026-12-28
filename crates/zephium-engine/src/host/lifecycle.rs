@@ -251,11 +251,6 @@ impl EngineHost {
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         self.forget_fullscreen(id);
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        crate::platform::imp::page_glow::forget(id);
         #[cfg(target_os = "windows")]
         self.autofill_view_closed(id);
         self.translate_left(id);
@@ -391,33 +386,6 @@ impl EngineHost {
                             }),
                     )
                 });
-        #[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-        {
-            use super::resources::NativeResourceClass as Class;
-            crate::platform::imp::diagnose_shutdown_admission(
-                [
-                    self.unverifiable_browser_processes.is_empty(),
-                    self.construction_unproven.is_empty(),
-                    self.unproven_browser_processes.is_empty(),
-                    self.unproven_environments.is_empty(),
-                    self.windows_cleanup_debts.is_empty(),
-                    !self.windows_cleanup_invariant_failed,
-                    !self.native_resource_accounting_failed,
-                    self.native_resources.is_quiescent(),
-                    provenance_valid,
-                    self.browser_processes.len() == self.browser_process_exit_observers.len(),
-                ],
-                [
-                    Class::Tab,
-                    Class::WarmSpare,
-                    Class::TeardownDebt,
-                    Class::AgentContext,
-                    Class::Extension,
-                    Class::TransientConstruction,
-                ]
-                .map(|class| self.native_resources.count_for_audit(class)),
-            );
-        }
         self.windows_process_shutdown_started = true;
         let mut obligations = Vec::with_capacity(self.browser_processes.len());
         for (profile, process) in self.browser_processes.drain() {
@@ -464,17 +432,6 @@ impl EngineHost {
             self.prepared_scrolls.clear();
             self.shutdown_windows_extensions();
         }
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        if !self.force_shutdown_agent_contexts() {
-            // Physical teardown still completes, but clean shutdown requires
-            // the shell to have settled every exact Close before this barrier.
-            self.native_resource_accounting_failed = true;
-        }
-        #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-        self.release_work_profile_cookie_sources(None);
         #[cfg(target_os = "windows")]
         if let Some(downloads) = &self.downloads {
             for view in downloads.take_retained_views() {
@@ -521,12 +478,6 @@ impl EngineHost {
         self.macos_ephemeral_data_stores.clear();
         #[cfg(target_os = "macos")]
         self.scriptlets.end_private();
-        #[cfg(all(target_os = "macos", feature = "agentic-browser"))]
-        self.anonymous_work_stores.clear();
-        #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-        self.anonymous_work_environments.clear();
-        #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-        self.work_site_stores.clear();
         #[cfg(not(target_os = "macos"))]
         self.web_contexts.clear();
         #[cfg(all(unix, not(target_os = "macos")))]

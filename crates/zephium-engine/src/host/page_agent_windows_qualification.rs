@@ -2,8 +2,6 @@
 //! WebView2 pages of the browser's own host: that it sees and acts as told,
 //! on screen and off, that nothing secret and nothing private reaches it, and
 //! that the person's keyboard stays where it is.
-// Reading back the pictures takes the codec that comes with this feature.
-#![cfg(feature = "agentic-browser")]
 
 use super::qualification::{pump, Host};
 use crate::page_agent::{

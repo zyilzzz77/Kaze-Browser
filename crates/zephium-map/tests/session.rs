@@ -2005,9 +2005,7 @@ fn duplicate_ids_and_session_evidence_are_invalid_in_a_memo() {
 
 #[test]
 fn stats_keep_engine_repeat_and_engine_owned_drop_counts() {
-    let markup = include_str!(
-        "../../zephium-agentic/src/provider_transport/decision/fixtures/search/google.html"
-    );
+    let markup = include_str!("fixtures/search/google.html");
     let r = run(
         Config {
             engine: zephium_core::search::SearchEngine::Google,

@@ -556,7 +556,6 @@ impl NavigationEpochTracker {
 
     /// Record possible assistant-created draft state before dispatch. Synthetic
     /// DOM input is deliberately not trusted by the page discard monitor.
-    #[cfg(feature = "agentic-browser")]
     pub(crate) fn protect_assistant_edit(&self, presentation: u64) -> bool {
         let mut state = self
             .state
@@ -772,7 +771,6 @@ fn same_document_origin(current: &str, observed: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "agentic-browser")]
     #[test]
     fn assistant_drafts_stay_protected_through_failed_navigation_only() {
         let tracker = NavigationEpochTracker::new();

@@ -177,23 +177,9 @@ fn only_tabs_a_person_reads_sign_in_or_get_certificate_exceptions() {
     ] {
         assert!(tabs.contains(routed), "tabs lost {routed}");
     }
-    // Agent, extension and bootstrap views keep cancelling every challenge.
+    // Extension and bootstrap views keep cancelling every challenge.
     for (name, source) in [
         ("profile bootstrap", rest),
-        (
-            "macOS agent",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/src/platform/macos/agent_context.rs"
-            )),
-        ),
-        (
-            "Windows agent",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/src/platform/windows/agent_context.rs"
-            )),
-        ),
         (
             "macOS extension",
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/host/webext.rs")),
@@ -362,26 +348,15 @@ fn a_new_browser_keeps_its_bootstrap_until_the_first_controller_is_proven() {
     assert!(held < built && built < proven && proven < released);
 
     // Extension management and agent controllers do the same.
-    for (name, source, controller, count) in [
-        (
-            "extensions",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/src/host/webext_windows.rs"
-            )),
-            "self.extension_view(",
-            2,
-        ),
-        (
-            "agent contexts",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/src/host/agent_context.rs"
-            )),
-            "browser_process(view.view())",
-            1,
-        ),
-    ] {
+    for (name, source, controller, count) in [(
+        "extensions",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/host/webext_windows.rs"
+        )),
+        "self.extension_view(",
+        2,
+    )] {
         let holds: Vec<_> = source
             .match_indices("let environment_bootstrap = self")
             .collect();

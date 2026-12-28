@@ -16,8 +16,6 @@ use crate::shell::{
     Shell, ShellPorts, END_TO_END_SHUTDOWN_TIMEOUT, MAINTENANCE_INTERVAL, MAX_OPERATION_ID_BYTES,
 };
 use crate::store_reads::{run as run_store_reader, StoreReadQueue, StoreReaderStopGuard};
-#[cfg(feature = "agentic-browser")]
-use crate::AgentLifecycle;
 use crate::{
     Command, ContentPolicyStatusQueryOutcome, EmitFn, SharedBlocker, SharedChrome, SharedEngine,
     SharedStore, ShellTerminalFailureCallback, ShutdownOutcome,
@@ -31,9 +29,6 @@ type WorkerTask = Box<dyn FnOnce() + Send + 'static>;
 trait PendingAgentLifecycle: Send + 'static {
     type Failure;
 
-    #[cfg(feature = "agentic-browser")]
-    fn into_shell_lifecycle(self) -> Option<AgentLifecycle>;
-
     fn into_spawn_failure(self, error: SpawnError, worker_cleanup_proven: bool) -> Self::Failure;
 }
 
@@ -42,29 +37,8 @@ struct NoAgentLifecycle;
 impl PendingAgentLifecycle for NoAgentLifecycle {
     type Failure = SpawnFailure;
 
-    #[cfg(feature = "agentic-browser")]
-    fn into_shell_lifecycle(self) -> Option<AgentLifecycle> {
-        None
-    }
-
     fn into_spawn_failure(self, error: SpawnError, worker_cleanup_proven: bool) -> Self::Failure {
         SpawnFailure::new(error, worker_cleanup_proven)
-    }
-}
-
-#[cfg(feature = "agentic-browser")]
-struct PendingAgentBrowserLifecycle(AgentLifecycle);
-
-#[cfg(feature = "agentic-browser")]
-impl PendingAgentLifecycle for PendingAgentBrowserLifecycle {
-    type Failure = AgenticSpawnFailure;
-
-    fn into_shell_lifecycle(self) -> Option<AgentLifecycle> {
-        Some(self.0)
-    }
-
-    fn into_spawn_failure(self, error: SpawnError, worker_cleanup_proven: bool) -> Self::Failure {
-        AgenticSpawnFailure::new(error, self.0, worker_cleanup_proven)
     }
 }
 
@@ -235,7 +209,6 @@ pub struct FocusedContentPolicyStatusRequest {
 #[derive(Default)]
 pub(super) struct WorkerThreads {
     state: Mutex<WorkerThreadState>,
-    work_pending: crate::work_authoring::Pending,
 }
 
 #[derive(Default)]
@@ -301,75 +274,6 @@ impl std::fmt::Display for SpawnFailure {
 }
 
 impl std::error::Error for SpawnFailure {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.error)
-    }
-}
-
-/// Lossless agentic application-composition failure.
-///
-/// This is distinct from [`SpawnFailure`] so the ordinary spawn API cannot
-/// accidentally acquire or discard an agent lifecycle. The move-only owner is
-/// returned untouched; the composition root must consume it away from a
-/// native UI/event-loop thread.
-#[cfg(feature = "agentic-browser")]
-#[must_use = "recover and explicitly dispose the returned agent lifecycle owner"]
-pub struct AgenticSpawnFailure {
-    error: SpawnError,
-    agent_lifecycle: AgentLifecycle,
-    worker_cleanup_proven: bool,
-}
-
-#[cfg(feature = "agentic-browser")]
-impl AgenticSpawnFailure {
-    fn new(
-        error: SpawnError,
-        agent_lifecycle: AgentLifecycle,
-        worker_cleanup_proven: bool,
-    ) -> Self {
-        Self {
-            error,
-            agent_lifecycle,
-            worker_cleanup_proven,
-        }
-    }
-
-    /// Concrete helper-worker construction or handoff failure.
-    pub fn error(&self) -> &SpawnError {
-        &self.error
-    }
-
-    /// Whether every admitted app helper worker was reaped by the rollback deadline.
-    pub fn worker_cleanup_proven(&self) -> bool {
-        self.worker_cleanup_proven
-    }
-
-    /// Recovers the failure and the unique, never-settled agent lifecycle owner.
-    pub fn into_parts(self) -> (SpawnError, AgentLifecycle) {
-        (self.error, self.agent_lifecycle)
-    }
-}
-
-#[cfg(feature = "agentic-browser")]
-impl std::fmt::Debug for AgenticSpawnFailure {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("AgenticSpawnFailure")
-            .field("error", &self.error)
-            .field("worker_cleanup_proven", &self.worker_cleanup_proven)
-            .finish_non_exhaustive()
-    }
-}
-
-#[cfg(feature = "agentic-browser")]
-impl std::fmt::Display for AgenticSpawnFailure {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.error.fmt(formatter)
-    }
-}
-
-#[cfg(feature = "agentic-browser")]
-impl std::error::Error for AgenticSpawnFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.error)
     }
@@ -603,16 +507,6 @@ impl CallbackHandle {
     /// already owns that progress; a sealed queue owns the shutdown barrier,
     /// which waits on the original resource notification epoch instead. Only
     /// a permanently closed actor has lost the application wake route.
-    #[cfg(feature = "work-execution")]
-    pub(crate) fn wake_retained_work(&self) -> bool {
-        let Some(inner) = self.queue.upgrade() else {
-            return false;
-        };
-        !matches!(
-            (CommandQueue { inner }).try_push(Command::WorkWake),
-            Err(TryPushError::Closed(_))
-        )
-    }
     pub fn dispatch(&self, command: Command) -> bool {
         let Some(inner) = self.queue.upgrade() else {
             return false;
@@ -645,126 +539,6 @@ impl Drop for Handle {
 }
 
 impl Handle {
-    pub fn work_call(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        call: zephium_ipc::work::WorkCallV1,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        self.submit_work_document(call.into_request()?, Some(profile))
-    }
-
-    pub fn work_authoring_command(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        command: zephium_ipc::work::WorkAuthoringCommandV1,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        self.submit_work_document(command.into_request()?, Some(profile))
-    }
-
-    pub fn work_query(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        query: zephium_ipc::work::WorkQueryV1,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        self.submit_work_document(query.into_request()?, Some(profile))
-    }
-
-    /// Revision-checked runtime user intent, bound to the displayed profile.
-    /// Store reconciliation never returns a live worker capability.
-    pub fn work_command(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        command: zephium_ipc::work::WorkCommandV1,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        self.submit_work_document(command.into_request()?, Some(profile))
-    }
-
-    pub fn work_projection(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        id: zephium_core::work::WorkId,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        self.submit_work_document(
-            zephium_core::work::port::WorkRequest::RuntimeRead { id },
-            Some(profile),
-        )
-    }
-
-    pub fn work_evidence(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        id: zephium_core::work::WorkId,
-        link: zephium_core::work::artifact::WorkEvidenceLink,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        self.submit_work_document(
-            zephium_core::work::port::WorkRequest::ReadEvidence { id, link },
-            Some(profile),
-        )
-    }
-
-    /// Author a persistent Work under the actor-selected regular profile. This
-    /// is a typed Rust intent seam, not a raw manifest or execution endpoint.
-    pub fn work_document(
-        &self,
-        intent: crate::WorkIntent,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        self.submit_work_document(intent.into_request()?, None)
-    }
-
-    /// Privileged chrome may read only this exact profile-bound immutable image.
-    /// The reference grants no fetch, execution, or additional profile access.
-    pub fn read_work_record_media(
-        &self,
-        media: zephium_core::work::media::WorkRecordMediaRefV1,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        let profile = media.profile;
-        media.validate()?;
-        self.submit_work_document(
-            zephium_core::work::port::WorkRequest::ReadRecordMedia { media },
-            Some(profile),
-        )
-    }
-    pub(crate) fn submit_work_document(
-        &self,
-        request: zephium_core::work::port::WorkRequest,
-        owner: Option<zephium_core::ids::ProfileId>,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        let (submission, receiver) = crate::work_authoring::WorkDocumentSubmission::prepare_bound(
-            &self.workers.work_pending,
-            request,
-            owner,
-        )?;
-        self.queue_work_document(submission, receiver)
-    }
-
-    #[cfg(feature = "work-runtime")]
-    pub(crate) fn submit_owned_work_runtime(
-        &self,
-        request: zephium_core::work::port::WorkRequest,
-        owner: zephium_core::ids::ProfileId,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        let (submission, receiver) = crate::work_authoring::WorkDocumentSubmission::prepare_pinned(
-            &self.workers.work_pending,
-            request,
-            owner,
-        )?;
-        self.queue_work_document(submission, receiver)
-    }
-
-    fn queue_work_document(
-        &self,
-        submission: crate::WorkDocumentSubmission,
-        receiver: crate::WorkDocumentRequest,
-    ) -> Result<crate::WorkDocumentRequest, zephium_core::work::WorkError> {
-        match self.queue.try_push(Command::WorkDocument(submission)) {
-            Ok(()) => Ok(receiver),
-            Err(TryPushError::Full(_)) => Err(zephium_core::work::WorkError::Capacity),
-            Err(TryPushError::Sealed(_) | TryPushError::Closed(_)) => {
-                Err(zephium_core::work::WorkError::Shutdown)
-            }
-        }
-    }
-
     pub fn resolve_space_storage(
         &self,
         space: Option<zephium_core::ids::SpaceId>,
@@ -1066,24 +840,6 @@ impl Handle {
         FocusedContentPolicyStatusRequest { receiver }
     }
 
-    /// Selects the current browser profile on the actor, never from UI/model IDs.
-    #[cfg(feature = "work-execution")]
-    pub fn work_profile_binding(&self) -> crate::AgentWorkProfileRequest {
-        let (reply, receiver) = sync_channel(1);
-        let command = Command::WorkProfileBinding { reply };
-        match self.queue.try_push(command) {
-            Ok(()) => {}
-            Err(
-                TryPushError::Full(command)
-                | TryPushError::Sealed(command)
-                | TryPushError::Closed(command),
-            ) => {
-                finish_unprocessed_command(command, ShutdownOutcome::Unclean);
-            }
-        }
-        crate::AgentWorkProfileRequest(receiver)
-    }
-
     /// The focused window's open tabs of `profile`, for consented context;
     /// an unprocessed request disconnects the receiver.
     pub fn window_tabs(
@@ -1342,10 +1098,6 @@ fn finish_unprocessed_command(command: Command, outcome: ShutdownOutcome) {
         Command::FocusedContentPolicyStatus { reply } => {
             let _ = reply.send(BlockerStatusView::unavailable());
         }
-        #[cfg(feature = "work-execution")]
-        Command::WorkProfileBinding { reply } => {
-            let _ = reply.send(crate::AgentWorkProfileReadiness::Unavailable);
-        }
         Command::ResolveSpaceStorage { reply, .. } => {
             let _ = reply.try_send(None);
         }
@@ -1369,16 +1121,10 @@ fn finish_unprocessed_command(command: Command, outcome: ShutdownOutcome) {
 }
 
 fn tracked_operation_command(command: &Command) -> bool {
-    #[cfg(feature = "work-planning")]
-    if matches!(command, Command::SetWorkScreenshots(_)) {
-        return true;
-    }
     matches!(
         command,
         Command::Open
             | Command::ShowBrowserPage(_)
-            | Command::WorkPaneShow { .. }
-            | Command::WorkPaneHide
             | Command::SetTabEssential { .. }
             | Command::KeepSite(_)
             | Command::ReleaseSite(_)
@@ -1504,36 +1250,6 @@ pub fn spawn(
     Ok(handle)
 }
 
-/// Starts and immediately admits a Shell that owns the complete agent browser lifecycle.
-///
-/// New composition roots should prefer [`spawn_agentic_suspended`] so the
-/// handle can be published before any external startup port is entered.
-#[cfg(feature = "agentic-browser")]
-pub fn spawn_agentic(
-    engine: SharedEngine,
-    store: SharedStore,
-    blocker: SharedBlocker,
-    agent_lifecycle: AgentLifecycle,
-    terminal_failure: ShellTerminalFailureCallback,
-    chrome: SharedChrome,
-    emit: EmitFn,
-) -> Result<Handle, AgenticSpawnFailure> {
-    let handle = spawn_agentic_suspended(
-        engine,
-        store,
-        blocker,
-        agent_lifecycle,
-        terminal_failure,
-        chrome,
-        emit,
-    )?;
-    let admitted = handle.admit_startup();
-    debug_assert!(admitted, "new agentic Shell startup gate must be pending");
-    let committed = handle.commit_startup_admission();
-    debug_assert!(committed, "agentic compatibility admission must commit");
-    Ok(handle)
-}
-
 /// Starts helper workers and transfers the composition ports into a guarded
 /// Shell while keeping every external actor port suspended.
 ///
@@ -1590,37 +1306,6 @@ pub fn spawn_suspended_with_profile_cleanup(
     )
 }
 
-/// Starts a guarded Shell and transfers the move-only agent lifecycle while
-/// keeping every external actor port suspended.
-///
-/// Every construction refusal returns the owner through
-/// [`AgenticSpawnFailure`]. After success the Shell consumes the agent
-/// lifecycle before terminal Store and engine teardown.
-#[cfg(feature = "agentic-browser")]
-pub fn spawn_agentic_suspended(
-    engine: SharedEngine,
-    store: SharedStore,
-    blocker: SharedBlocker,
-    agent_lifecycle: AgentLifecycle,
-    terminal_failure: ShellTerminalFailureCallback,
-    chrome: SharedChrome,
-    emit: EmitFn,
-) -> Result<Handle, AgenticSpawnFailure> {
-    spawn_suspended_with_worker_spawner(
-        ShellHandoff {
-            engine,
-            store,
-            blocker,
-            agent_lifecycle: PendingAgentBrowserLifecycle(agent_lifecycle),
-            profile_cleanup: None,
-            terminal_failure,
-            chrome,
-            emit,
-        },
-        spawn_worker,
-    )
-}
-
 #[cfg(test)]
 fn spawn_with_worker_spawner(
     ports: ShellHandoff<NoAgentLifecycle>,
@@ -1631,19 +1316,6 @@ fn spawn_with_worker_spawner(
     debug_assert!(admitted, "new Shell startup gate must be pending");
     let committed = handle.commit_startup_admission();
     debug_assert!(committed, "compatibility startup admission must commit");
-    Ok(handle)
-}
-
-#[cfg(all(test, feature = "agentic-browser"))]
-fn spawn_agentic_with_worker_spawner(
-    ports: ShellHandoff<PendingAgentBrowserLifecycle>,
-    worker_spawner: impl FnMut(&'static str, WorkerTask) -> std::io::Result<WorkerThread>,
-) -> Result<Handle, AgenticSpawnFailure> {
-    let handle = spawn_suspended_with_worker_spawner(ports, worker_spawner)?;
-    let admitted = handle.admit_startup();
-    debug_assert!(admitted, "new agentic Shell startup gate must be pending");
-    let committed = handle.commit_startup_admission();
-    debug_assert!(committed, "agentic compatibility admission must commit");
     Ok(handle)
 }
 
@@ -1712,9 +1384,6 @@ fn spawn_suspended_with_worker_spawner<Agent: PendingAgentLifecycle>(
         } = handoff;
         let ports = ShellPorts::new(engine, store, blocker, terminal_failure, chrome, emit)
             .with_profile_cleanup(profile_cleanup);
-        #[cfg(feature = "agentic-browser")]
-        let ports = ports.with_agent_lifecycle(agent_lifecycle.into_shell_lifecycle());
-        #[cfg(not(feature = "agentic-browser"))]
         drop(agent_lifecycle);
         let shell = Shell::new_suspended(
             ports,
@@ -1764,14 +1433,6 @@ fn spawn_suspended_with_worker_spawner<Agent: PendingAgentLifecycle>(
         let mut maintenance_deadline = std::time::Instant::now() + MAINTENANCE_INTERVAL;
         loop {
             match timer_queue.wait_for_timer(maintenance_deadline) {
-                #[cfg(feature = "work-execution")]
-                TimerWake::Work => match timer_queue.try_push(Command::WorkWake) {
-                    Ok(()) | Err(TryPushError::Sealed(_)) => {}
-                    Err(TryPushError::Full(_)) => timer_queue.schedule_work(Some(
-                        std::time::Instant::now() + std::time::Duration::from_millis(25),
-                    )),
-                    Err(TryPushError::Closed(_)) => break,
-                },
                 TimerWake::Maintenance => {
                     maintenance_deadline = std::time::Instant::now() + MAINTENANCE_INTERVAL;
                     match timer_queue.try_push(Command::Tick) {

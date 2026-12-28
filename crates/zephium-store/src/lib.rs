@@ -22,15 +22,10 @@ mod window_frame;
 pub use window_frame::{WindowFrame, WindowMonitor, WindowRect};
 #[cfg(target_os = "windows")]
 mod windows_file_identity;
+mod work_migration_v2;
 
 pub use actor::{
     AutofillStoreCall, AutofillStoreReply, ClipboardStoreCall, ClipboardStoreReply, PrismStoreCall,
     PrismStoreReply, SqliteStore,
 };
 pub use hub::prism_downloads::PrismJobRecord;
-#[cfg(all(windows, feature = "work-execution"))]
-pub use hub::WindowsWorkStorage;
-
-mod work_frames;
-mod work_migration_v2;
-pub use work_frames::{WorkFrameRecord, WorkFrameStore};

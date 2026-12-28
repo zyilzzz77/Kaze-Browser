@@ -986,8 +986,11 @@ fn picture_in_picture_return_from_work_steps_back_to_browse_and_its_tab() {
         look: Default::default(),
     })));
     assert_ne!(created.outcome, OperationOutcome::Rejected);
-    shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::Work)));
-    assert_eq!(shell.active_browser_page(), Some(crate::BrowserPage::Work));
+    shell.handle_operation(Command::ShowBrowserPage(Some(crate::BrowserPage::Settings)));
+    assert_eq!(
+        shell.active_browser_page(),
+        Some(crate::BrowserPage::Settings)
+    );
 
     media_returns(&mut shell, video);
     // Work would otherwise keep the tab off screen, and WebKit would keep

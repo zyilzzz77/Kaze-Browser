@@ -1,24 +1,11 @@
-#[cfg(feature = "agentic-browser")]
-mod agent_context_port;
 #[cfg(any(target_os = "macos", test))]
 mod background_groups;
-#[cfg(feature = "agentic-browser")]
-pub use agent_context_port::{
-    last_action_timeout_stage, AgentBrowserLifetimeFactory, MAX_AGENT_BROWSER_LIFETIMES,
-};
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-pub use agent_context_port::{work_browser_monotonic_deadline, work_browser_monotonic_now};
 #[cfg(any(target_os = "windows", test))]
 mod caption_keys;
 #[cfg(any(target_os = "windows", test))]
 mod card_geometry;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod data_kinds;
-#[cfg(all(target_os = "macos", feature = "native-agentic-work-resource-probe"))]
-mod diagnostics;
 mod erasure;
 #[cfg(any(target_os = "windows", test))]
 mod extension_navigation;
@@ -105,8 +92,6 @@ pub use reputation::{
     on_managed as on_windows_reputation_managed,
 };
 
-#[cfg(feature = "agentic-browser")]
-pub mod page_reader;
 #[cfg(all(target_os = "macos", feature = "blocker-bench"))]
 pub use platform::macos::qa_capture::capture_window_png;
 mod pane_geometry;
@@ -264,22 +249,10 @@ pub fn set_airspace_cuts(key: &str, rects: Vec<DownloadIndicatorRect>) {
         let _ = (key, rects);
     }
 }
-#[cfg(all(feature = "agentic-browser", any(target_os = "windows", test)))]
-mod work_site_session;
-#[cfg(any(
-    target_os = "macos",
-    test,
-    all(target_os = "windows", feature = "agentic-browser")
-))]
+#[cfg(any(target_os = "macos", test))]
 mod work_website_data;
 
 pub use haptics::{haptic, Haptic};
-
-#[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-pub use platform::windows::{install_work_rendering_backing, remove_work_rendering_backing};
-
-#[cfg(all(feature = "agentic-browser-qa", not(debug_assertions)))]
-compile_error!("agent browser QA is forbidden in optimized builds");
 
 #[cfg(all(
     feature = "blocker-bench",
@@ -288,109 +261,6 @@ compile_error!("agent browser QA is forbidden in optimized builds");
 compile_error!(
     "the blocker benchmark driver is forbidden in optimized builds outside protection-qa"
 );
-
-#[cfg(all(target_os = "macos", feature = "agentic-browser-qa"))]
-pub use platform::macos::agentic_liveness_probe::{
-    run_interactive_government_probe, run_interactive_liveness_probe, run_liveness_probe,
-    LivenessSite, LivenessStage,
-};
-
-#[cfg(all(
-    target_os = "macos",
-    feature = "agentic-browser-qa",
-    feature = "native-agentic-semantic-probe"
-))]
-pub use platform::macos::agentic_liveness_probe::{
-    run_construction_liveness_probe, run_human_takeover_probe,
-};
-
-#[cfg(all(
-    feature = "native-agentic-work-lifetime-diagnostic",
-    not(debug_assertions)
-))]
-compile_error!("native Work lifetime diagnostics are forbidden in optimized builds");
-
-#[cfg(all(
-    any(target_os = "macos", target_os = "windows"),
-    feature = "native-agentic-work-lifetime-diagnostic"
-))]
-#[doc(hidden)]
-pub use agent_context_port::work_resource_failure_diagnostic::{
-    WorkNativeGuardFailureSource, WorkObservationPresentationFailure, WorkResourceDeadlineStage,
-    WorkResourceFailureCause, WorkSuccessorNavigationFailure, WorkUrlObservationFailure,
-};
-
-#[cfg(all(
-    any(target_os = "macos", target_os = "windows"),
-    feature = "native-agentic-work-lifetime-diagnostic"
-))]
-impl WebviewEngine {
-    /// Descriptive only, for the exact retained qualifier resource. No native
-    /// getters, replacement authority, page data, or lifetime acquisition.
-    #[doc(hidden)]
-    pub fn work_resource_failure_cause(
-        &self,
-        resource: &zephium_agentic::WorkBrowserResourceJoin,
-    ) -> Option<WorkResourceFailureCause> {
-        self.agent_context_port
-            .work_resource_failure_cause(resource)
-    }
-    /// Content-free sample of the original capture flag; no native authority.
-    #[cfg(target_os = "windows")]
-    #[doc(hidden)]
-    pub fn work_resource_frame_capture_pending(
-        &self,
-        resource: &zephium_agentic::WorkBrowserResourceJoin,
-    ) -> Option<bool> {
-        self.agent_context_port
-            .work_resource_frame_capture_pending(resource)
-    }
-    /// One diagnostic notification after the original native capture accepts
-    /// dispatch, while its original debt flag is still set. The callback must
-    /// not wait on the native UI thread; no new cancellation authority is given.
-    #[cfg(target_os = "windows")]
-    #[doc(hidden)]
-    pub fn work_resource_on_frame_capture_dispatched(
-        &self,
-        resource: &zephium_agentic::WorkBrowserResourceJoin,
-        callback: Box<dyn FnOnce() + Send>,
-    ) -> bool {
-        self.agent_context_port
-            .work_resource_on_frame_capture_dispatched(resource, callback)
-    }
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-work-resource-probe"))]
-#[doc(hidden)]
-pub use agent_context_port::resource_witness::ConstructionEvidence as WorkResourceConstructionEvidence;
-#[cfg(all(target_os = "macos", feature = "native-agentic-foreground-probe"))]
-#[doc(hidden)]
-pub use platform::macos::agentic_foreground_driver::{
-    cancel_foreground_rendering_witness, capture_foreground_rendering_admission,
-    foreground_rendering_native_drain, foreground_rendering_native_failures,
-    foreground_rendering_policy_event, schedule_foreground_admission_wake,
-    start_foreground_rendering_witness, ForegroundAdmissionWake, ForegroundFailurePhase,
-    ForegroundFailurePredicate, ForegroundNativeFailure, ForegroundNativeFailures,
-    ForegroundRenderingAdmission, ForegroundRenderingWitnessReport,
-};
-#[cfg(all(target_os = "macos", feature = "native-agentic-work-resource-probe"))]
-#[doc(hidden)]
-pub use platform::macos::agentic_resource_composition_probe::{
-    retained_resource_rendering_drain, retained_resource_rendering_failures,
-    WorkResourceRenderingProbe,
-};
-#[cfg(all(target_os = "macos", feature = "native-agentic-work-resource-probe"))]
-#[doc(hidden)]
-pub use platform::macos::agentic_resource_driver::{
-    cancel_work_resource_witness, start_work_resource_witness, work_resource_native_drain,
-    work_resource_native_failures, work_resource_policy_event,
-};
-
-#[cfg(all(feature = "native-agentic-input-probe", not(debug_assertions)))]
-compile_error!("the native agentic input probe is forbidden in optimized builds");
-
-#[cfg(all(feature = "native-agentic-semantic-probe", not(debug_assertions)))]
-compile_error!("the native agentic semantic probe is forbidden in optimized builds");
 
 #[cfg(target_os = "macos")]
 pub use platform::macos::private_api::missing as missing_private_webkit_api;
@@ -413,362 +283,6 @@ pub use platform::macos::{
     MacosPasskeyAuthorizationRequestFailure, MacosPasskeyAuthorizationState,
 };
 
-#[cfg(all(target_os = "macos", feature = "native-agentic-work-resource-probe"))]
-macro_rules! diagnostic {
-    ($($argument:tt)*) => {{
-        crate::diagnostics::write(format_args!($($argument)*));
-    }};
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-work-resource-probe"))]
-pub(crate) use diagnostic;
-
-/// Runs one bounded macOS native-input matrix on the process main thread.
-///
-/// This diagnostic API is absent from ordinary and optimized builds. It
-/// accepts only the closed probe vocabulary and never configures page IPC,
-/// extensions, userscripts, a persistent profile, or arbitrary evaluation.
-#[cfg(all(target_os = "macos", feature = "native-agentic-input-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_input_matrix(
-    request_id: u64,
-    matrix: &zephium_agentic::RunMatrixRequest,
-    permit: &zephium_agentic::ProbeRunPermit,
-    poll_control: impl FnMut(),
-) -> Result<zephium_agentic::RunEvidence, zephium_agentic::ProbeFailure> {
-    platform::macos::run_agentic_input_matrix(request_id, matrix, permit, false, poll_control)
-}
-
-/// Fixed local input experiment beneath a focus-owning native overlay.
-/// No production input authority or external navigation is exposed.
-#[cfg(all(target_os = "macos", feature = "native-agentic-input-probe"))]
-#[doc(hidden)]
-pub fn run_macos_owned_input_matrix(
-    request_id: u64,
-    matrix: &zephium_agentic::RunMatrixRequest,
-    permit: &zephium_agentic::ProbeRunPermit,
-    poll_control: impl FnMut(),
-) -> Result<zephium_agentic::RunEvidence, zephium_agentic::ProbeFailure> {
-    platform::macos::run_agentic_input_matrix(request_id, matrix, permit, true, poll_control)
-}
-
-/// Runs the fixed loopback production semantic-runtime qualification.
-///
-/// This diagnostic API is absent from ordinary and optimized builds. It uses
-/// one hidden owned view and ephemeral profile, performs no OS-wide input, and
-/// returns no page content or native trace.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_semantic_probe() -> Result<(), &'static str> {
-    platform::macos::run_agentic_semantic_probe()
-}
-
-/// Release-excluded macOS 26 native history/runtime lifecycle witness.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_history_runtime_probe(
-) -> Result<MacosAgenticHistoryRuntimeProbeReport, &'static str> {
-    platform::macos::run_agentic_history_runtime_probe()
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::MacosAgenticHistoryRuntimeProbeReport;
-
-/// Provider-free fixed loopback diagnostic under the unchanged hidden,
-/// throttled owned-view policy. Returns content-free observations only after
-/// original native teardown, never success/failure of a public Work task.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_rendering_probe() -> Result<MacosAgenticRenderingProbeReport, &'static str>
-{
-    platform::macos::run_agentic_rendering_probe()
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::MacosAgenticRenderingProbeReport;
-
-/// Fixed synthetic on-screen rendering proof, structurally unable to take key/input control.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_presented_rendering_probe(
-) -> Result<MacosAgenticPresentedRenderingReport, MacosAgenticPresentedRenderingFailure> {
-    platform::macos::run_agentic_rendering_presented_probe()
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::{
-    MacosAgenticPresentedRenderingFailure, MacosAgenticPresentedRenderingReport,
-};
-
-/// Closed provider-free public-native rendering comparison; no production policy.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_rendering_opportunity_probe(
-    opportunity: RenderingOpportunity,
-) -> Result<MacosAgenticRenderingOpportunityReport, &'static str> {
-    platform::macos::run_agentic_rendering_opportunity_probe(opportunity)
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::{MacosAgenticRenderingOpportunityReport, RenderingOpportunity};
-
-/// Runs one fixed-fixture semantic session using a caller-supplied model action.
-///
-/// The callback receives the initial production semantic observation and must
-/// return one already-bound native action request. The hidden engine session
-/// executes that request, captures an adjacent fresh snapshot, tears down all
-/// native owners, and returns the move-only terminal for caller verification.
-/// This diagnostic API is absent from ordinary and optimized builds.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_semantic_model_click_probe(
-    prepare: impl FnMut(
-        &zephium_agentic::SemanticObservation,
-        MacosAgenticSemanticProbeAuthority,
-    ) -> Result<zephium_agentic::SemanticActionNativeRequest, ()>,
-) -> Result<MacosAgenticSemanticModelClickTerminal, &'static str> {
-    platform::macos::run_agentic_semantic_model_click_probe(prepare)
-}
-
-/// Runs one allowlisted public-site semantic fill using a model action.
-///
-/// The URL is compiled into the release-excluded engine probe; callers cannot
-/// supply or redirect its authority to another origin. The hidden ephemeral
-/// context captures one production semantic observation, executes one bound
-/// fill, captures adjacent state, and returns a move-only terminal for
-/// independent verification without returning raw page content.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_semantic_model_public_fill_probe(
-    prepare: impl FnMut(
-        &zephium_agentic::SemanticObservation,
-        MacosAgenticSemanticProbeAuthority,
-    ) -> Result<zephium_agentic::SemanticActionNativeRequest, ()>,
-) -> Result<MacosAgenticSemanticModelActionTerminal, &'static str> {
-    platform::macos::run_agentic_semantic_model_public_fill_probe(prepare)
-}
-
-/// Runs one closed two-action model continuation session.
-///
-/// The first callback receives the initial observation and run authority. The
-/// second receives the exact first native terminal plus its adjacent fresh
-/// observation and must return another already-bound request. The final
-/// callback consumes the second terminal for independent verification before
-/// the hidden engine context is destroyed. This release-excluded API exposes
-/// no page-world bridge, selector, or arbitrary evaluation capability.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_semantic_model_two_action_probe(
-    scenario: MacosAgenticSemanticTwoActionScenario,
-    prepare_initial: impl FnMut(
-        &zephium_agentic::SemanticObservation,
-        MacosAgenticSemanticProbeAuthority,
-    ) -> Result<zephium_agentic::SemanticActionNativeRequest, ()>,
-    prepare_continuation: impl FnMut(
-        &zephium_agentic::SemanticObservation,
-        zephium_agentic::SemanticActionNativeSettlement,
-        &zephium_agentic::SemanticObservation,
-        zephium_agentic::SemanticSettleInstant,
-    ) -> Result<zephium_agentic::SemanticActionNativeRequest, ()>,
-    verify_final: impl FnMut(
-        &zephium_agentic::SemanticObservation,
-        zephium_agentic::SemanticActionNativeSettlement,
-        &zephium_agentic::SemanticObservation,
-        zephium_agentic::SemanticSettleInstant,
-    ) -> Result<(), ()>,
-) -> Result<(), &'static str> {
-    platform::macos::run_agentic_semantic_model_two_action_probe(
-        scenario,
-        prepare_initial,
-        prepare_continuation,
-        verify_final,
-    )
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::MacosAgenticSemanticModelClickTerminal;
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::MacosAgenticSemanticModelActionTerminal;
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::MacosAgenticSemanticProbeAuthority;
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub use platform::macos::MacosAgenticSemanticTwoActionScenario;
-
-/// Release-excluded main-thread observer of a real product runtime actor.
-#[cfg(all(
-    any(target_os = "macos", target_os = "windows"),
-    feature = "native-agentic-semantic-probe"
-))]
-#[doc(hidden)]
-pub type MacosAgentWorkProbePoll = Box<dyn FnMut(bool) -> Option<Result<(), &'static str>>>;
-
-#[cfg(all(
-    target_os = "macos",
-    feature = "native-agentic-semantic-probe",
-    feature = "agentic-browser-qa"
-))]
-#[doc(hidden)]
-pub use platform::macos::agentic_decision_probe::DecisionObservationSite;
-
-/// Records a fixed public anonymous page through the Work observation lifecycle.
-#[cfg(all(
-    target_os = "macos",
-    feature = "native-agentic-semantic-probe",
-    feature = "agentic-browser-qa"
-))]
-#[doc(hidden)]
-pub fn run_macos_decision_observation_probe(
-    site: DecisionObservationSite,
-    capture: impl FnMut(zephium_agentic::SemanticObservation) -> Result<(), &'static str> + 'static,
-) -> Result<(), &'static str> {
-    platform::macos::agentic_decision_probe::run(site, capture)
-}
-
-/// Records the next decision observation under these content rules instead of none.
-#[cfg(all(
-    target_os = "macos",
-    feature = "native-agentic-semantic-probe",
-    feature = "agentic-browser-qa"
-))]
-#[doc(hidden)]
-pub fn use_macos_decision_observation_content_rules(
-    rules: std::sync::Arc<zephium_core::blocker::ContentRules>,
-) -> bool {
-    platform::macos::agentic_decision_probe::use_content_rules(rules)
-}
-
-/// Pumps the actual production EngineHost port for an excluded public qualifier.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_work_actor_probe(
-    profile: zephium_core::ids::ProfileId,
-    sink: impl Fn(zephium_agentic::ContextNativeEvent) + Send + Sync + 'static,
-    start: impl FnOnce(
-        std::sync::Arc<dyn zephium_agentic::AgentBrowserPort>,
-    ) -> Result<MacosAgentWorkProbePoll, &'static str>,
-) -> Result<(), &'static str> {
-    platform::macos::run_agentic_work_actor_probe(profile, sink, start)
-}
-
-/// Excluded host: supplies the actual engine without pre-taking native authority.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_work_application_probe(
-    profile: zephium_core::ids::ProfileId,
-    start: impl FnOnce(std::sync::Arc<WebviewEngine>) -> Result<MacosAgentWorkProbePoll, &'static str>,
-) -> Result<(), &'static str> {
-    platform::macos::run_agentic_work_application_probe(profile, start)
-}
-
-#[cfg(all(
-    any(target_os = "macos", target_os = "windows"),
-    feature = "native-agentic-semantic-probe"
-))]
-#[derive(Clone, Copy)]
-#[doc(hidden)]
-pub enum MacosWorkProbeInput {
-    LifecycleOnly,
-    Human,
-}
-
-/// Full application qualification: forwards actual Engine events to the Shell
-/// and lets ordinary profile-policy compilation perform native admission.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_work_application_with_events_probe(
-    profile: zephium_core::ids::ProfileId,
-    timeout: std::time::Duration,
-    events: impl Fn(EngineEvent) + Send + Sync + 'static,
-    start: impl FnOnce(std::sync::Arc<WebviewEngine>) -> Result<MacosAgentWorkProbePoll, &'static str>,
-) -> Result<(), &'static str> {
-    run_macos_work_application_with_input_probe(
-        profile,
-        MacosWorkProbeInput::LifecycleOnly,
-        timeout,
-        events,
-        start,
-    )
-}
-
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_work_application_with_input_probe(
-    profile: zephium_core::ids::ProfileId,
-    input: MacosWorkProbeInput,
-    timeout: std::time::Duration,
-    events: impl Fn(EngineEvent) + Send + Sync + 'static,
-    start: impl FnOnce(std::sync::Arc<WebviewEngine>) -> Result<MacosAgentWorkProbePoll, &'static str>,
-) -> Result<(), &'static str> {
-    platform::macos::run_work_application_with_events_probe(profile, input, timeout, events, start)
-}
-
-/// Hosts one bounded variable-length public workflow through the production native adapter.
-/// The exact registry projection is supplied at each decision; all requests
-/// must already carry policy authority, and each callback must independently
-/// verify its preceding terminal. This qualifier is excluded from release.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_agentic_semantic_model_workflow_probe(
-    initial: impl FnMut(
-        &zephium_agentic::SemanticObservation,
-        MacosAgenticSemanticProbeAuthority,
-        zephium_agentic::ContextAutomationState,
-    ) -> Result<zephium_agentic::SemanticActionNativeRequest, ()>,
-    next: impl FnMut(
-        &zephium_agentic::SemanticObservation,
-        zephium_agentic::SemanticActionNativeSettlement,
-        &zephium_agentic::SemanticObservation,
-        zephium_agentic::SemanticSettleInstant,
-        zephium_agentic::ContextAutomationState,
-    ) -> Result<Option<zephium_agentic::SemanticActionNativeRequest>, ()>,
-) -> Result<(), &'static str> {
-    platform::macos::run_agentic_semantic_model_workflow_probe(initial, next)
-}
-
-/// Runs one bounded Windows native-input matrix on the owning STA thread.
-///
-/// This diagnostic API is absent from ordinary and optimized builds. It owns
-/// one ephemeral WebView2 user-data folder, accepts only the closed probe
-/// vocabulary, and exposes no page IPC, selector, script, or native bridge.
-#[cfg(all(target_os = "windows", feature = "native-agentic-input-probe"))]
-#[doc(hidden)]
-pub fn run_windows_agentic_input_matrix(
-    request_id: u64,
-    matrix: &zephium_agentic::RunMatrixRequest,
-    permit: &zephium_agentic::ProbeRunPermit,
-    poll_control: impl FnMut(),
-) -> Result<zephium_agentic::RunEvidence, zephium_agentic::ProbeFailure> {
-    platform::windows::run_agentic_input_matrix(request_id, matrix, permit, poll_control)
-}
-
-/// Runs one closed physical-Windows semantic-runtime qualification.
-///
-/// This diagnostic API is absent from ordinary and optimized builds. It uses
-/// the production owned-view and semantic adapters with only fixed loopback
-/// fixtures, an ephemeral InPrivate profile, and content-free evidence.
-#[cfg(all(target_os = "windows", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_windows_agentic_semantic_probe(
-    request_id: u64,
-    mode: zephium_agentic::WindowsSemanticProbeMode,
-) -> Result<
-    zephium_agentic::WindowsSemanticProbeEvidence,
-    zephium_agentic::WindowsSemanticProbeFailure,
-> {
-    platform::windows::run_agentic_semantic_probe(request_id, mode)
-}
-
 #[cfg(target_os = "windows")]
 pub use platform::windows::{
     browser_process_record, detach_privileged_environment_update,
@@ -785,14 +299,6 @@ pub use platform::windows::{
 #[doc(hidden)]
 pub fn run_macos_principal_isolation_probe() -> Result<(), String> {
     platform::macos::run_principal_isolation_probe()
-}
-
-/// Runs the headless loopback qualification of the Ask panel's Browse
-/// reader, or with `--measure` its cost. Absent from ordinary builds.
-#[cfg(all(target_os = "macos", feature = "page-reader-probe"))]
-#[doc(hidden)]
-pub fn run_macos_page_reader_probe(arguments: &[String]) -> Result<(), String> {
-    platform::macos::run_page_reader_probe(arguments)
 }
 
 /// Runs the local-origin WKWebView page-permission denial/deferral gate.
@@ -1784,8 +1290,6 @@ pub struct WebviewEngine {
     tab_preview: TabPreviewSlot,
     stage_motion: StageMotionHints,
     user_content_dispatch: Arc<UserContentDispatchGate>,
-    #[cfg(feature = "agentic-browser")]
-    agent_context_port: agent_context_port::AgentContextPortSlot,
 }
 
 const MAX_IN_FLIGHT_USER_CONTENT_REQUESTS: usize = 4;
@@ -2010,11 +1514,6 @@ pub fn install(
             fail_native_host_admission(&event_delivery, &retirement, &fatal, reason)
         }) as Arc<dyn Fn(&'static str) + Send + Sync>
     };
-    #[cfg(feature = "agentic-browser")]
-    let agent_context_port = agent_context_port::AgentContextPortSlot::new(
-        dispatch.clone(),
-        fatal_security_failure.clone(),
-    );
     let cleanup_advisory = host::install(
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         parent,
@@ -2042,8 +1541,6 @@ pub fn install(
         tab_preview: TabPreviewSlot::default(),
         stage_motion: StageMotionHints::default(),
         user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-        #[cfg(feature = "agentic-browser")]
-        agent_context_port,
     })
 }
 
@@ -2123,29 +1620,6 @@ impl WebviewEngine {
         }
     }
 
-    /// Takes the process-unique sequential native lifetime factory. This is
-    /// mutually exclusive with `take_agent_browser_port`; no old port reopens.
-    /// Merely taking the factory creates no native page, worker or timer.
-    #[cfg(feature = "agentic-browser")]
-    #[must_use]
-    pub fn take_agent_browser_lifetime_factory(&self) -> Option<AgentBrowserLifetimeFactory> {
-        self.agent_context_port.take_factory()
-    }
-
-    /// Takes the process-unique production agent-browser native port.
-    ///
-    /// Taking the port allocates only its fixed admission state. If this
-    /// method is never called, no agent queue, timer, worker, page, or native
-    /// object exists.
-    #[cfg(feature = "agentic-browser")]
-    #[must_use]
-    pub fn take_agent_browser_port(
-        &self,
-        sink: impl Fn(zephium_agentic::ContextNativeEvent) + Send + Sync + 'static,
-    ) -> Option<Arc<dyn zephium_agentic::AgentBrowserPort>> {
-        self.agent_context_port.take(Arc::new(sink))
-    }
-
     /// Feed an update signal from a privileged environment into the same
     /// sticky, deduplicated gate used by raw environments. This does not
     /// restart or rebuild anything; the shell owns user notification and the
@@ -2154,160 +1628,6 @@ impl WebviewEngine {
         (self.sink)(EngineEventIngress::global(
             EngineEvent::RuntimeRestartRequired,
         ));
-    }
-
-    /// Switches the Ask panel's Browse reader on with `policy`, or off with
-    /// none. Off removes every script, handler and channel from every view.
-    #[cfg(feature = "agentic-browser")]
-    pub fn set_page_reader(&self, policy: Option<page_reader::PageReaderPolicy>) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.set_page_reader(policy));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = policy;
-    }
-
-    /// Reads `tab`'s document at `epoch`. `done` runs once on the main
-    /// thread, or is dropped unrun when the engine is gone.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_read(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        done: impl FnOnce(Result<page_reader::PageReadout, page_reader::PageReadFailure>)
-            + Send
-            + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_read(tab, epoch, Box::new(done)));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch);
-            done(Err(page_reader::PageReadFailure::Unavailable));
-        }
-    }
-
-    /// The text selected in `tab`'s document at `epoch`, when any.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_selection(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        done: impl FnOnce(Option<String>) + Send + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_selection(tab, epoch, Box::new(done)));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch);
-            done(None);
-        }
-    }
-
-    /// The structure and palette of `tab`'s document at `epoch`, for a
-    /// style turn. Untrusted: the caller admits it before use.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_outline(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        done: impl FnOnce(Result<page_reader::PageOutline, page_reader::PageReadFailure>)
-            + Send
-            + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_outline(tab, epoch, Box::new(done)));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch);
-            done(Err(page_reader::PageReadFailure::Unavailable));
-        }
-    }
-
-    /// Runs one step the person directed on `tab`'s document at `epoch`,
-    /// through the same fixed recipes as Work; `done` says whether it took.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_act(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        read: u64,
-        proposal: zephium_agentic::SemanticActionProposal,
-        done: impl FnOnce(Result<(), page_reader::PageActFailure>) + Send + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_act(tab, epoch, read, proposal, Box::new(done)));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch, read, proposal);
-            done(Err(page_reader::PageActFailure::Failed));
-        }
-    }
-
-    /// Scrolls `tab`'s document at `epoch` to `quote` and marks it, without
-    /// the find bar. `done` says whether the quote was found.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_highlight(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        quote: String,
-        done: impl FnOnce(bool) + Send + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_highlight(tab, epoch, &quote, Box::new(done)));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch, quote);
-            done(false);
-        }
-    }
-
-    /// Replaces `tab`'s marks with `marks`, resolved against read `read` of
-    /// `epoch`. `done` gets the numbers that were placed.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_marks(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        read: u64,
-        marks: Vec<page_reader::PageMark>,
-        reduce_motion: bool,
-        done: impl FnOnce(Vec<u8>) + Send + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| {
-                host.page_marks(tab, epoch, read, marks, reduce_motion, Box::new(done));
-            });
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch, read, marks, reduce_motion);
-            done(Vec::new());
-        }
-    }
-
-    /// Emphasises mark `n` (None: none); `scroll` brings it into view.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_mark_focus(&self, tab: ItemId, epoch: u64, n: Option<u8>, scroll: bool) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_mark_focus(tab, epoch, n, scroll));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = (tab, epoch, n, scroll);
     }
 
     /// Which of the open pages process `id` serves; `done` hears None when it
@@ -2370,170 +1690,33 @@ impl WebviewEngine {
     /// Shows, holds or removes the light along `tab`'s page edges that says
     /// the assistant is acting there. Native and composited; nothing reaches
     /// the page.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_glow(&self, tab: ItemId, glow: page_reader::PageGlow, reduce_motion: bool) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_glow(tab, glow, reduce_motion));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = (tab, glow, reduce_motion);
-    }
 
     /// Removes `tab`'s marks.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_marks_clear(&self, tab: ItemId) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_marks_clear(tab));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = tab;
-    }
 
     /// The person picks one element on `tab`. `done` runs on pick, Escape,
     /// navigation or a 120 s idle.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_pick(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        reduce_motion: bool,
-        done: impl FnOnce(Result<page_reader::PagePick, page_reader::PagePickFailure>) + Send + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_pick(tab, epoch, reduce_motion, Box::new(done)));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch, reduce_motion);
-            done(Err(page_reader::PagePickFailure::Unavailable));
-        }
-    }
 
     /// Ends `tab`'s running pick as cancelled.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_pick_cancel(&self, tab: ItemId) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_pick_cancel(tab));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = tab;
-    }
 
     /// The picked element's current text (at most 4000 characters), or none
     /// if it is gone.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_pick_read(
-        &self,
-        tab: ItemId,
-        epoch: u64,
-        pick: u64,
-        done: impl FnOnce(Option<page_reader::PagePick>) + Send + 'static,
-    ) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_pick_read(tab, epoch, pick, Box::new(done)));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (tab, epoch, pick);
-            done(None);
-        }
-    }
 
     /// Removes the attached outline of `pick`.
-    #[cfg(feature = "agentic-browser")]
-    pub fn page_pick_clear(&self, tab: ItemId, pick: u64) {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let _ = self.run(move || {
-            host::try_with(move |host| host.page_pick_clear(tab, pick));
-        });
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = (tab, pick);
-    }
 
     /// For each host, whether the profile's own website data holds cookies
     /// for its site: closed facts, never a cookie or an account. The receiver
-    /// yields all false, or disconnects, when the answer is not available.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    pub fn work_sessions_present(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        hosts: Vec<String>,
-    ) -> std::sync::mpsc::Receiver<Vec<bool>> {
-        let (reply, answer) = std::sync::mpsc::channel();
-        self.run(move || {
-            host::try_with(move |engine| engine.work_sessions_present(profile, hosts, reply));
-        });
-        answer
-    }
-
     /// For each host, whether Work's own store for the profile holds cookies
     /// for its site: closed facts, as for the profile's own store.
-    #[cfg(all(feature = "agentic-browser", target_os = "macos"))]
-    pub fn work_store_sessions_present(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        hosts: Vec<String>,
-    ) -> std::sync::mpsc::Receiver<Vec<bool>> {
-        let (reply, answer) = std::sync::mpsc::channel();
-        self.run(move || {
-            host::try_with(move |engine| engine.work_store_sessions_present(profile, hosts, reply));
-        });
-        answer
-    }
 
     /// Clears Work's own website data for the profile: cookies, storage and
     /// caches of the pages Work opened without the person's session. The
     /// profile's own store is untouched. Yields whether the store is empty.
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    pub fn clear_work_website_data(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-    ) -> std::sync::mpsc::Receiver<bool> {
-        let (reply, answer) = std::sync::mpsc::channel();
-        self.run(move || {
-            host::try_with(move |engine| engine.clear_work_website_data(profile, reply));
-        });
-        answer
-    }
 
     /// QA only: starts visiting each address off screen in the profile's own
     /// website data, as a person browsing normally; yields how many started.
     /// The pages keep loading until `end_profile_visits`.
-    #[cfg(all(target_os = "macos", feature = "agentic-browser-qa"))]
-    #[doc(hidden)]
-    pub fn visit_in_profile(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        urls: Vec<String>,
-    ) -> std::sync::mpsc::Receiver<usize> {
-        let (reply, answer) = std::sync::mpsc::channel();
-        self.run(move || {
-            host::try_with(move |engine| {
-                let _ = reply.send(engine.visit_in_profile(profile, urls));
-            });
-        });
-        answer
-    }
 
     /// QA only: closes the pages `visit_in_profile` opened.
-    #[cfg(all(target_os = "macos", feature = "agentic-browser-qa"))]
-    #[doc(hidden)]
-    pub fn end_profile_visits(&self) -> std::sync::mpsc::Receiver<()> {
-        let (reply, answer) = std::sync::mpsc::channel();
-        self.run(move || {
-            platform::macos::profile_seed_probe::finish();
-            let _ = reply.send(());
-        });
-        answer
-    }
 
     /// QA only: runs script in the page's main world and yields its string
     /// result, or `None` when the page gave none within the engine's limits.
@@ -2587,22 +1770,6 @@ impl WebviewEngine {
     }
 
     /// Finished page loads in the profile's ordinary tabs on a site: a count
-    /// that grows when the person loads a page there, such as after signing in.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    pub fn work_site_loads(
-        &self,
-        profile: zephium_core::ids::ProfileId,
-        site: String,
-    ) -> std::sync::mpsc::Receiver<u64> {
-        let (reply, answer) = std::sync::mpsc::channel();
-        self.run(move || {
-            host::try_with(move |engine| {
-                let _ = reply.send(engine.work_site_loads(profile, &site));
-            });
-        });
-        answer
-    }
-
     fn run(&self, f: impl FnOnce() + Send + 'static) -> bool {
         (self.dispatch)(Box::new(f))
     }
@@ -4450,8 +3617,6 @@ impl Engine for WebviewEngine {
     }
 
     fn shutdown(&self, done: Box<dyn FnOnce(bool) + Send>) {
-        #[cfg(feature = "agentic-browser")]
-        self.agent_context_port.seal();
         let completion = Arc::new(std::sync::Mutex::new(Some(done)));
         let dispatched_completion = completion.clone();
         if !self.run(move || {
@@ -4472,46 +3637,6 @@ impl Engine for WebviewEngine {
             }
         }
     }
-}
-
-/// Native anonymous-session qualification; excluded from release builds.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_macos_anonymous_work_session_probe() -> Result<(), &'static str> {
-    host::anonymous_session_probe::run()
-}
-
-/// Windows STA host for the release-excluded full Work application qualifier.
-#[cfg(all(target_os = "windows", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_windows_work_application_with_input_probe(
-    profile: zephium_core::ids::ProfileId,
-    input: MacosWorkProbeInput,
-    timeout: std::time::Duration,
-    events: impl Fn(EngineEvent) + Send + Sync + 'static,
-    start: impl FnOnce(std::sync::Arc<WebviewEngine>) -> Result<MacosAgentWorkProbePoll, &'static str>,
-) -> Result<(), &'static str> {
-    platform::windows::run_work_application_probe(profile, input, timeout, events, start)
-}
-
-/// Provider-free Windows SDK cookie persistence control; no Work policy or user profile.
-#[cfg(all(
-    debug_assertions,
-    target_os = "windows",
-    feature = "native-agentic-semantic-probe"
-))]
-#[doc(hidden)]
-pub fn run_windows_cookie_persistence_control() -> Result<(), &'static str> {
-    platform::windows::run_cookie_persistence_control()
-}
-
-/// Release-excluded Windows native rich-editor guard qualifier.
-#[cfg(all(target_os = "windows", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn run_windows_semantic_action_guard_probe(
-    request_id: u64,
-) -> Result<[bool; 5], zephium_agentic::WindowsSemanticProbeFailure> {
-    platform::windows::run_semantic_action_guard_probe(request_id)
 }
 
 #[cfg(test)]
@@ -4700,8 +3825,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         }
     }
 
@@ -4812,8 +3935,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: gate.clone(),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
         let profile = ProfileId::from(1);
 
@@ -4859,8 +3980,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
 
         for scale in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY, 0.29, 3.01] {
@@ -4944,8 +4063,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
         let profile = ProfileId::from(88);
         let (tx, rx) = mpsc::channel();
@@ -4981,8 +4098,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
 
         engine.erase_profile_data(
@@ -5067,8 +4182,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
         let profile = ProfileId::from(91);
         let id = ItemId::from(1);
@@ -5455,8 +4568,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
         let (tx, rx) = mpsc::channel();
         engine.erase_profile_data(profile, Box::new(move |outcome| tx.send(outcome).unwrap()));
@@ -5803,8 +4914,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
 
         assert_eq!(engine.close(id), NativeDispatch::Rejected);
@@ -5838,8 +4947,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
 
         assert_eq!(
@@ -5909,8 +5016,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
 
         assert_eq!(
@@ -5961,8 +5066,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
 
         for window in 0..MAX_PENDING_LAYOUT_WINDOWS as u64 {
@@ -6029,8 +5132,6 @@ mod tests {
             tab_preview: TabPreviewSlot::default(),
             stage_motion: StageMotionHints::default(),
             user_content_dispatch: Arc::new(UserContentDispatchGate::default()),
-            #[cfg(feature = "agentic-browser")]
-            agent_context_port: agent_context_port::AgentContextPortSlot::disabled_for_test(),
         };
 
         assert_eq!(engine.reload(id), NativeDispatch::Scheduled);
@@ -6074,12 +5175,4 @@ mod tests {
         assert!(gate.retire_all_profiles);
         assert_eq!(gate.erasure_attempts.len(), capacity);
     }
-}
-
-/// Enables only fixed, content-free media counters in a public development probe.
-/// Active account qualification always disables them, irrespective of environment.
-#[cfg(all(target_os = "macos", feature = "native-agentic-semantic-probe"))]
-#[doc(hidden)]
-pub fn configure_macos_public_media_diagnostic(public: bool, account_active: bool) {
-    platform::macos::configure_media_diagnostic(public, account_active);
 }

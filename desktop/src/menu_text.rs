@@ -49,7 +49,7 @@ fn translated(tag: &str) -> Option<&'static str> {
 pub(crate) fn set_language(preference: Option<&str>) -> bool {
     let wanted = match preference {
         Some(tag) if tag != "system" => translated(tag),
-        _ => zephium_voice::preferred_languages()
+        _ => crate::preferred_languages::preferred_languages()
             .iter()
             .find_map(|tag| translated(tag)),
     }

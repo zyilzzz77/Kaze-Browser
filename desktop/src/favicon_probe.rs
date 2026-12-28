@@ -62,7 +62,7 @@ enum ProbePolicy {
 impl ProbePolicy {
     fn admits(self, url: &Url) -> bool {
         match self {
-            Self::Product => zephium_agentic::public_asset::public_https(url),
+            Self::Product => zephium_public_fetch::guard::public_https(url),
             #[cfg(test)]
             Self::Local => matches!(url.scheme(), "http" | "https"),
         }
@@ -74,7 +74,7 @@ fn client(policy: ProbePolicy) -> Option<Client> {
     let builder = match policy {
         ProbePolicy::Product => builder
             .https_only(true)
-            .dns_resolver(zephium_agentic::public_asset::public_resolver()),
+            .dns_resolver(zephium_public_fetch::guard::public_resolver()),
         #[cfg(test)]
         ProbePolicy::Local => builder,
     };
@@ -99,10 +99,7 @@ fn client(policy: ProbePolicy) -> Option<Client> {
 /// Attaches the prober to the shell. Each request answers exactly once.
 /// `_routes` is the route every anonymous reader shares; the prober does not
 /// consult it yet.
-pub(crate) fn install(
-    shell: &zephium_app::Handle,
-    _routes: zephium_agentic::public_asset::RouteSource,
-) {
+pub(crate) fn install(shell: &zephium_app::Handle, _routes: zephium_public_fetch::RouteSource) {
     let Some(client) = client(ProbePolicy::Product) else {
         crate::write_diagnostic(format_args!("favicon: probe client did not build"));
         return;
@@ -122,7 +119,7 @@ pub(crate) fn install(
                         _ = cancelled.changed() => (None, 0, ProbeOutcome::Refused),
                         result = probe(&client, ProbePolicy::Product, &origin) => result,
                     };
-                    crate::work_provider::record_diagnostic(format_args!(
+                    crate::write_diagnostic(format_args!(
                         "favicon: phase=probe bytes={bytes} outcome={outcome:?}"
                     ));
                     answer(&reply, profile, origin, rgba).await;
@@ -137,7 +134,7 @@ pub(crate) fn install(
                             result = fetch_page_icon(&client, ProbePolicy::Product, source) => result,
                         }
                     };
-                    crate::work_provider::record_diagnostic(format_args!(
+                    crate::write_diagnostic(format_args!(
                         "favicon: phase=page bytes={} found={} failed={}",
                         fetched.bytes,
                         fetched.rgba.is_some(),

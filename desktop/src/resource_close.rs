@@ -308,11 +308,6 @@ pub(super) fn confirm_update_relaunch(
                 return;
             }
         };
-        #[cfg(feature = "work-product")]
-        let work = app
-            .try_state::<super::work_product::WorkProductState>()
-            .is_some_and(|owner| owner.operations.running());
-        #[cfg(not(feature = "work-product"))]
         let work = false;
         confirm_update_activity(
             downloads,

@@ -13,41 +13,26 @@ use std::rc::Rc;
 /// The process-wide hard ceiling for native webview-like resources: the sum
 /// of every class budget, so no feature can silently consume tab or teardown
 /// capacity.
-#[cfg(feature = "agentic-browser")]
-pub(super) const MAX_NATIVE_VIEW_RESOURCES: usize =
-    83 + if cfg!(target_os = "windows") { 9 } else { 0 };
-#[cfg(not(feature = "agentic-browser"))]
 pub(super) const MAX_NATIVE_VIEW_RESOURCES: usize =
     75 + if cfg!(target_os = "windows") { 9 } else { 0 };
 pub(super) const MAX_NATIVE_TEARDOWN_DEBTS: usize = 8;
-#[cfg(feature = "agentic-browser")]
-pub(super) const MAX_AGENT_CONTEXT_RESOURCES: usize = 8;
-#[cfg(feature = "agentic-browser")]
-const _: () = assert!(MAX_AGENT_CONTEXT_RESOURCES == zephium_agentic::MAX_LIVE_CONTEXTS);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NativeResourceClass {
     Tab,
     WarmSpare,
     TeardownDebt,
-    #[cfg(feature = "agentic-browser")]
-    AgentContext,
     #[cfg(target_os = "windows")]
     Extension,
     TransientConstruction,
 }
 
 impl NativeResourceClass {
-    #[cfg(feature = "agentic-browser")]
-    const COUNT: usize = 5 + cfg!(target_os = "windows") as usize;
-    #[cfg(not(feature = "agentic-browser"))]
     const COUNT: usize = 4 + cfg!(target_os = "windows") as usize;
     const ALL: [Self; Self::COUNT] = [
         Self::Tab,
         Self::WarmSpare,
         Self::TeardownDebt,
-        #[cfg(feature = "agentic-browser")]
-        Self::AgentContext,
         #[cfg(target_os = "windows")]
         Self::Extension,
         Self::TransientConstruction,
@@ -58,8 +43,6 @@ impl NativeResourceClass {
             Self::Tab => 0,
             Self::WarmSpare => 1,
             Self::TeardownDebt => 2,
-            #[cfg(feature = "agentic-browser")]
-            Self::AgentContext => 3,
             #[cfg(target_os = "windows")]
             Self::Extension => Self::COUNT - 2,
             Self::TransientConstruction => Self::COUNT - 1,
@@ -73,8 +56,6 @@ impl NativeResourceClass {
             Self::Tab => 64,
             Self::WarmSpare => 1,
             Self::TeardownDebt => MAX_NATIVE_TEARDOWN_DEBTS,
-            #[cfg(feature = "agentic-browser")]
-            Self::AgentContext => MAX_AGENT_CONTEXT_RESOURCES,
             // Eight observer pages and one foreground popup. This pool never
             // borrows tab, Work, warm-spare, or cleanup-debt capacity.
             #[cfg(target_os = "windows")]
@@ -203,13 +184,7 @@ impl NativeResourceLedger {
         self.is_healthy() && self.is_empty()
     }
 
-    #[cfg(any(
-        test,
-        all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        )
-    ))]
+    #[cfg(test)]
     pub(super) fn count_for_audit(&self, class: NativeResourceClass) -> Option<usize> {
         match self.shared.state.try_borrow() {
             Ok(state) => Some(state.counts[class.index()]),
@@ -321,11 +296,6 @@ mod tests {
         assert_eq!(NativeResourceClass::Tab.limit(), 64);
         assert_eq!(NativeResourceClass::WarmSpare.limit(), 1);
         assert_eq!(NativeResourceClass::TeardownDebt.limit(), 8);
-        #[cfg(feature = "agentic-browser")]
-        assert_eq!(
-            NativeResourceClass::AgentContext.limit(),
-            MAX_AGENT_CONTEXT_RESOURCES
-        );
         assert_eq!(NativeResourceClass::TransientConstruction.limit(), 2);
         assert_eq!(
             NativeResourceClass::ALL

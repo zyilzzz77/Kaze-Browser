@@ -1,48 +1,11 @@
-#[cfg(feature = "agentic-browser")]
-mod agent_context;
-#[cfg(feature = "agentic-browser")]
-mod agent_history;
-#[cfg(feature = "agentic-browser-qa")]
-pub(crate) mod agentic_liveness_probe;
-#[cfg(feature = "agentic-browser-qa")]
-pub(crate) mod profile_seed_probe;
-#[cfg(feature = "blocker-bench")]
-pub mod qa_capture;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use agent_history::AgentHistoryBackTicket;
-#[cfg(all(
-    feature = "native-agentic-semantic-probe",
-    feature = "agentic-browser-qa"
-))]
-pub(crate) mod agentic_decision_probe;
-#[cfg(feature = "native-agentic-foreground-probe")]
-pub(crate) mod agentic_foreground_driver;
-#[cfg(feature = "native-agentic-foreground-probe")]
-mod agentic_foreground_probe;
-#[cfg(feature = "native-agentic-input-probe")]
-mod agentic_input_probe;
-#[cfg(feature = "native-agentic-work-resource-probe")]
-pub(crate) mod agentic_resource_composition_probe;
-#[cfg(feature = "native-agentic-work-resource-probe")]
-pub(crate) mod agentic_resource_driver;
-#[cfg(feature = "native-agentic-semantic-probe")]
-mod agentic_semantic_probe;
-#[cfg(feature = "native-agentic-foreground-probe")]
-pub(crate) use agentic_foreground_probe::ForegroundRenderingLease;
 mod apps;
-mod automatic_pip;
-#[cfg(feature = "agentic-browser")]
-pub(crate) mod browse_reader;
-pub(crate) mod browsing_data;
-#[cfg(feature = "agentic-browser")]
-pub(crate) mod page_glow;
-#[cfg(feature = "page-reader-probe")]
-mod page_reader_probe;
-#[cfg(feature = "page-reader-probe")]
-pub(crate) use page_reader_probe::run as run_page_reader_probe;
 pub(crate) mod audio;
+mod automatic_pip;
+pub(crate) mod browsing_data;
 pub(crate) mod capture;
 pub(crate) mod fullscreen;
+#[cfg(feature = "blocker-bench")]
+pub mod qa_capture;
 pub(crate) use automatic_pip::{after_document_fullscreen, automatic_pip};
 pub(crate) use fullscreen::{exit as exit_fullscreen, state as fullscreen_state};
 pub(crate) mod autofill;
@@ -60,26 +23,6 @@ mod paint;
 pub(crate) use paint::{PageSnapshot, PaintCover};
 mod session_state;
 pub(crate) use session_state::{SessionCaptureRefusal, SessionState};
-#[cfg(feature = "agentic-browser")]
-mod semantic_action;
-#[cfg(feature = "agentic-browser")]
-mod semantic_runtime;
-#[cfg(feature = "agentic-browser")]
-mod semantic_screenshot;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use semantic_screenshot::capture_work_frame;
-#[cfg(any(feature = "agentic-browser", feature = "native-agentic-input-probe"))]
-mod passive_page;
-#[cfg(feature = "agentic-browser")]
-mod work_human_presentation;
-#[cfg(feature = "agentic-browser")]
-mod work_observation_presentation;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use work_human_presentation::WorkHumanPresentation;
-#[cfg(feature = "native-agentic-work-resource-probe")]
-pub(crate) use work_observation_presentation::retained_page_hidden;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use work_observation_presentation::{PresentationState, WorkObservationPresentation};
 mod pointer_cover;
 mod stage;
 pub(crate) mod store_button;
@@ -88,8 +31,6 @@ mod webext_action_icon;
 pub(crate) use find::{find, FindReport, FindSession};
 pub(crate) use webext_action_icon::rasterize_action_icon;
 
-#[cfg(feature = "agentic-browser")]
-pub(crate) use content_filter::install_on_view as install_content_policy_on_view;
 pub(crate) use content_filter::{
     compile as compile_content_policy, content_policy_digest, enumerate_content_policy_cache,
     install_scoped_on_view as install_scoped_content_policy_on_view,
@@ -105,54 +46,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use std::{cell::Cell, rc::Rc};
-
-#[cfg(feature = "agentic-browser")]
-pub(crate) use agent_context::{
-    build_owned_agent_view, build_owned_work_view, clear_work_data_store, work_data_store,
-    AgentNavigationCommit, AgentNavigationTerminal, AgentOwnedView, AgentOwnedViewCallbacks,
-    AgentOwnedViewConstructionError,
-};
-#[cfg(feature = "native-agentic-input-probe")]
-pub(crate) use agentic_input_probe::run as run_agentic_input_matrix;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run as run_agentic_semantic_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_history_runtime as run_agentic_history_runtime_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_model_click as run_agentic_semantic_model_click_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_model_public_fill as run_agentic_semantic_model_public_fill_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_model_two_action as run_agentic_semantic_model_two_action_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_model_workflow as run_agentic_semantic_model_workflow_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_rendering as run_agentic_rendering_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_rendering_opportunity as run_agentic_rendering_opportunity_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_rendering_presented as run_agentic_rendering_presented_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_work_actor as run_agentic_work_actor_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_work_application as run_agentic_work_application_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_work_application_with_events as run_work_application_with_events_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub use agentic_semantic_probe::MacosAgenticHistoryRuntimeProbeReport;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub use agentic_semantic_probe::MacosAgenticRenderingProbeReport;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub use agentic_semantic_probe::{
-    MacosAgenticPresentedRenderingFailure, MacosAgenticPresentedRenderingReport,
-};
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub use agentic_semantic_probe::{MacosAgenticRenderingOpportunityReport, RenderingOpportunity};
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub use agentic_semantic_probe::{
-    MacosAgenticSemanticModelActionTerminal, MacosAgenticSemanticModelClickTerminal,
-    MacosAgenticSemanticProbeAuthority, MacosAgenticSemanticTwoActionScenario,
-};
 
 use dispatch2::DispatchObject as _;
 
@@ -336,25 +229,6 @@ fn bounded_absolute_url(
     (value.len() <= PAGE_URL_UTF8_LIMIT)
         .then_some(value)
         .ok_or(CurrentUrlUnavailable::Utf8Limit)
-}
-
-#[cfg(feature = "native-agentic-work-resource-probe")]
-pub(crate) fn current_document_evidence(
-    view: &wry::WebView,
-    gate: &super::work_document_navigation::WorkDocumentNavigation,
-    expected: &zephium_agentic::ContextNavigationTarget,
-) -> (
-    bool,
-    super::work_document_navigation::CurrentDocumentEvidence,
-) {
-    use super::work_document_navigation::CurrentDocumentEvidence as E;
-    match bounded_current_url(view) {
-        Ok(current) => (gate.ready(Some(&current)), E::compare(expected, &current)),
-        Err(CurrentUrlUnavailable::MissingNativeUrl) => (false, E::MissingNativeUrl),
-        Err(CurrentUrlUnavailable::MissingAbsoluteString) => (false, E::MissingAbsoluteString),
-        Err(CurrentUrlUnavailable::Utf16Limit) => (false, E::Utf16Limit),
-        Err(CurrentUrlUnavailable::Utf8Limit) => (false, E::Utf8Limit),
-    }
 }
 
 pub fn enforce_navigation_pending(view: &wry::WebView) -> bool {
@@ -840,15 +714,6 @@ mod tests {
         assert_eq!(remaining.load(Ordering::Acquire), 0);
         assert!(failed.load(Ordering::Acquire));
     }
-}
-
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) fn media_diagnostics_enabled() -> bool {
-    semantic_runtime::media_diagnostics_enabled()
-}
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) fn configure_media_diagnostic(public: bool, account: bool) {
-    semantic_runtime::configure_media_diagnostic(public, account);
 }
 
 pub(crate) mod tab_preview;

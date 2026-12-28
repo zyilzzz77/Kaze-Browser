@@ -36,16 +36,6 @@ pub(crate) fn preflight_session(input: &str) -> Result<PreflightedJson<'_>, &'st
     preflight_with_string_limit(input, 2 * zephium_core::navigation::MAX_URL_BYTES)
 }
 
-/// Work execution rows are independently capped at 512 KiB before this pass.
-/// Their semantic artifact text permits 32 KiB, with at most 2x JSON escaping
-/// from the canonical writer. Generic record ingress keeps its smaller bound.
-pub(crate) fn preflight_work_execution(input: &str) -> Result<PreflightedJson<'_>, &'static str> {
-    preflight_with_string_limit(
-        input,
-        2 * zephium_core::work::artifact::MAX_ARTIFACT_TEXT_BYTES,
-    )
-}
-
 fn preflight_with_string_limit(
     input: &str,
     max_string_bytes: usize,
@@ -421,16 +411,6 @@ mod tests {
             a: Box::new(pane_with_leaves(first, next)),
             b: Box::new(pane_with_leaves(leaves - first, next)),
         }
-    }
-
-    #[test]
-    fn work_text_ingress_does_not_expand_generic_record_string_admission() {
-        let text = "\t".repeat(zephium_core::work::artifact::MAX_ARTIFACT_TEXT_BYTES);
-        let body = serde_json::to_string(&text).unwrap();
-        assert!(preflight_work_execution(&body).is_ok());
-        assert!(preflight(&body).is_err());
-        let oversized = serde_json::to_string(&(text + "\t")).unwrap();
-        assert!(preflight_work_execution(&oversized).is_err());
     }
 
     #[test]

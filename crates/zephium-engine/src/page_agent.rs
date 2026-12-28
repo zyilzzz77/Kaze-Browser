@@ -951,11 +951,9 @@ impl KeyPress {
 // ---- Pictures ----
 
 /// The longest side of a picture an agent is given.
-#[cfg(feature = "agentic-browser")]
 const MAX_IMAGE_SIDE: u32 = 1_568;
 /// Its most bytes: past this it is packed harder.
 const MAX_IMAGE_BYTES: usize = 1_500_000;
-#[cfg(feature = "agentic-browser")]
 const MAX_IMAGE_PIXELS: u64 = 16_384 * 1_024;
 
 /// A part of what is on screen, each edge as a share of the whole width or
@@ -986,7 +984,6 @@ impl Part {
 
     /// Its corner and size in a picture of `width` by `height`: at least one
     /// pixel, and never past the edge.
-    #[cfg(feature = "agentic-browser")]
     fn pixels(self, width: u32, height: u32) -> (u32, u32, u32, u32) {
         let along = |from: f64, to: f64, whole: u32| {
             let at = |share: f64| (share * f64::from(whole)).round() as u32;
@@ -1003,12 +1000,10 @@ impl Part {
 /// use.
 pub(crate) fn picture(png: Vec<u8>, part: Option<Part>) -> Option<PageAgentReply> {
     let (width, height) = crate::page_shot::png_size(&png)?;
-    #[cfg(feature = "agentic-browser")]
     if part.is_some() || png.len() > MAX_IMAGE_BYTES || width.max(height) > MAX_IMAGE_SIDE {
         return redrawn(&png, (width, height), part);
     }
-    // Without the codec only a whole picture that fits as it is can be given.
-    (part.is_none() && png.len() <= MAX_IMAGE_BYTES).then_some(PageAgentReply::Image {
+    Some(PageAgentReply::Image {
         mime: "image/png",
         bytes: png,
         width,
@@ -1016,7 +1011,6 @@ pub(crate) fn picture(png: Vec<u8>, part: Option<Part>) -> Option<PageAgentReply
     })
 }
 
-#[cfg(feature = "agentic-browser")]
 fn redrawn(png: &[u8], size: (u32, u32), part: Option<Part>) -> Option<PageAgentReply> {
     use image::codecs::jpeg::JpegEncoder;
     use std::io::Cursor;

@@ -583,29 +583,7 @@ impl Glow {
         animation
     }
 
-    #[cfg(feature = "page-reader-probe")]
-    fn travels(&self) -> bool {
-        // SAFETY: a main-thread lookup by a fixed key; only its presence is
-        // tested.
-        self.root.superlayer().is_some()
-            && unsafe { self.strips[0].animationForKey(ns_string!(TRAVEL)) }.is_some()
-            && self.colours.speed() != 0.0
-    }
 
-    #[cfg(feature = "page-reader-probe")]
-    fn facts(&self) -> GlowFacts {
-        let bounds = self.root.bounds();
-        let laid = self.laid.get();
-        GlowFacts {
-            attached: self.root.superlayer().is_some(),
-            opacity: self.root.opacity(),
-            travelling: self.travels(),
-            fitted: laid.is_some_and(|laid| {
-                laid.width == bounds.size.width && laid.height == bounds.size.height
-            }),
-            bounds,
-        }
-    }
 }
 
 impl Drop for Glow {
@@ -627,20 +605,7 @@ impl Drop for Glow {
 }
 
 /// What a probe can see of a tab's glow.
-#[cfg(feature = "page-reader-probe")]
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GlowFacts {
-    pub(crate) attached: bool,
-    pub(crate) opacity: f32,
-    pub(crate) travelling: bool,
-    pub(crate) fitted: bool,
-    pub(crate) bounds: CGRect,
-}
 
-#[cfg(feature = "page-reader-probe")]
-pub(crate) fn facts(tab: ItemId) -> Option<GlowFacts> {
-    GLOWS.with(|glows| glows.borrow().get(&tab).map(Glow::facts))
-}
 
 /// A strip's window onto two trips of the wheel, sliding back by one trip:
 /// the colours move along the band.

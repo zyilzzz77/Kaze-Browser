@@ -5,23 +5,6 @@
 // The native-input feasibility harness remains independently feature-gated and
 // optimized-build-refused. The production agent owner below contains no probe
 // route and is reachable only through the dormant `agentic-browser` port.
-#[cfg(feature = "agentic-browser")]
-mod agent_context;
-#[cfg(feature = "agentic-browser")]
-mod agent_history;
-#[cfg(feature = "agentic-browser")]
-pub(crate) mod work_seed_metadata;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use agent_history::AgentHistoryBackTicket;
-#[cfg(feature = "native-agentic-input-probe")]
-mod agentic_input_probe;
-#[cfg(any(
-    feature = "native-agentic-input-probe",
-    feature = "native-agentic-semantic-probe"
-))]
-mod agentic_probe_resources;
-#[cfg(feature = "native-agentic-semantic-probe")]
-mod agentic_semantic_probe;
 pub(crate) mod browsing_data;
 #[cfg(any(test, feature = "windows-cdp-spike"))]
 #[allow(dead_code)]
@@ -57,28 +40,9 @@ pub(crate) use automatic_pip::automatic_pip;
 mod fullscreen_transition;
 pub(crate) use fullscreen::{exit_fullscreen, fullscreen_state};
 pub use fullscreen::{install_fullscreen_observer, FullscreenObserver};
-#[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-mod cookie_storage_diagnostic;
-#[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-pub(crate) use cookie_storage_diagnostic::shutdown_admission as diagnose_shutdown_admission;
-#[cfg(feature = "agentic-browser")]
-pub(crate) mod browse_reader;
-#[cfg(feature = "agentic-browser")]
-// The host is the sole transaction owner. Physical Windows qualification is
-// still required before claiming runtime behavior beyond cross-compilation.
-mod cookie_transfer;
 pub(crate) mod extension_navigation;
 pub(crate) mod extensions;
-#[cfg(feature = "agentic-browser")]
-pub(crate) mod page_glow;
 mod page_layer;
-#[cfg(feature = "agentic-browser")]
-mod semantic_action;
-#[cfg(feature = "agentic-browser")]
-// Compiled and lifecycle-bound while invocation remains closed until the
-// physical Windows isolated-world qualifier promotes the support claim.
-#[allow(dead_code)]
-mod semantic_runtime;
 mod sidebar_card;
 pub(crate) mod tab_fade;
 // The bounded native capture adapter is compiled now, but the Windows host
@@ -94,10 +58,8 @@ pub(crate) use page_still::standing as page_still_standing;
 pub(crate) use page_still::PageStill;
 mod refused_frames;
 pub(crate) use page_memory::{main_frame_id, sample_renderers};
-#[cfg(feature = "agentic-browser")]
-#[allow(dead_code)]
-mod semantic_screenshot;
 mod stage;
+pub(crate) use native_paths::{webview2_download_path, webview2_user_data_path};
 #[cfg(test)]
 pub(crate) use stage::scale_of as stage_scale;
 pub use stage::{
@@ -105,28 +67,11 @@ pub use stage::{
     set_window_caption_offset, IndicatorCut,
 };
 pub(crate) use stage::{effective_scale, scale_of};
-#[cfg(feature = "agentic-browser")]
-mod work_rendering;
-pub(crate) use native_paths::{webview2_download_path, webview2_user_data_path};
-#[cfg(feature = "agentic-browser")]
-pub use work_rendering::{install_work_rendering_backing, remove_work_rendering_backing};
-#[cfg(feature = "agentic-browser")]
-mod work_network;
-#[cfg(feature = "agentic-browser")]
-mod work_presentation;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use semantic_screenshot::capture_work_frame;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use work_presentation::{
-    PresentationState, WorkHumanPresentation, WorkObservationPresentation,
-};
 mod callback_turn;
 mod frame_clock;
 mod timeout;
 
 pub(crate) use callback_turn::{in_completion, next_turn, CompletionScope};
-#[cfg(feature = "agentic-browser")]
-pub(crate) use content_filter::install_on_view as install_content_policy_on_view;
 pub(crate) use content_filter::{
     install_scoped_on_view as install_scoped_content_policy_on_view,
     prepare as prepare_content_policy, same_policy as same_content_policy,
@@ -134,33 +79,7 @@ pub(crate) use content_filter::{
 };
 pub(crate) use paint::PaintCover;
 pub use stage::Stage;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use timeout::schedule_content_policy_timeout;
 pub(crate) use timeout::{schedule_browser_timeout, ContentPolicyTimeout};
-
-#[cfg(feature = "agentic-browser")]
-pub(crate) use crate::platform::agent_cookie_preflight::map_cookie_transfer_deadline;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use agent_context::{
-    build_owned_agent_view, build_owned_work_view, AgentNavigationCommit, AgentNavigationTerminal,
-    AgentOwnedProfile, AgentOwnedView, AgentOwnedViewCallbacks, AgentOwnedViewConstructionError,
-    WorkStoreSeed,
-};
-#[cfg(feature = "native-agentic-input-probe")]
-pub(crate) use agentic_input_probe::run as run_agentic_input_matrix;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run as run_agentic_semantic_probe;
-#[cfg(all(debug_assertions, feature = "native-agentic-semantic-probe"))]
-pub(crate) use agentic_semantic_probe::run_cookie_persistence_control;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_semantic_action_guard_probe;
-#[cfg(feature = "native-agentic-semantic-probe")]
-pub(crate) use agentic_semantic_probe::run_work_application_probe;
-#[cfg(feature = "agentic-browser")]
-pub(crate) use cookie_transfer::{
-    selected_profile_cookie_manager, WindowsAgentCookieCleanup, WindowsAgentCookieTerminal,
-    WindowsAgentCookieTransfer,
-};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -2109,13 +2028,6 @@ pub(crate) fn wait_for_browser_process_shutdown(
     let deadline = std::time::Instant::now() + timeout;
     for obligation in &obligations {
         let state = obligation.exit_proof.wait_until(deadline);
-        #[cfg(feature = "native-agentic-work-lifetime-diagnostic")]
-        cookie_storage_diagnostic::shutdown_wait(
-            obligation.process.id(),
-            state == BrowserProcessExitProofState::Exited,
-            state == BrowserProcessExitProofState::Invalid,
-            obligation.process.has_exited(),
-        );
         if state != BrowserProcessExitProofState::Exited {
             return (false, false);
         }
@@ -2899,10 +2811,7 @@ mod frame_judge_tests {
     }
 }
 
-#[cfg(feature = "agentic-browser")]
-pub(crate) mod tab_preview;
 /// Without the image codec there is nothing to make a preview with.
-#[cfg(not(feature = "agentic-browser"))]
 pub(crate) mod tab_preview {
     pub(crate) fn capture(_view: &wry::WebView, done: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) {
         done(None);

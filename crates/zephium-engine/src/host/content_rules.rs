@@ -1194,85 +1194,6 @@ impl EngineHost {
                 return;
             }
         };
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        let agent_registrations = {
-            let mut context_ids: Vec<_> = self
-                .agent_contexts
-                .iter()
-                .filter_map(|(id, context)| (context.profile() == profile).then_some(*id))
-                .collect();
-            context_ids.sort();
-            let mut agent_registrations = Vec::with_capacity(context_ids.len());
-            let mut agent_failure = None;
-            for id in context_ids {
-                let Some(context) = self.agent_contexts.get(&id) else {
-                    agent_failure = Some(ContentRuleApplyFailure::NativeInstallation);
-                    break;
-                };
-                #[cfg(target_os = "windows")]
-                if !context.permits_content_policy_install() {
-                    agent_failure = Some(ContentRuleApplyFailure::NativeInstallation);
-                    break;
-                }
-                match crate::platform::imp::install_content_policy_on_view(context.view(), &native)
-                {
-                    Ok(registration) => agent_registrations.push((id, registration)),
-                    Err(failure) => {
-                        agent_failure = Some(failure);
-                        break;
-                    }
-                }
-            }
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if agent_failure.is_none() {
-                let mut resource_ids: Vec<_> = self
-                    .work_resources
-                    .iter()
-                    .filter_map(|(id, resource)| (resource.profile() == profile).then_some(*id))
-                    .collect();
-                resource_ids.sort();
-                for id in resource_ids {
-                    let Some(view) = self
-                        .work_resources
-                        .get(&id)
-                        .and_then(|resource| resource.view())
-                    else {
-                        agent_failure = Some(ContentRuleApplyFailure::NativeInstallation);
-                        break;
-                    };
-                    match crate::platform::imp::install_content_policy_on_view(view, &native) {
-                        Ok(registration) => agent_registrations.push((id, registration)),
-                        Err(failure) => {
-                            agent_failure = Some(failure);
-                            break;
-                        }
-                    }
-                }
-            }
-            if let Some(failure) = agent_failure {
-                let agent_clean = self.rollback_agent_content_policy_cohort(agent_registrations);
-                let ordinary_clean =
-                    self.rollback_content_policy_cohort(registrations, spare_registration);
-                if !agent_clean || !ordinary_clean {
-                    return;
-                }
-                if failure == ContentRuleApplyFailure::NativeCleanup {
-                    self.fail_content_policy_retirement();
-                    return;
-                }
-                self.emit_content_policy_settlement(
-                    profile,
-                    generation,
-                    failed_settlement(applied, failure),
-                );
-                self.start_queued_content_policy(profile);
-                return;
-            }
-            agent_registrations
-        };
 
         // Construct the complete replacement cohort before swapping any
         // registration. A fallible view therefore leaves every prior exact
@@ -1294,37 +1215,6 @@ impl EngineHost {
         if let (Some(spare), Some(registration)) = (&mut self.spare, spare_registration) {
             let Some(replaced) = spare.view.content_policy_registration.replace(registration)
             else {
-                self.fail_content_policy_retirement();
-                return;
-            };
-            if replaced.retire().is_err() {
-                self.fail_content_policy_retirement();
-                return;
-            }
-        }
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        for (id, registration) in agent_registrations {
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if let Some(resource) = self.work_resources.get_mut(&id) {
-                let Some(replaced) = resource.replace_content_policy_registration(registration)
-                else {
-                    self.fail_content_policy_retirement();
-                    return;
-                };
-                if replaced.retire().is_err() {
-                    self.fail_content_policy_retirement();
-                    return;
-                }
-                continue;
-            }
-            let replaced = self
-                .agent_contexts
-                .get_mut(&id)
-                .and_then(|context| context.replace_content_policy_registration(registration));
-            let Some(replaced) = replaced else {
                 self.fail_content_policy_retirement();
                 return;
             };
@@ -1411,28 +1301,6 @@ impl EngineHost {
                 live.republish();
             }
         }
-        if !clean {
-            self.fail_content_policy_retirement();
-        }
-        clean
-    }
-
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    fn rollback_agent_content_policy_cohort(
-        &mut self,
-        registrations: Vec<(
-            zephium_agentic::ContextId,
-            crate::platform::imp::ContentPolicyRegistration,
-        )>,
-    ) -> bool {
-        let clean = registrations
-            .into_iter()
-            .fold(true, |clean, (_, registration)| {
-                registration.retire().is_ok() && clean
-            });
         if !clean {
             self.fail_content_policy_retirement();
         }

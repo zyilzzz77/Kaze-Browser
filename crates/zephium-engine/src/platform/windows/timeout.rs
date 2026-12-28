@@ -16,9 +16,6 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, USER_TIMER_MINIMUM};
 
-#[cfg(feature = "agentic-browser")]
-const MAX_AGENT_UI_TIMERS: usize = zephium_agentic::MAX_PENDING_NATIVE_CONTEXT_TASKS;
-#[cfg(not(feature = "agentic-browser"))]
 const MAX_AGENT_UI_TIMERS: usize = 16;
 const MAX_BROWSER_UI_TIMERS: usize = 128;
 const MAX_UI_TIMERS: usize = MAX_AGENT_UI_TIMERS + MAX_BROWSER_UI_TIMERS;
@@ -134,14 +131,6 @@ unsafe extern "system" fn timer_proc(_: HWND, _: u32, timer: usize, _: u32) {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback));
         }
     }
-}
-
-#[cfg(feature = "agentic-browser")]
-pub(crate) fn schedule_content_policy_timeout(
-    duration: Duration,
-    callback: impl FnOnce() + 'static,
-) -> Option<ContentPolicyTimeout> {
-    schedule_timeout(duration, callback, 0..MAX_AGENT_UI_TIMERS)
 }
 
 pub(crate) fn schedule_browser_timeout(

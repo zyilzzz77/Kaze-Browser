@@ -212,17 +212,6 @@ enum HostTaskPriority {
     Observation,
     Lifecycle,
     Close,
-    #[cfg(feature = "agentic-browser")]
-    // Exact agent-context lifecycle and audit tasks own an independent fixed
-    // band and are never coalesced or replaced.
-    AgentContext,
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    // A commit/timeout winner or one renderer-loss callback rejoins an owned
-    // context. Neither can compete with new request ingress for capacity.
-    AgentContextTerminal,
     ProfileErasure,
     Shutdown,
 }
@@ -294,33 +283,6 @@ const PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY: usize =
     zephium_core::session::MAX_SESSION_PROFILES + zephium_core::session::MAX_SESSION_SPACES;
 const NON_PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY: usize =
     NON_SHUTDOWN_PENDING_HOST_TASK_CAPACITY - PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY;
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-const AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY: usize =
-    2 * zephium_agentic::MAX_LIVE_CONTEXTS;
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-const NON_AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY: usize =
-    NON_PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY
-        - AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY;
-#[cfg(all(
-    feature = "agentic-browser",
-    not(any(target_os = "macos", target_os = "windows"))
-))]
-const NON_AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY: usize =
-    NON_PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY;
-#[cfg(feature = "agentic-browser")]
-const AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY: usize =
-    zephium_agentic::MAX_PENDING_NATIVE_CONTEXT_TASKS;
-#[cfg(feature = "agentic-browser")]
-const NON_AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY: usize =
-    NON_AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY
-        - AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY;
-#[cfg(not(feature = "agentic-browser"))]
 const NON_AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY: usize =
     NON_PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY;
 // One globally coalesced commit gate per native view remains admissible even
@@ -432,17 +394,6 @@ pub(crate) fn install(
             #[cfg(target_os = "windows")]
             private_runtime,
             views: HashMap::new(),
-            #[cfg(all(
-                feature = "agentic-browser",
-                any(target_os = "macos", target_os = "windows")
-            ))]
-            agent_contexts: HashMap::new(),
-            #[cfg(all(feature = "agentic-browser", any(target_os = "macos", target_os = "windows")))]
-            work_resources: HashMap::new(),
-            #[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-            agent_cookie_transfers: HashMap::new(),
-            #[cfg(all(feature = "agentic-browser", target_os = "windows"))]
-            agent_cookie_quarantined_profiles: HashSet::new(),
             native_resources: NativeResourceLedger::default(),
             extension_browser_surfaces: HashMap::new(),
             #[cfg(target_os = "macos")]
@@ -531,12 +482,6 @@ pub(crate) fn install(
             shutdown_completion: None,
             #[cfg(target_os = "macos")]
             macos_ephemeral_data_stores: HashMap::new(),
-            #[cfg(all(target_os = "macos", feature = "agentic-browser"))]
-            anonymous_work_stores: HashMap::new(),
-            #[cfg(all(target_os = "macos", feature = "agentic-browser"))]
-            work_data_stores: HashMap::new(),
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            work_site_loads: HashMap::new(),
             #[cfg(target_os = "macos")]
             webext: Default::default(),
             #[cfg(target_os = "macos")]
@@ -579,12 +524,6 @@ pub(crate) fn install(
             browser_version_observers: HashMap::new(),
             #[cfg(target_os = "windows")]
             environments: HashMap::new(),
-            #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-            anonymous_work_environments: HashMap::new(),
-            #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-            work_site_stores: HashMap::new(),
-            #[cfg(all(target_os = "windows", feature = "agentic-browser"))]
-            work_profile_cookie_sources: HashMap::new(),
             #[cfg(target_os = "windows")]
             browser_processes: HashMap::new(),
             #[cfg(target_os = "windows")]
@@ -808,55 +747,6 @@ where
     F: FnOnce(&mut EngineHost) + 'static,
 {
     with_priority(HostTaskPriority::ProfileErasure, None, f)
-}
-
-/// Admit one exact production agent-context lifecycle or resource-audit task.
-///
-/// Its fixed noncoalescing band is independently capped by the public native
-/// port ceiling. Profile erasure and shutdown retain higher-priority space.
-#[cfg(feature = "agentic-browser")]
-pub(crate) fn try_with_agent_context<F>(f: F) -> bool
-where
-    F: FnOnce(&mut EngineHost) + 'static,
-{
-    with_priority(HostTaskPriority::AgentContext, None, f)
-}
-
-/// Admit one exact terminal for an already-owned agent-context operation.
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-pub(crate) fn try_with_agent_context_terminal<F>(f: F) -> bool
-where
-    F: FnOnce(&mut EngineHost) + 'static,
-{
-    with_priority(HostTaskPriority::AgentContextTerminal, None, f)
-}
-
-/// Exact queued terminal depth used only by the privacy-preserving resource
-/// audit while the host is already running on its owner thread.
-#[cfg(all(
-    feature = "agentic-browser",
-    any(target_os = "macos", target_os = "windows")
-))]
-pub(crate) fn agent_context_terminal_depth_for_audit() -> Option<usize> {
-    PENDING.with(|pending| {
-        pending.try_borrow().ok().map(|pending| {
-            pending
-                .iter()
-                .filter(|task| task.priority == HostTaskPriority::AgentContextTerminal)
-                .count()
-        })
-    })
-}
-
-#[cfg(all(
-    feature = "agentic-browser",
-    not(any(target_os = "macos", target_os = "windows"))
-))]
-pub(crate) const fn agent_context_terminal_depth_for_audit() -> Option<usize> {
-    Some(0)
 }
 
 /// Admit a Shell settlement or watchdog for an already-retained native
@@ -1621,46 +1511,6 @@ fn enqueue_pending(pending: &mut VecDeque<QueuedHostTask>, queued: QueuedHostTas
         // when exercised directly as well.
         return false;
     }
-    #[cfg(feature = "agentic-browser")]
-    if queued.priority == HostTaskPriority::AgentContext
-        && pending
-            .iter()
-            .filter(|task| task.priority == HostTaskPriority::AgentContext)
-            .count()
-            >= AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY
-    {
-        return false;
-    }
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    if queued.priority == HostTaskPriority::AgentContextTerminal
-        && pending
-            .iter()
-            .filter(|task| task.priority == HostTaskPriority::AgentContextTerminal)
-            .count()
-            >= AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY
-    {
-        return false;
-    }
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    if matches!(
-        queued.priority,
-        HostTaskPriority::AgentContext | HostTaskPriority::AgentContextTerminal
-    ) {
-        return enqueue_bounded_pending(pending, queued);
-    }
-    #[cfg(all(
-        feature = "agentic-browser",
-        not(any(target_os = "macos", target_os = "windows"))
-    ))]
-    if queued.priority == HostTaskPriority::AgentContext {
-        return enqueue_bounded_pending(pending, queued);
-    }
     let Some(key) = queued.key else {
         return enqueue_bounded_pending(pending, queued);
     };
@@ -1697,13 +1547,6 @@ fn enqueue_bounded_pending(pending: &mut VecDeque<QueuedHostTask>, queued: Queue
     let capacity = match queued.priority {
         HostTaskPriority::Shutdown => PENDING_HOST_TASK_CAPACITY,
         HostTaskPriority::ProfileErasure => NON_SHUTDOWN_PENDING_HOST_TASK_CAPACITY,
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        HostTaskPriority::AgentContextTerminal => NON_PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY,
-        #[cfg(feature = "agentic-browser")]
-        HostTaskPriority::AgentContext => NON_AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY,
         _ if matches!(queued.key, Some(HostTaskKey::NavigationCommit(_))) => {
             NON_AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY
         }
@@ -1736,16 +1579,6 @@ fn enqueue_bounded_pending(pending: &mut VecDeque<QueuedHostTask>, queued: Queue
                 .iter()
                 .position(|task| task.priority < queued.priority)
         }
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        HostTaskPriority::AgentContext | HostTaskPriority::AgentContextTerminal => None,
-        #[cfg(all(
-            feature = "agentic-browser",
-            not(any(target_os = "macos", target_os = "windows"))
-        ))]
-        HostTaskPriority::AgentContext => None,
         // Its dedicated band guarantees the bounded first cohort. Past that
         // point rejecting this attempt is safer than dropping an already
         // admitted close/lifecycle obligation; the public retirement gate has
@@ -1812,23 +1645,10 @@ pub(crate) fn shutdown(done: Box<dyn FnOnce(bool) + Send>) {
                             done(clean);
                         }
                     };
-                    #[cfg(all(debug_assertions, feature = "native-agentic-work-lifetime-diagnostic"))]
-                    {
-                        use std::io::Write as _;
-                        let _ = writeln!(std::io::stderr().lock(),
-                            "windows-work-shutdown: stage=process_wait_start obligations={} provenance_valid={process_provenance_valid}; content=redacted",
-                            browser_processes.len());
-                    }
                     let (process_exit_proven, process_exit_clean) = crate::platform::imp::wait_for_browser_process_shutdown(
                             browser_processes,
                             std::time::Duration::from_secs(20),
                         );
-                    #[cfg(all(debug_assertions, feature = "native-agentic-work-lifetime-diagnostic"))]
-                    {
-                        use std::io::Write as _;
-                        let _ = writeln!(std::io::stderr().lock(),
-                            "windows-work-shutdown: stage=process_wait_complete proven={process_exit_proven}; content=redacted");
-                    }
                     if !process_provenance_valid || !process_exit_proven {
                         eprintln!(
                             "privacy: WebView2 full process-group shutdown could not be proven"
@@ -1847,12 +1667,6 @@ pub(crate) fn shutdown(done: Box<dyn FnOnce(bool) + Send>) {
                             false
                         }
                     };
-                    #[cfg(all(debug_assertions, feature = "native-agentic-work-lifetime-diagnostic"))]
-                    {
-                        use std::io::Write as _;
-                        let _ = writeln!(std::io::stderr().lock(),
-                            "windows-work-shutdown: stage=private_cleanup_complete clean={cleaned}; content=redacted");
-                    }
                     finish(cleaned && process_exit_clean);
                 });
             if let Err(error) = spawned {
@@ -2311,69 +2125,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "agentic-browser")]
-    #[test]
-    fn agent_context_band_is_fixed_noncoalescing_and_recovers_exact_capacity() {
-        let mut pending = VecDeque::new();
-        for _ in 0..AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY {
-            assert!(enqueue_pending(
-                &mut pending,
-                queued(HostTaskPriority::AgentContext)
-            ));
-        }
-        assert!(!enqueue_pending(
-            &mut pending,
-            queued(HostTaskPriority::AgentContext)
-        ));
-        assert_eq!(pending.len(), AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY);
-        assert!(pending
-            .iter()
-            .all(|task| task.priority == HostTaskPriority::AgentContext));
-
-        pending.pop_front();
-        assert!(enqueue_pending(
-            &mut pending,
-            queued(HostTaskPriority::AgentContext)
-        ));
-        assert_eq!(pending.len(), AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY);
-    }
-
-    #[cfg(all(
-        feature = "agentic-browser",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    #[test]
-    fn agent_context_terminals_have_an_independent_exact_band() {
-        assert_eq!(
-            AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY,
-            2 * zephium_agentic::MAX_LIVE_CONTEXTS
-        );
-        let mut pending = VecDeque::new();
-        for _ in 0..AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY {
-            assert!(enqueue_pending(
-                &mut pending,
-                queued(HostTaskPriority::AgentContext)
-            ));
-        }
-        for _ in 0..AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY {
-            assert!(enqueue_pending(
-                &mut pending,
-                queued(HostTaskPriority::AgentContextTerminal)
-            ));
-        }
-        assert!(!enqueue_pending(
-            &mut pending,
-            queued(HostTaskPriority::AgentContextTerminal)
-        ));
-        assert_eq!(
-            pending
-                .iter()
-                .filter(|task| task.priority == HostTaskPriority::AgentContextTerminal)
-                .count(),
-            AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY
-        );
-    }
-
     #[cfg(target_os = "macos")]
     #[test]
     fn closed_page_deadlines_are_admitted_where_ordinary_work_is_refused() {
@@ -2458,23 +2209,6 @@ mod tests {
             ));
         }
         assert_eq!(pending.len(), NON_AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY);
-        #[cfg(feature = "agentic-browser")]
-        for _ in 0..AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY {
-            assert!(enqueue_pending(
-                &mut pending,
-                queued(HostTaskPriority::AgentContext)
-            ));
-        }
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        for _ in 0..AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY {
-            assert!(enqueue_pending(
-                &mut pending,
-                queued(HostTaskPriority::AgentContextTerminal)
-            ));
-        }
         assert_eq!(
             pending.len(),
             NON_PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY
@@ -2530,23 +2264,6 @@ mod tests {
             ));
         }
         assert_eq!(pending.len(), NON_AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY);
-        #[cfg(feature = "agentic-browser")]
-        for _ in 0..AGENT_CONTEXT_PENDING_HOST_TASK_CAPACITY {
-            assert!(enqueue_pending(
-                &mut pending,
-                queued(HostTaskPriority::AgentContext)
-            ));
-        }
-        #[cfg(all(
-            feature = "agentic-browser",
-            any(target_os = "macos", target_os = "windows")
-        ))]
-        for _ in 0..AGENT_CONTEXT_TERMINAL_PENDING_HOST_TASK_CAPACITY {
-            assert!(enqueue_pending(
-                &mut pending,
-                queued(HostTaskPriority::AgentContextTerminal)
-            ));
-        }
         assert_eq!(
             pending.len(),
             NON_PROFILE_ERASURE_PENDING_HOST_TASK_CAPACITY

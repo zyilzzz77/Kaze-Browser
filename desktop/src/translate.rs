@@ -182,7 +182,10 @@ fn target_of(read: impl Fn(&str) -> Option<String>, system: &[String]) -> Option
 }
 
 fn target() -> Option<&'static Lang> {
-    target_of(app_setting, &zephium_voice::preferred_languages())
+    target_of(
+        app_setting,
+        &crate::preferred_languages::preferred_languages(),
+    )
 }
 
 /// Whether the lists of the person allow an offer.
@@ -209,7 +212,7 @@ pub(crate) fn name_menu(changed: Option<(&str, &str)>) {
         Some((name, value)) if name == key => Some(value.to_owned()),
         _ => app_setting(key),
     };
-    let Some(target) = target_of(read, &zephium_voice::preferred_languages()) else {
+    let Some(target) = target_of(read, &crate::preferred_languages::preferred_languages()) else {
         return;
     };
     let named =

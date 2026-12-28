@@ -1322,26 +1322,6 @@ fn an_engine_that_refuses_is_said_so_and_leaves_no_dead_tab() {
 }
 
 #[test]
-fn the_page_in_the_work_pane_is_not_the_agents_to_see() {
-    let (mut shell, _engine, screen, _store) = browsed();
-    let shown = active_id(&screen);
-    navigate_and_commit(&mut shell, shown, "work.example");
-    let other = page(&mut shell, &screen, "other.example");
-    shell.handle(Command::ShowBrowserPage(Some(crate::BrowserPage::Work)));
-    shell.handle(Command::WorkPaneShow {
-        target: crate::api::WorkPaneTarget::Tab(shown),
-        rect: Rect::new(300.0, 120.0, 720.0, 560.0),
-    });
-    assert!(shell.work_pane_shows(shown));
-
-    assert_eq!(listed(&mut shell), [other]);
-    for act in acts_on(shown) {
-        assert_eq!(ask(&mut shell, act), Err(AgentTabRefusal::NotFound));
-    }
-    assert!(shell.work_pane_shows(shown));
-}
-
-#[test]
 fn nothing_is_answered_from_a_browser_that_has_not_started() {
     let (mut shell, engine, _screen) = setup();
     for act in [

@@ -148,7 +148,8 @@ pub(crate) fn applied_for(profile: ProfileId) -> Option<NetworkConfig> {
     guard.applied_profiles.get(&profile).cloned()
 }
 
-/// WebView2's browser arguments for a new environment (Global fallback).
+/// WebView2's browser arguments for a new environment (Global fallback, tests).
+#[cfg(test)]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn browser_arguments() -> String {
     let guard = state()

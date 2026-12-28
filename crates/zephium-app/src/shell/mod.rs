@@ -56,7 +56,6 @@ mod view_lifecycle;
 mod webext;
 pub use webext::{WebExtensionStatus, WebExtensionTarget};
 mod window_layout;
-mod work_authoring;
 mod zoom;
 
 use effects::{mutation_result, operation_result, NativeWork};
@@ -89,8 +88,6 @@ use persistence::{PERSIST_DEBOUNCE, PERSIST_MAX_AGE, URL_CHECKPOINT_DELAY};
 #[cfg(test)]
 use crate::actor::{spawn, Handle, TryPushError};
 use crate::actor::{CallbackHandle, CommandQueue};
-#[cfg(feature = "agentic-browser")]
-use crate::api::AgentLifecycle;
 use crate::api::PagePermissionPromptDecision;
 #[cfg(test)]
 use crate::api::PresentationChrome;
@@ -109,8 +106,6 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 
-#[cfg(feature = "agentic-browser")]
-use zephium_agentic::AgentBrowserShutdownOutcome;
 #[cfg(test)]
 use zephium_core::extensions::ExtensionBrowserRequestId;
 use zephium_core::extensions::{
@@ -196,42 +191,9 @@ pub(super) const END_TO_END_SHUTDOWN_TIMEOUT: std::time::Duration =
 pub(super) const END_TO_END_SHUTDOWN_TIMEOUT: std::time::Duration =
     std::time::Duration::from_millis(500);
 
-#[cfg(feature = "agentic-browser")]
-enum AgentLifecycleOwner {
-    Absent,
-    Owned(AgentLifecycle),
-    Consumed,
-}
-
-#[cfg(feature = "agentic-browser")]
-impl AgentLifecycleOwner {
-    fn new(lifecycle: Option<AgentLifecycle>) -> Self {
-        lifecycle.map_or(Self::Absent, Self::Owned)
-    }
-}
-
 mod browser_pages;
 mod kept_sites;
 mod spaces;
-mod work_pane;
-
-/// Pages a run may queue for a seat in its page group at once.
-#[cfg(feature = "work-execution")]
-const MAX_QUEUED_PAGES: usize = 8;
-/// Passes one wake makes over the page lane while its turns keep moving.
-#[cfg(feature = "work-execution")]
-const MAX_PAGE_LANE_PASSES: usize = 4;
-
-#[cfg(feature = "work-execution")]
-fn trace_refusal(
-    cause: crate::work_resources::product::RetainedRefusal,
-    lane: crate::work_resources::product::RetainedLaneFacts,
-) {
-    crate::work_trace::record(format_args!(
-        "work: phase=page_lane event=refused cause={cause:?} live={} settled={} lost={} queued={} unsettled={} group_failed={} group_sealed={}",
-        lane.live, lane.settled, lane.lost, lane.queued, lane.unsettled, lane.group_failed, lane.group_sealed
-    ));
-}
 
 struct NativeOpener {
     source: ItemId,
@@ -242,21 +204,9 @@ struct NativeOpener {
 }
 
 pub struct Shell {
-    #[cfg(feature = "work-execution")]
-    work: Option<Box<crate::work::ApplicationWork>>,
-    #[cfg(feature = "work-execution")]
-    retained_work: Option<Box<crate::work_resources::product::ProductWork>>,
-    #[cfg(feature = "work-execution")]
-    retained_pages: Vec<crate::work_resources::product::ProductWork>,
     /// Pages waiting for a seat in their run's page group, in arrival order.
-    #[cfg(feature = "work-execution")]
-    queued_pages: std::collections::VecDeque<crate::work_resources::product::ProductWork>,
-    #[cfg(feature = "work-execution")]
-    retained_page_runtime: Option<crate::work_resources::product::RetainedWorkGroup>,
     /// Retained works the runtime gave up on before they could close; they
     /// keep polling and shut down with the shell, out of the live slot.
-    #[cfg(feature = "work-execution")]
-    retained_graveyard: Vec<crate::work_resources::product::ProductWork>,
     profiles: Profiles,
     spaces: Spaces,
     items: Items,
@@ -349,8 +299,6 @@ pub struct Shell {
     /// The tab the last layout was for, so the stage hears of a change of tab.
     laid_out: std::cell::Cell<Option<(WindowId, ItemId)>>,
     browser_return: Option<browser_pages::PendingBrowserReturn>,
-    work_pane: Option<work_pane::WorkPane>,
-    work_pane_generation: u32,
     runtime_restart_required: bool,
     /// Profiles whose browser engine only a restart can trust again.
     restart_profiles: std::collections::HashSet<ProfileId>,
@@ -376,8 +324,6 @@ pub struct Shell {
     degraded_storage_profiles: std::collections::HashSet<ProfileId>,
     blocker: blocker::BlockerCoordinator,
     blocker_statistics: std::collections::HashMap<ProfileId, blocker_statistics::Statistics>,
-    #[cfg(feature = "agentic-browser")]
-    agent_lifecycle: AgentLifecycleOwner,
     extension_browser_surfaces: ExtensionBrowserSurfaceState,
     web_extensions: webext::WebExtensionState,
     extension_actions: ExtensionActionState,
@@ -400,8 +346,6 @@ pub(super) struct ShellPorts {
     engine: SharedEngine,
     store: SharedStore,
     blocker: SharedBlocker,
-    #[cfg(feature = "agentic-browser")]
-    agent_lifecycle: Option<AgentLifecycle>,
     terminal_failure: ShellTerminalFailureCallback,
     chrome: SharedChrome,
     emit: EmitFn,
@@ -421,8 +365,6 @@ impl ShellPorts {
             engine,
             store,
             blocker,
-            #[cfg(feature = "agentic-browser")]
-            agent_lifecycle: None,
             terminal_failure,
             chrome,
             emit,
@@ -434,12 +376,6 @@ impl ShellPorts {
         cleanup: Option<Arc<dyn crate::profile_cleanup::ProfileCleanup>>,
     ) -> Self {
         self.profile_cleanup = cleanup;
-        self
-    }
-
-    #[cfg(feature = "agentic-browser")]
-    pub(super) fn with_agent_lifecycle(mut self, lifecycle: Option<AgentLifecycle>) -> Self {
-        self.agent_lifecycle = lifecycle;
         self
     }
 }
@@ -497,23 +433,6 @@ impl Shell {
         )
     }
 
-    #[cfg(all(test, feature = "agentic-browser"))]
-    pub(super) fn new_with_agent_lifecycle(
-        engine: SharedEngine,
-        store: SharedStore,
-        blocker: SharedBlocker,
-        agent_lifecycle: AgentLifecycle,
-        chrome: SharedChrome,
-        emit: EmitFn,
-    ) -> Self {
-        Self::with_store_reads(
-            ShellPorts::new(engine, store, blocker, Box::new(|_| {}), chrome, emit)
-                .with_agent_lifecycle(Some(agent_lifecycle)),
-            None,
-            true,
-        )
-    }
-
     #[cfg(test)]
     pub(super) fn with_store_reads(
         ports: ShellPorts,
@@ -543,8 +462,6 @@ impl Shell {
             engine,
             store,
             blocker,
-            #[cfg(feature = "agentic-browser")]
-            agent_lifecycle,
             terminal_failure,
             chrome,
             emit,
@@ -606,8 +523,6 @@ impl Shell {
             chrome_modal: false,
             laid_out: std::cell::Cell::new(None),
             browser_return: None,
-            work_pane: None,
-            work_pane_generation: 0,
             runtime_restart_required: false,
             restart_profiles: std::collections::HashSet::new(),
             session_set_aside: false,
@@ -629,20 +544,6 @@ impl Shell {
             degraded_storage_profiles: std::collections::HashSet::new(),
             blocker: blocker::BlockerCoordinator::new_deferred(blocker),
             blocker_statistics: std::collections::HashMap::new(),
-            #[cfg(feature = "agentic-browser")]
-            agent_lifecycle: AgentLifecycleOwner::new(agent_lifecycle),
-            #[cfg(feature = "work-execution")]
-            work: None,
-            #[cfg(feature = "work-execution")]
-            retained_work: None,
-            #[cfg(feature = "work-execution")]
-            retained_pages: Vec::new(),
-            #[cfg(feature = "work-execution")]
-            queued_pages: std::collections::VecDeque::new(),
-            #[cfg(feature = "work-execution")]
-            retained_page_runtime: None,
-            #[cfg(feature = "work-execution")]
-            retained_graveyard: Vec::new(),
             extension_browser_surfaces: ExtensionBrowserSurfaceState::default(),
             web_extensions: webext::WebExtensionState::default(),
             extension_actions: ExtensionActionState::default(),
@@ -728,75 +629,6 @@ impl Shell {
                 let bytes = self.read_tab_preview(window, tab, revision);
                 let _ = done.send(bytes);
             }
-            Command::WorkDocument(submission) => self.work_document(submission),
-            Command::WorkEnvironmentChanged(change) => {
-                if self.windows.focused().is_some_and(|window| {
-                    window.profile.to_string() == change.profile
-                        && !self.profile_deletion_quarantines(window.profile)
-                }) {
-                    (self.emit)(Projection::WorkEnvironmentChanged(change));
-                }
-            }
-            Command::WorkChanged(change) => {
-                if self.windows.focused().is_some_and(|window| {
-                    window.profile.to_string() == change.profile
-                        && !self.profile_deletion_quarantines(window.profile)
-                }) {
-                    (self.emit)(Projection::WorkChanged(change));
-                }
-            }
-            #[cfg(feature = "work-execution")]
-            Command::AttachRetainedWork(attachment) => {
-                if let Some(work) = crate::work_resources::product::ProductWork::take(&attachment) {
-                    self.retire_settled_pages();
-                    if self
-                        .retained_work
-                        .as_ref()
-                        .is_some_and(|work| work.is_stuck())
-                    {
-                        if let Some(mut stuck) = self.retained_work.take() {
-                            stuck.begin_shutdown();
-                            self.retained_graveyard.push(*stuck);
-                        }
-                    }
-                    self.attach_retained(work);
-                }
-            }
-            #[cfg(feature = "work-execution")]
-            Command::AttachWork(attachment) => {
-                if let Some(mut work) = crate::work::ApplicationWork::take_attachment(&attachment) {
-                    if !work.belongs_to_store(&self.store)
-                        || self.retained_work.is_some()
-                        || self.retained_page_runtime.is_some()
-                        || !work.belongs_to_engine(&self.engine)
-                        || !work.accepts_predecessor(self.work.as_deref())
-                        || !matches!(self.agent_lifecycle, AgentLifecycleOwner::Absent)
-                    {
-                        work.refuse_attachment();
-                    } else {
-                        if let Some(previous) = &self.work {
-                            previous.retire_projection();
-                        }
-                        work.initialize();
-                        self.work = Some(Box::new(work));
-                    }
-                }
-            }
-            #[cfg(feature = "work-execution")]
-            Command::AdmitWork(submission) => {
-                let profile = self.work_profile_binding();
-                if let Some(work) = &mut self.work {
-                    work.admit(submission, Some(profile));
-                }
-            }
-            #[cfg(feature = "work-execution")]
-            Command::WorkControl(control) => {
-                if let Some(work) = &mut self.work {
-                    work.control(*control);
-                }
-            }
-            #[cfg(feature = "work-execution")]
-            Command::WorkWake => {}
             Command::Operation {
                 operation_id,
                 command,
@@ -1279,15 +1111,6 @@ impl Shell {
                     }),
                 }
             }
-            Command::WorkPaneSetRect { rect, generation } => {
-                self.work_pane_set_rect(rect, generation);
-            }
-            Command::WorkPaneShow { target, rect } => {
-                let _ = self.operation_work_pane_show(target, rect);
-            }
-            Command::WorkPaneHide => {
-                let _ = self.operation_work_pane_hide();
-            }
             Command::ResourceCall {
                 expected_profile,
                 call,
@@ -1487,10 +1310,6 @@ impl Shell {
             Command::SetAppSetting { key, value } => {
                 let _ = self.operation_set_app_setting(key, value);
             }
-            #[cfg(feature = "work-planning")]
-            Command::SetWorkScreenshots(change) => {
-                let _ = self.operation_set_work_screenshots(change);
-            }
             // These mutations are accepted only through `Command::Operation`
             // so every foreground request has one truthful terminal identity.
             Command::DeleteProfile(_)
@@ -1518,10 +1337,6 @@ impl Shell {
             Command::FocusedContentPolicyStatus { reply } => {
                 self.maintain_blocker_catalog();
                 let _ = reply.send(self.focused_blocker_status_view());
-            }
-            #[cfg(feature = "work-execution")]
-            Command::WorkProfileBinding { reply } => {
-                let _ = reply.send(self.work_profile_binding());
             }
             Command::TabMetadata {
                 profile,
@@ -1660,312 +1475,6 @@ impl Shell {
             self.refresh_time();
             self.refresh_focus_cover();
         }
-        #[cfg(feature = "work-execution")]
-        self.poll_work();
-    }
-
-    /// Admits a retained work now, or, for a page that waits only for a
-    /// seat in the run's page group, keeps it queued in order until one frees.
-    /// A settled page whose native audit ended holds no browser any more: it
-    /// keeps its recorded debt, but neither a seat nor its run's group, so a
-    /// lost page never holds the pages after it, in its run or another.
-    #[cfg(feature = "work-execution")]
-    fn attach_retained(&mut self, mut work: crate::work_resources::product::ProductWork) {
-        use crate::work_resources::product::RetainedRefusal as Refusal;
-        let lane = self.page_lane();
-        let refusal = if self.work.is_some()
-            || !matches!(self.agent_lifecycle, AgentLifecycleOwner::Absent)
-        {
-            Some(Refusal::Busy)
-        } else if work.given_up() {
-            Some(Refusal::GivenUp)
-        } else if !work.admits(&self.engine, &self.store, self.work_profile_binding()) {
-            Some(Refusal::Stale)
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
-            trace_refusal(refusal, lane);
-            work.refuse(refusal, lane);
-            return;
-        }
-        if !work.is_page() {
-            if self
-                .retained_work
-                .as_ref()
-                .is_some_and(|work| !work.is_closed())
-                || self.retained_page_runtime.is_some()
-            {
-                trace_refusal(Refusal::Busy, lane);
-                work.refuse(Refusal::Busy, lane);
-            } else {
-                // Install original ownership before native construction.
-                self.retained_work = Some(Box::new(work));
-                self.retained_work.as_mut().unwrap().initialize();
-            }
-            return;
-        }
-        let seated = self
-            .retained_work
-            .as_ref()
-            .is_none_or(|work| work.is_closed())
-            && work.admits_peers(
-                &self.retained_pages,
-                self.retained_graveyard
-                    .iter()
-                    .filter(|work| work.holds_seat()),
-            )
-            && !self
-                .retained_page_runtime
-                .as_ref()
-                .is_some_and(|group| group.is_failed() || group.is_sealed());
-        // A page without a seat waits for one, in order, within its own
-        // bounded wait: a full or sealed group of its run, or another run's
-        // pages still closing, give way once their members have closed.
-        // A member whose record cannot be saved never closes, so nothing
-        // waiting behind it would sit down: it is refused at once instead.
-        if !seated {
-            if lane.unsettled > 0 {
-                trace_refusal(Refusal::Unsettled, lane);
-                work.refuse(Refusal::Unsettled, lane);
-            } else if self.queued_pages.len() < MAX_QUEUED_PAGES {
-                if work.begin_wait() {
-                    crate::work_trace::record(format_args!(
-                        "work: phase=page_lane event=waiting live={} settled={} lost={} queued={} unsettled={} group_failed={} group_sealed={}",
-                        lane.live,
-                        lane.settled,
-                        lane.lost,
-                        lane.queued,
-                        lane.unsettled,
-                        lane.group_failed,
-                        lane.group_sealed
-                    ));
-                }
-                self.queued_pages.push_back(work);
-            } else {
-                trace_refusal(Refusal::QueueFull, lane);
-                work.refuse(Refusal::QueueFull, lane);
-            }
-            return;
-        }
-        if self.retained_page_runtime.is_none() {
-            self.retained_page_runtime = work.new_runtime_group().ok();
-        }
-        if let Some(waited) = work.waited() {
-            crate::work_trace::record(format_args!(
-                "work: phase=page_lane event=seated waited_ms={}",
-                waited.as_millis()
-            ));
-        }
-        if let Some(group) = &self.retained_page_runtime {
-            work.set_runtime_group(group.clone());
-            self.retained_pages.push(work);
-            self.retained_pages.last_mut().unwrap().initialize();
-        } else {
-            trace_refusal(Refusal::GroupStart, lane);
-            work.refuse(Refusal::GroupStart, lane);
-        }
-    }
-
-    /// The page lane as it stands, in closed counts.
-    #[cfg(feature = "work-execution")]
-    fn page_lane(&self) -> crate::work_resources::product::RetainedLaneFacts {
-        let count = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
-        crate::work_resources::product::RetainedLaneFacts {
-            live: count(self.retained_pages.len()),
-            settled: count(
-                self.retained_graveyard
-                    .iter()
-                    .filter(|work| work.holds_seat())
-                    .count(),
-            ),
-            lost: count(
-                self.retained_graveyard
-                    .iter()
-                    .filter(|work| work.beyond_closing())
-                    .count(),
-            ),
-            queued: count(self.queued_pages.len()),
-            unsettled: count(self.unsettled_pages()),
-            group_failed: self
-                .retained_page_runtime
-                .as_ref()
-                .is_some_and(|group| group.is_failed()),
-            group_sealed: self
-                .retained_page_runtime
-                .as_ref()
-                .is_some_and(|group| group.is_sealed()),
-        }
-    }
-
-    /// Live and graveyarded pages whose record cannot be saved.
-    #[cfg(feature = "work-execution")]
-    fn unsettled_pages(&self) -> usize {
-        self.retained_pages
-            .iter()
-            .chain(&self.retained_graveyard)
-            .filter(|work| work.durably_unsettled())
-            .count()
-    }
-
-    /// Queued pages take seats in order as they free; a page that can sit
-    /// now does not wait behind one that cannot (another run's page waiting
-    /// for this run's group to close). One whose run ended or ran out of
-    /// time while it waited is refused.
-    #[cfg(feature = "work-execution")]
-    fn admit_queued_pages(&mut self) {
-        for work in std::mem::take(&mut self.queued_pages) {
-            self.attach_retained(work);
-        }
-    }
-
-    /// A settled page that cannot close with its group moves to the graveyard
-    /// and stops holding admission; the group no longer waits on it.
-    #[cfg(feature = "work-execution")]
-    fn retire_settled_pages(&mut self) {
-        self.retained_pages.retain(|page| !page.is_closed());
-        let mut index = 0;
-        while index < self.retained_pages.len() {
-            if self.retained_pages[index].leaves_group() {
-                let mut page = self.retained_pages.remove(index);
-                crate::work_trace::record(format_args!(
-                    "work: phase=page_lane event=left_group lost={} live={}",
-                    page.beyond_closing(),
-                    self.retained_pages.len()
-                ));
-                page.leave_group();
-                page.begin_shutdown();
-                self.retained_graveyard.push(page);
-            } else {
-                index += 1;
-            }
-        }
-        // The group, and the native group it stands for, ends with its last
-        // member, live or graveyarded, not with its last live page: a
-        // graveyarded page still owns a native seat and an audit, and a fresh
-        // group cannot start natively until every member has closed.
-        // A graveyarded member whose own native audit has ended holds no
-        // seat any more: nothing further can close it, and the next group's
-        // native admission still requires every member's proof.
-        if self.retained_pages.is_empty()
-            && !self.retained_graveyard.iter().any(|work| work.holds_seat())
-            && self.retained_page_runtime.take().is_some()
-        {
-            crate::work_trace::record(format_args!(
-                "work: phase=page_lane event=group_closed lost={}",
-                self.retained_graveyard.len()
-            ));
-        }
-    }
-
-    /// One native audit at a time across live and graveyarded pages. The
-    /// audit counts the whole native browser, so it starts only once no
-    /// member holds a resource. Live pages take the turn first; the first turn
-    /// seals the group against new pages.
-    #[cfg(feature = "work-execution")]
-    fn grant_native_audit(&mut self) {
-        self.retire_settled_pages();
-        if self
-            .retained_pages
-            .iter()
-            .chain(&self.retained_graveyard)
-            .any(|work| work.holds_native_audit())
-            || !self
-                .retained_pages
-                .iter()
-                .chain(
-                    self.retained_graveyard
-                        .iter()
-                        .filter(|work| work.native_member()),
-                )
-                .all(|page| page.ready_for_group_shutdown())
-        {
-            return;
-        }
-        let granted = if let Some(page) = self
-            .retained_pages
-            .iter_mut()
-            .find(|page| !page.is_closed())
-        {
-            page.allow_group_shutdown();
-            true
-        } else if let Some(work) = self
-            .retained_graveyard
-            .iter_mut()
-            .find(|work| work.awaits_group_audit())
-        {
-            work.allow_group_shutdown();
-            true
-        } else {
-            false
-        };
-        if granted {
-            if let Some(group) = &self.retained_page_runtime {
-                group.seal();
-            }
-        }
-    }
-
-    /// What one pass over the page lane can change that lets another pass
-    /// hand on the audit turn or seat a queued page.
-    #[cfg(feature = "work-execution")]
-    fn page_lane_turn(&self) -> (usize, usize, usize, usize, usize, bool) {
-        (
-            self.retained_pages.len(),
-            self.retained_graveyard.len(),
-            self.queued_pages.len(),
-            self.retained_pages
-                .iter()
-                .chain(&self.retained_graveyard)
-                .filter(|work| work.holds_native_audit() || work.holds_seat())
-                .count(),
-            self.unsettled_pages(),
-            self.retained_page_runtime.is_some(),
-        )
-    }
-
-    #[cfg(feature = "work-execution")]
-    fn poll_work(&mut self) {
-        // A member whose audit ends during a pass hands the turn on, and a
-        // group that closes seats the pages queued behind it, in this same
-        // wake: no later wake is owed to the lane, so none may be waited for.
-        for _ in 0..MAX_PAGE_LANE_PASSES {
-            let turn = self.page_lane_turn();
-            self.grant_native_audit();
-            self.admit_queued_pages();
-            for page in &mut self.retained_pages {
-                page.poll();
-            }
-            self.retire_settled_pages();
-            self.retained_graveyard.retain(|work| !work.is_closed());
-            for work in &mut self.retained_graveyard {
-                work.poll();
-            }
-            if self.page_lane_turn() == turn {
-                break;
-            }
-        }
-        if let Some(work) = &mut self.retained_work {
-            work.poll();
-        }
-        if let Some(work) = &mut self.work {
-            work.poll();
-        }
-        // The timer holds one deadline: the earliest any owner still needs.
-        if let Some(queue) = &self.self_queue {
-            queue.schedule_work(self.next_work_deadline());
-        }
-    }
-
-    #[cfg(feature = "work-execution")]
-    fn next_work_deadline(&self) -> Option<std::time::Instant> {
-        self.retained_pages
-            .iter()
-            .chain(&self.retained_graveyard)
-            .chain(self.retained_work.as_deref())
-            .filter_map(crate::work_resources::product::ProductWork::next_deadline)
-            .chain(self.work.as_ref().and_then(|work| work.next_deadline()))
-            .min()
     }
 
     fn shutdown_until(&mut self, deadline: std::time::Instant, ack: SyncSender<ShutdownOutcome>) {
@@ -1977,33 +1486,6 @@ impl Shell {
         let storage_deadline = deadline - deadline.saturating_duration_since(now) / 4;
         let mut terminal_clean = now < deadline;
         self.flush_visit_titles();
-        #[cfg(feature = "work-runtime")]
-        crate::work_commands::shutdown();
-        #[cfg(feature = "work-execution")]
-        let lane = self.page_lane();
-        #[cfg(feature = "work-execution")]
-        for mut page in std::mem::take(&mut self.queued_pages) {
-            page.refuse(
-                crate::work_resources::product::RetainedRefusal::Discarded,
-                lane,
-            );
-        }
-        #[cfg(feature = "work-execution")]
-        for page in &mut self.retained_pages {
-            page.begin_shutdown();
-        }
-        #[cfg(feature = "work-execution")]
-        if let Some(work) = &mut self.retained_work {
-            work.begin_shutdown();
-        }
-        #[cfg(feature = "work-execution")]
-        for work in &mut self.retained_graveyard {
-            work.begin_shutdown();
-        }
-        #[cfg(feature = "work-execution")]
-        if let Some(work) = &mut self.work {
-            work.begin_shutdown();
-        }
         self.cancel_pending_page_permission_for_shutdown();
 
         if let Some(reads) = &self.store_reads {
@@ -2059,9 +1541,6 @@ impl Shell {
             }
         }
 
-        #[cfg(feature = "agentic-browser")]
-        let agent_lifecycle_clean = self.shutdown_agent_lifecycle_until(storage_deadline);
-        #[cfg(not(feature = "agentic-browser"))]
         let agent_lifecycle_clean = true;
         // Fold every result already published before Store's terminal
         // barrier while ordinary Store/native admission is still valid. Any
@@ -2213,9 +1692,6 @@ impl Shell {
         let reads_stopped = self.store_reads.as_ref().is_none_or(|reads| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reads.stop())).is_ok()
         });
-        #[cfg(feature = "agentic-browser")]
-        let agent_lifecycle_clean = self.shutdown_agent_lifecycle_until(deadline);
-        #[cfg(not(feature = "agentic-browser"))]
         let agent_lifecycle_clean = true;
         let storage_clean = matches!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -2244,92 +1720,6 @@ impl Shell {
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(failure))).is_err() {
             crate::diagnostic!("shutdown: terminal shell failure handoff panicked");
             self.terminal_failure_handoff_panicked = true;
-        }
-    }
-
-    /// Consumes the optional complete agent runtime before terminal Store and
-    /// engine teardown. A clean result cannot exist without its native zero
-    /// proof; the proof is deliberately consumed inside the actor barrier.
-    #[cfg(feature = "agentic-browser")]
-    fn shutdown_agent_lifecycle_until(&mut self, deadline: std::time::Instant) -> bool {
-        #[cfg(feature = "work-execution")]
-        let mut buried = true;
-        #[cfg(feature = "work-execution")]
-        if self.retained_page_runtime.is_some() {
-            for page in &mut self.retained_pages {
-                page.begin_shutdown();
-            }
-            let open = |shell: &Self| {
-                shell.retained_pages.iter().any(|page| !page.is_closed())
-                    || shell
-                        .retained_graveyard
-                        .iter()
-                        .any(|work| work.awaits_native_close())
-            };
-            while std::time::Instant::now() < deadline && open(self) {
-                self.grant_native_audit();
-                for work in self
-                    .retained_pages
-                    .iter_mut()
-                    .chain(&mut self.retained_graveyard)
-                {
-                    work.poll();
-                }
-                if open(self) {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-            buried &= self.retained_pages.iter().all(|page| page.is_closed());
-        }
-        #[cfg(feature = "work-execution")]
-        let retained_clean = self
-            .retained_work
-            .as_mut()
-            .map(|work| work.shutdown_until(deadline));
-        // What the group could not close audits last, one at a time.
-        #[cfg(feature = "work-execution")]
-        for work in &mut self.retained_graveyard {
-            work.allow_group_shutdown();
-            buried &= work.shutdown_until(deadline);
-        }
-        #[cfg(feature = "work-execution")]
-        if let Some(clean) = retained_clean {
-            return clean && buried;
-        }
-        #[cfg(feature = "work-execution")]
-        if !buried {
-            return false;
-        }
-        #[cfg(feature = "work-execution")]
-        if let Some(work) = &mut self.work {
-            return work.shutdown_until(deadline);
-        }
-        let owner = std::mem::replace(&mut self.agent_lifecycle, AgentLifecycleOwner::Consumed);
-        let lifecycle = match owner {
-            AgentLifecycleOwner::Absent => return true,
-            AgentLifecycleOwner::Owned(lifecycle) => lifecycle,
-            AgentLifecycleOwner::Consumed => {
-                crate::diagnostic!("shutdown: agent browser lifecycle owner is missing");
-                return false;
-            }
-        };
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            lifecycle.shutdown_until(deadline)
-        })) {
-            Ok(AgentBrowserShutdownOutcome::Clean(native_zero_proof)) => {
-                drop(native_zero_proof);
-                true
-            }
-            Ok(AgentBrowserShutdownOutcome::Unclean) => {
-                crate::diagnostic!(
-                    "shutdown: agent browser lifecycle did not prove complete cleanup"
-                );
-                false
-            }
-            Err(_) => {
-                crate::diagnostic!("shutdown: agent browser lifecycle shutdown panicked");
-                false
-            }
         }
     }
 
@@ -2405,22 +1795,3 @@ impl Shell {
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-#[cfg(all(test, feature = "work-runtime"))]
-mod work_address_tests;
-#[cfg(all(test, feature = "work-planning"))]
-mod work_context_tests;
-#[cfg(all(test, feature = "work-runtime"))]
-mod work_coordination_tests;
-#[cfg(all(test, feature = "work-runtime"))]
-mod work_lead_tests;
-#[cfg(all(test, feature = "work-runtime"))]
-mod work_personal_tests;
-#[cfg(all(test, feature = "work-planning"))]
-mod work_planning_tests;
-#[cfg(all(test, feature = "work-runtime"))]
-mod work_product_tests;
-#[cfg(all(test, feature = "work-runtime"))]
-mod work_runtime_tests;
-#[cfg(all(test, feature = "work-runtime"))]
-mod work_stop_tests;

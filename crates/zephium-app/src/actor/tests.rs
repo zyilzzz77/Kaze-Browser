@@ -5,78 +5,6 @@ use zephium_core::ports::engine::EngineEvent;
 
 use crate::shell::tests::{FakeChrome, FakeEngine, FakeStore, ImmediateAllowAllCompiler};
 
-#[cfg(feature = "work-execution")]
-#[test]
-fn retained_work_wake_uses_owned_full_or_shutdown_drain_but_rejects_closed_queue() {
-    let queue = CommandQueue::new();
-    let owner = Handle::new(queue.clone());
-    let callback = owner.callback_handle();
-    assert!(callback.wake_retained_work());
-    assert!(matches!(queue.try_recv(), Some(Command::WorkWake)));
-    while queue.try_push(Command::Open).is_ok() {}
-    // WorkWake owns an existing critical-lifecycle slot beyond normal FIFO
-    // saturation and coalesces; it cannot consume unbounded extra capacity.
-    assert!(queue.try_push(Command::WorkWake).is_ok());
-    assert!(callback.wake_retained_work());
-    let _shutdown =
-        owner.shutdown_with_deadline(std::time::Instant::now() + std::time::Duration::from_secs(1));
-    assert!(matches!(
-        queue.try_push(Command::WorkWake),
-        Err(TryPushError::Sealed(_))
-    ));
-    assert!(callback.wake_retained_work());
-    drop(queue.close_and_drain());
-    assert!(!callback.wake_retained_work());
-    drop(owner);
-    drop(queue);
-    assert!(!callback.wake_retained_work());
-}
-
-#[cfg(feature = "agentic-browser")]
-#[derive(Default)]
-struct AgentLifecycleProbe {
-    shutdown_calls: std::sync::atomic::AtomicUsize,
-    dropped_without_shutdown: std::sync::atomic::AtomicBool,
-}
-
-#[cfg(feature = "agentic-browser")]
-struct ProbeAgentLifecycle(Arc<AgentLifecycleProbe>);
-
-#[cfg(feature = "agentic-browser")]
-impl Drop for ProbeAgentLifecycle {
-    fn drop(&mut self) {
-        if self
-            .0
-            .shutdown_calls
-            .load(std::sync::atomic::Ordering::Acquire)
-            == 0
-        {
-            self.0
-                .dropped_without_shutdown
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-    }
-}
-
-#[cfg(feature = "agentic-browser")]
-impl zephium_agentic::AgentBrowserLifecycle for ProbeAgentLifecycle {
-    fn shutdown_until(
-        self: Box<Self>,
-        _deadline: std::time::Instant,
-    ) -> zephium_agentic::AgentBrowserShutdownOutcome {
-        self.0
-            .shutdown_calls
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        zephium_agentic::AgentBrowserShutdownOutcome::Unclean
-    }
-}
-
-#[cfg(feature = "agentic-browser")]
-fn agent_lifecycle_probe() -> (AgentLifecycle, Arc<AgentLifecycleProbe>) {
-    let probe = Arc::new(AgentLifecycleProbe::default());
-    (Box::new(ProbeAgentLifecycle(Arc::clone(&probe))), probe)
-}
-
 fn spawn_with_test_workers(
     spawner: impl FnMut(&'static str, WorkerTask) -> std::io::Result<WorkerThread>,
 ) -> Result<Handle, SpawnFailure> {
@@ -86,26 +14,6 @@ fn spawn_with_test_workers(
             store: Arc::new(FakeStore::default()),
             blocker: Arc::new(ImmediateAllowAllCompiler),
             agent_lifecycle: NoAgentLifecycle,
-            profile_cleanup: None,
-            terminal_failure: Box::new(|_| {}),
-            chrome: Arc::new(FakeChrome),
-            emit: Box::new(|_| {}),
-        },
-        spawner,
-    )
-}
-
-#[cfg(feature = "agentic-browser")]
-fn spawn_agentic_with_test_workers(
-    agent_lifecycle: AgentLifecycle,
-    spawner: impl FnMut(&'static str, WorkerTask) -> std::io::Result<WorkerThread>,
-) -> Result<Handle, AgenticSpawnFailure> {
-    spawn_agentic_with_worker_spawner(
-        ShellHandoff {
-            engine: Arc::new(FakeEngine::default()),
-            store: Arc::new(FakeStore::default()),
-            blocker: Arc::new(ImmediateAllowAllCompiler),
-            agent_lifecycle: PendingAgentBrowserLifecycle(agent_lifecycle),
             profile_cleanup: None,
             terminal_failure: Box::new(|_| {}),
             chrome: Arc::new(FakeChrome),
@@ -162,147 +70,6 @@ fn disconnected_actor_handoff_is_reported_after_bounded_cleanup() {
 
     assert!(failure.worker_cleanup_proven());
     assert!(matches!(failure.error(), SpawnError::ActorHandoff(_)));
-}
-
-#[cfg(feature = "agentic-browser")]
-#[test]
-fn every_agentic_worker_refusal_returns_the_agent_lifecycle_losslessly() {
-    for target in ["zephium-store-reader", "zephium-shell", "zephium-timer"] {
-        let (agent_lifecycle, agent_probe) = agent_lifecycle_probe();
-        let failure = match spawn_agentic_with_test_workers(agent_lifecycle, |name, task| {
-            if name == target {
-                drop(task);
-                Err(std::io::Error::other("injected agentic worker refusal"))
-            } else {
-                spawn_worker(name, task)
-            }
-        }) {
-            Ok(_) => panic!("the selected agentic worker spawn must be refused"),
-            Err(failure) => failure,
-        };
-        assert!(failure.worker_cleanup_proven(), "{target} cleanup");
-        assert_eq!(
-            agent_probe
-                .shutdown_calls
-                .load(std::sync::atomic::Ordering::Acquire),
-            0
-        );
-        assert!(!agent_probe
-            .dropped_without_shutdown
-            .load(std::sync::atomic::Ordering::Acquire));
-
-        let (error, agent_lifecycle) = failure.into_parts();
-        assert!(matches!(
-            (target, error),
-            ("zephium-store-reader", SpawnError::StoreReader(_))
-                | ("zephium-shell", SpawnError::Actor(_))
-                | ("zephium-timer", SpawnError::Timer(_))
-        ));
-        assert!(matches!(
-            agent_lifecycle.shutdown_until(test_shutdown_deadline()),
-            zephium_agentic::AgentBrowserShutdownOutcome::Unclean
-        ));
-        assert_eq!(
-            agent_probe
-                .shutdown_calls
-                .load(std::sync::atomic::Ordering::Acquire),
-            1
-        );
-    }
-}
-
-#[cfg(feature = "agentic-browser")]
-#[test]
-fn disconnected_agentic_handoff_returns_the_agent_lifecycle_losslessly() {
-    let (agent_lifecycle, agent_probe) = agent_lifecycle_probe();
-    let failure = match spawn_agentic_with_test_workers(agent_lifecycle, |name, task| {
-        if name == "zephium-shell" {
-            drop(task);
-            spawn_worker(name, Box::new(|| {}))
-        } else {
-            spawn_worker(name, task)
-        }
-    }) {
-        Ok(_) => panic!("the disconnected agentic handoff must be refused"),
-        Err(failure) => failure,
-    };
-
-    assert!(failure.worker_cleanup_proven());
-    assert!(matches!(failure.error(), SpawnError::ActorHandoff(_)));
-    assert_eq!(
-        agent_probe
-            .shutdown_calls
-            .load(std::sync::atomic::Ordering::Acquire),
-        0
-    );
-    let (error, agent_lifecycle) = failure.into_parts();
-    assert!(matches!(error, SpawnError::ActorHandoff(_)));
-    assert!(matches!(
-        agent_lifecycle.shutdown_until(test_shutdown_deadline()),
-        zephium_agentic::AgentBrowserShutdownOutcome::Unclean
-    ));
-    assert_eq!(
-        agent_probe
-            .shutdown_calls
-            .load(std::sync::atomic::Ordering::Acquire),
-        1
-    );
-}
-
-#[cfg(feature = "agentic-browser")]
-#[test]
-fn last_handle_exit_consumes_the_agent_lifecycle_once() {
-    let (agent_lifecycle, agent_probe) = agent_lifecycle_probe();
-    let handle = spawn_agentic_with_test_workers(agent_lifecycle, spawn_worker)
-        .expect("spawn agentic test shell");
-    drop(handle);
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while agent_probe
-        .shutdown_calls
-        .load(std::sync::atomic::Ordering::Acquire)
-        == 0
-        && std::time::Instant::now() < deadline
-    {
-        std::thread::yield_now();
-    }
-    assert_eq!(
-        agent_probe
-            .shutdown_calls
-            .load(std::sync::atomic::Ordering::Acquire),
-        1
-    );
-    assert!(!agent_probe
-        .dropped_without_shutdown
-        .load(std::sync::atomic::Ordering::Acquire));
-}
-
-#[cfg(feature = "agentic-browser")]
-#[test]
-fn public_suspended_agentic_spawn_transfers_and_consumes_the_agent_lifecycle() {
-    let (agent_lifecycle, agent_probe) = agent_lifecycle_probe();
-    let handle = spawn_agentic_suspended(
-        Arc::new(FakeEngine::default()),
-        Arc::new(FakeStore::default()),
-        Arc::new(ImmediateAllowAllCompiler),
-        agent_lifecycle,
-        Box::new(|_| {}),
-        Arc::new(FakeChrome),
-        Box::new(|_| {}),
-    )
-    .expect("spawn suspended agentic Shell");
-
-    assert_eq!(
-        handle.shutdown().recv().unwrap(),
-        ShutdownOutcome::Unclean,
-        "the fake agent lifecycle deliberately cannot mint a clean proof"
-    );
-    assert_eq!(
-        agent_probe
-            .shutdown_calls
-            .load(std::sync::atomic::Ordering::Acquire),
-        1
-    );
 }
 
 #[test]
@@ -377,30 +144,6 @@ fn content_policy_status_query_is_ordered_and_fails_boundedly_when_sealed() {
     assert_eq!(
         rejected.recv_timeout(std::time::Duration::from_millis(10)),
         ContentPolicyStatusQueryOutcome::Unavailable
-    );
-}
-
-#[cfg(feature = "work-execution")]
-#[test]
-fn work_profile_query_is_selector_free_bounded_and_closed_on_shutdown() {
-    let queue = CommandQueue::new();
-    let handle = Handle::new(queue.clone());
-    let request = handle.work_profile_binding();
-    assert_eq!(request.try_recv(), None);
-    let Command::WorkProfileBinding { reply } = queue.try_recv().unwrap() else {
-        panic!("wrong query");
-    };
-    reply
-        .send(crate::AgentWorkProfileReadiness::ProfileMissing)
-        .unwrap();
-    assert_eq!(
-        request.try_recv(),
-        Some(crate::AgentWorkProfileReadiness::ProfileMissing)
-    );
-    let _shutdown = handle.shutdown();
-    assert_eq!(
-        handle.work_profile_binding().try_recv(),
-        Some(crate::AgentWorkProfileReadiness::Unavailable)
     );
 }
 
@@ -599,7 +342,6 @@ fn browser_pages_cross_the_tracked_operation_admission_boundary() {
         Some(crate::BrowserPage::Settings),
         Some(crate::BrowserPage::History),
         Some(crate::BrowserPage::Downloads),
-        Some(crate::BrowserPage::Work),
         None,
     ]
     .into_iter()

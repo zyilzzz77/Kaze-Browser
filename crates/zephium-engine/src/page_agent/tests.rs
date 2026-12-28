@@ -379,7 +379,6 @@ fn a_picture_that_is_none_is_refused() {
     }
 }
 
-#[cfg(feature = "agentic-browser")]
 #[test]
 fn a_picture_is_brought_down_to_what_an_agent_can_use() {
     fn png(image: &image::RgbImage) -> Vec<u8> {
@@ -417,7 +416,6 @@ fn a_picture_is_brought_down_to_what_an_agent_can_use() {
     );
 }
 
-#[cfg(feature = "agentic-browser")]
 #[test]
 fn a_picture_of_one_element_is_cut_from_the_whole() {
     let paint = image::Rgb([200, 30, 60]);
@@ -454,7 +452,6 @@ fn a_picture_of_one_element_is_cut_from_the_whole() {
     }
 }
 
-#[cfg(feature = "agentic-browser")]
 #[test]
 fn a_sliver_at_the_edge_is_still_a_picture() {
     let part = |left: f64, right: f64| {

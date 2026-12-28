@@ -32,15 +32,6 @@ pub(crate) fn webview2_user_data_path(canonical: &Path) -> io::Result<PathBuf> {
     // A native short name changes only the spelling passed to WebView2.
     // All confinement, erasure and environment proofs retain canonical paths.
     let shorter = verified_short_path::shorter(canonical, &projected)?;
-    #[cfg(all(debug_assertions, feature = "native-agentic-work-lifetime-diagnostic"))]
-    if std::env::var_os("ZEPHIUM_WINDOWS_WORK_DIAGNOSTIC_UDF_SHORT_PATH").as_deref()
-        == Some(std::ffi::OsStr::new("1"))
-        && shorter.is_none()
-    {
-        return Err(io::Error::other(
-            "the diagnostic UDF has no shorter verified alias",
-        ));
-    }
     Ok(shorter.unwrap_or(projected))
 }
 

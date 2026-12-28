@@ -12,7 +12,7 @@ use zephium_core::commands::{self, Group, KeymapError, ResolvedCommand};
 use zephium_core::ports::engine::Shortcut;
 
 const SETTING: &str = "keymap";
-const FEATURES: [&str; 5] = ["ai", "work", "notes", "tasks", "time"];
+const FEATURES: [&str; 3] = ["notes", "tasks", "time"];
 const MAX_ACCELERATOR_BYTES: usize = 64;
 
 type EngineTable = Box<dyn Fn(Vec<Shortcut>) + Send + Sync>;
@@ -20,7 +20,6 @@ type EngineTable = Box<dyn Fn(Vec<Shortcut>) + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Keymap {
     overrides: RwLock<HashMap<String, String>>,
-    work_pane_shown: AtomicBool,
     /// Only the presence of a valid page belongs in the rail menu. The shell owns its URL.
     home_configured: AtomicBool,
     /// Feature switches as stored, in `FEATURES` order; a feature off takes
@@ -92,11 +91,9 @@ impl Keymap {
     /// registered on its own; Work keys exist only while the pane is shown, so
     /// a bare Escape never leaves an ordinary page.
     fn engine_table(&self) -> Vec<Shortcut> {
-        let shown = self.work_pane_shown.load(Ordering::Acquire);
         self.resolved()
             .iter()
             .filter(|command| command.id != "launcher.toggle")
-            .filter(|command| shown || command.group != Group::Work)
             .filter(|command| self.offers(command.id))
             .filter_map(|command| shortcut(command.id, command.accelerator.as_deref()?))
             .collect()
@@ -159,7 +156,7 @@ impl Keymap {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn work_pane_shown(&self) -> bool {
-        self.work_pane_shown.load(Ordering::Acquire)
+        false
     }
 
     fn feature_on(&self, feature: &str) -> bool {
@@ -167,10 +164,6 @@ impl Keymap {
             .iter()
             .position(|known| *known == feature)
             .is_none_or(|index| !self.off[index].load(Ordering::Acquire))
-    }
-
-    pub(crate) fn ai_enabled(&self) -> bool {
-        self.feature_on("ai")
     }
 
     /// Whether a command's feature is on, so it is matched, listed and run.
@@ -210,14 +203,6 @@ impl Keymap {
         if self.recording.swap(recording, Ordering::AcqRel) != recording {
             self.refresh_tables();
         }
-    }
-
-    pub(crate) fn set_work_pane_shown(&self, app: &tauri::AppHandle, shown: bool) {
-        if self.work_pane_shown.swap(shown, Ordering::AcqRel) == shown {
-            return;
-        }
-        self.refresh_tables();
-        self.rebuild_menu_bar(app);
     }
 
     /// Off the main thread a menu setter blocks on the main thread, which may
@@ -357,7 +342,6 @@ impl From<Group> for KeymapGroup {
             Group::Help => Self::Help,
             Group::Keys => Self::Keys,
             Group::Global => Self::Global,
-            Group::Work => Self::Work,
         }
     }
 }
@@ -568,19 +552,6 @@ mod tests {
     }
 
     #[test]
-    fn page_tables_carry_work_keys_only_while_the_pane_is_shown() {
-        let keymap = Keymap::default();
-        let has_escape = |table: &[Shortcut]| table.iter().any(|s| s.id == "work.pane.close");
-        assert!(!has_escape(&keymap.engine_table()));
-        keymap.work_pane_shown.store(true, Ordering::Release);
-        assert!(has_escape(&keymap.engine_table()));
-        assert!(!keymap
-            .engine_table()
-            .iter()
-            .any(|s| s.id == "launcher.toggle"));
-    }
-
-    #[test]
     fn refused_replacement_keeps_both_shortcuts() {
         let keymap = Keymap::default();
         let original = HashMap::from([
@@ -619,41 +590,11 @@ mod tests {
     fn each_feature_switch_takes_only_its_own_keys() {
         let keymap = Keymap::default();
         keymap.follow_preference("notes.enabled", "false");
-        keymap.follow_preference("ai.enabled", "false");
         assert!(!keymap.offers("tool.notes") && !keymap.offers("note.new"));
-        assert!(!keymap.offers("work.dictate"));
         assert!(keymap.offers("tool.tasks") && keymap.offers("tool.time"));
-        assert!(keymap.offers("work.pane.close") && keymap.offers("tab.new"));
+        assert!(keymap.offers("tab.new"));
         assert!(!keymap.engine_table().iter().any(|s| s.id == "tool.notes"));
         assert!(!keymap.follow_preference("ui.theme", "nord"));
-    }
-
-    #[test]
-    fn work_keys_leave_every_table_while_work_is_off() {
-        let keymap = Keymap::default();
-        keymap.work_pane_shown.store(true, Ordering::Release);
-        assert!(keymap.follow_preference("work.enabled", "false"));
-        assert!(!keymap.follow_preference("work.enabled", "false"));
-        assert!(keymap.ai_enabled());
-        assert!(!keymap.offers("work.pane.close"));
-        assert!(!keymap
-            .engine_table()
-            .iter()
-            .any(|s| s.id.starts_with("work.pane.")));
-        #[cfg(target_os = "macos")]
-        assert!(!read(&keymap.key_table)
-            .iter()
-            .any(|(_, id)| id.starts_with("work.pane.")));
-        keymap.follow_preference("work.enabled", "true");
-        assert!(keymap.offers("work.pane.close"));
-        assert!(keymap
-            .engine_table()
-            .iter()
-            .any(|s| s.id == "work.pane.close"));
-        #[cfg(target_os = "macos")]
-        assert!(read(&keymap.key_table)
-            .iter()
-            .any(|(_, id)| *id == "work.dictate"));
     }
 
     #[test]

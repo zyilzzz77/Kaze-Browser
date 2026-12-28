@@ -2050,7 +2050,6 @@ impl Hub {
         let mut next_cohort = registry.clone();
         next_cohort.extend(storage_profiles.iter().copied());
         Self::reconcile_blocker_cohort_for_session_commit(&tx, &next_cohort)?;
-        let composer_erased = super::work_composer::retain_scopes(&tx, &state)?;
         let last = state
             .active_space
             .and_then(|sp| state.spaces.iter().find(|x| x.id == sp))
@@ -2115,7 +2114,6 @@ impl Hub {
         let storage_profiles = &self.storage_profiles;
         self.profiles
             .retain(|profile, _| registry.contains(profile) || storage_profiles.contains(profile));
-        self.session_backup_checkpoint_pending |= composer_erased;
         if self.session_backup_checkpoint_pending {
             checkpoint_session_backup(&self.meta)?;
             self.session_backup_checkpoint_pending = false;
@@ -2530,8 +2528,7 @@ impl Hub {
             ),
             _ => None,
         };
-        let mut restarted = restarted_session(&self.registry, preserved.as_deref());
-        super::work_composer::recover_spaces(&self.meta, &mut restarted)?;
+        let restarted = restarted_session(&self.registry, preserved.as_deref());
         self.recovery_required = None;
         if let Err(error) = self.save(&restarted) {
             self.recovery_required = Some(reason);

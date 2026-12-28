@@ -28,9 +28,6 @@ pub const KEYS: &[&str] = &[
     "ui.tab-layout",
     "ui.bookmarks-bar",
     "onboarding",
-    "ai.enabled",
-    "work.enabled",
-    "work.screenshots",
     "ui.language",
     "ui.density",
     "ui.text-size",
@@ -72,7 +69,6 @@ pub const KEYS: &[&str] = &[
     "notes.enabled",
     "tasks.enabled",
     "time.enabled",
-    "work.favourite-models",
     "zoom.default",
     "privacy.smartscreen",
     "blocker.lists.regional",
@@ -298,17 +294,9 @@ fn retired_accent(id: &str) -> Option<(crate::theme::Rgb, crate::theme::Rgb)> {
     })
 }
 
-/// AI: models, agents and dictation. Off, nothing model-backed runs and
-/// no AI surface is shown; keys and data stay.
-pub fn ai_enabled(stored: impl Fn(&str) -> Option<String>) -> bool {
-    stored("ai.enabled").as_deref() != Some("false")
-}
-
-/// Whether a feature switch (`work`, `notes`, `tasks`, `time`) is on.
+/// Whether a feature switch (`notes`, `tasks`, `time`) is on.
 pub fn feature_enabled(stored: impl Fn(&str) -> Option<String>, feature: &str) -> bool {
     match feature {
-        "ai" => ai_enabled(stored),
-        "work" => stored("work.enabled").as_deref() != Some("false"),
         "notes" => stored("notes.enabled").as_deref() != Some("false"),
         "tasks" => stored("tasks.enabled").as_deref() != Some("false"),
         "time" => stored("time.enabled").as_deref() != Some("false"),
@@ -422,18 +410,6 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
                         && !sites[..index].contains(site)
                 })
         }
-        // The models the person starred in Work's picker, one id per line.
-        "work.favourite-models" => {
-            let ids: Vec<&str> = value.lines().collect();
-            ids.len() <= 64
-                && !value.ends_with('\n')
-                && ids.iter().enumerate().all(|(index, id)| {
-                    !id.is_empty()
-                        && id.len() <= 160
-                        && id.bytes().all(|byte| byte.is_ascii_graphic())
-                        && !ids[..index].contains(id)
-                })
-        }
         // The page zoom a site shows at until it has a level of its own.
         "zoom.default" => value.parse::<u16>().is_ok_and(|percent| {
             value == percent.to_string() && crate::zoom::DEFAULTS.contains(&percent)
@@ -485,12 +461,9 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "ui.newtab-wordmark"
         | "ui.newtab-trackers"
         | "ui.newtab-focus"
-        | "ai.enabled"
-        | "work.enabled"
         | "notes.enabled"
         | "tasks.enabled"
         | "time.enabled"
-        | "work.screenshots"
         | "ui.contrast"
         | "search.history"
         | "ui.bookmarks-bar"
@@ -867,13 +840,14 @@ mod tests {
         assert!(value_allowed("ui.text-size", "large"));
         assert!(value_allowed("ui.tab-layout", "horizontal"));
         assert!(value_allowed("onboarding", "done"));
-        for key in ["ai.enabled", "work.enabled", "work.screenshots"] {
-            assert!(KEYS.contains(&key));
-            assert!(value_allowed(key, "true"));
-            assert!(value_allowed(key, "false"));
-            for value in ["", "0", "1", "TRUE", " false", "false "] {
-                assert!(!value_allowed(key, value));
-            }
+        for key in [
+            "ai.enabled",
+            "work.enabled",
+            "work.screenshots",
+            "work.favourite-models",
+        ] {
+            assert!(!KEYS.contains(&key));
+            assert!(!value_allowed(key, "true"));
         }
         for (key, value) in [
             ("ui.custom-css", "body{}"),
@@ -892,28 +866,6 @@ mod tests {
         ] {
             assert!(!value_allowed(key, value));
         }
-    }
-
-    #[test]
-    fn favourite_models_are_one_bounded_id_per_line() {
-        let key = "work.favourite-models";
-        assert!(KEYS.contains(&key));
-        for value in ["", "anthropic/claude-opus-5-5", "a/b\nc/d:e.f"] {
-            assert!(value_allowed(key, value), "{value:?}");
-        }
-        let many = (0..65).map(|n| format!("m/{n}")).collect::<Vec<_>>();
-        for value in [
-            "a\n",
-            "a\n\nb",
-            "a b",
-            "a\na",
-            "é",
-            &"x".repeat(161),
-            &many.join("\n"),
-        ] {
-            assert!(!value_allowed(key, value), "{value:?}");
-        }
-        assert!(value_allowed(key, &many[..64].join("\n")));
     }
 
     #[test]
@@ -1099,17 +1051,14 @@ mod tests {
 
     #[test]
     fn every_feature_switch_defaults_on_and_stands_alone() {
-        for feature in ["ai", "work", "notes", "tasks", "time"] {
+        for feature in ["notes", "tasks", "time"] {
             let key: &'static str = Box::leak(format!("{feature}.enabled").into_boxed_str());
             assert!(KEYS.contains(&key) && value_allowed(key, "false"));
             assert!(feature_enabled(stored(&[]), feature));
             let off: &'static [(&'static str, &'static str)] =
                 Box::leak(Box::new([(key, "false")]));
             assert!(!feature_enabled(stored(off), feature));
-            for other in ["ai", "work", "notes", "tasks", "time"]
-                .iter()
-                .filter(|o| **o != feature)
-            {
+            for other in ["notes", "tasks", "time"].iter().filter(|o| **o != feature) {
                 assert!(
                     feature_enabled(stored(off), other),
                     "{feature} off turned {other} off"

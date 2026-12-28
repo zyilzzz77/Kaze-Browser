@@ -242,20 +242,6 @@ fn run_web_resource_callback_fail_open(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback)).unwrap_or(Ok(()))
 }
 
-#[cfg(feature = "agentic-browser")]
-pub(crate) fn install_on_view(
-    view: &wry::WebView,
-    policy: &NativeContentPolicy,
-) -> Result<ContentPolicyRegistration, ContentRuleApplyFailure> {
-    install_scoped_on_view(
-        view,
-        policy,
-        &crate::platform::content_pause::ContentPause::default(),
-        &crate::platform::content_protection::ViewProtection::default(),
-        &crate::platform::top_document::TopDocument::default(),
-    )
-}
-
 pub(crate) fn install_scoped_on_view(
     view: &wry::WebView,
     policy: &NativeContentPolicy,
