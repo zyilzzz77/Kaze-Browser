@@ -29,6 +29,13 @@ const DID: Record<string, () => string> = {
   browser_network: m.mcp_did_network,
   browser_evaluate: m.mcp_did_evaluate,
   browser_request_user_action: m.mcp_did_ask,
+  web_fetch: m.mcp_did_fetch,
+  browser_input_rich: m.mcp_did_input_rich,
+  browser_maps_research: m.mcp_did_maps,
+  browser_pause_for_human: m.mcp_did_pause,
+  browser_list_payment_cards: m.mcp_did_list_cards,
+  browser_fill_payment_card: m.mcp_did_fill_card,
+  browser_check_email_otp: m.mcp_did_email_otp,
 };
 
 /** What a tool did, in plain words; one this frame does not know keeps its name. */

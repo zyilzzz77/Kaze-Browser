@@ -106,6 +106,7 @@
   <BrowserMcpPort />
   <BrowserMcpToken {enabled} />
   <BrowserMcpSpace />
+  <PreferenceSwitch id="mcp.confirm-actions" preference="mcp.confirm-actions" />
   <PreferenceSwitch id="mcp.allow-js" preference="mcp.allow-js" />
   <PreferenceSwitch id="mcp.devtools" preference="mcp.devtools" />
   <BrowserMcpSites />

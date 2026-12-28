@@ -252,6 +252,11 @@ export async function answer(id: string, done: boolean): Promise<boolean> {
   return taken;
 }
 
+/** Brings the target tab of an open handoff card to the front. */
+export async function focusAskTab(id: string): Promise<boolean> {
+  return asked(() => commands.browserMcpFocusAskTab(id));
+}
+
 /** The token itself. It is never kept here: whoever shows it lets it go. */
 export async function token(): Promise<string | null> {
   try {

@@ -96,6 +96,7 @@ const defaults = {
   "mcp.auto-start": "true",
   "mcp.devtools": "false",
   "mcp.devtools-sites": "",
+  "mcp.confirm-actions": "true",
   "screenshot.auto-save": "true",
   "screenshot.auto-copy": "true",
   "screenshot.windows": "true",

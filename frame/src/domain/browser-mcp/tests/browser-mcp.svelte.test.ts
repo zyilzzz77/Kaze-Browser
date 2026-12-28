@@ -235,7 +235,21 @@ test("a server that cannot start ends the wait, and so does time", async () => {
 });
 
 test("beside a code no agent's request is told, whatever native sends", async () => {
-  const ask = { id: "7", client: "codex", site: null, message: "Type 402917", files: [] };
+  const ask = {
+    id: "7",
+    kind: "user_action" as const,
+    client: "codex",
+    site: null,
+    message: "Type 402917",
+    reason: null,
+    has_tab: false,
+    files: [],
+    card_brand: null,
+    card_last4: null,
+    card_label: null,
+    fill_cvv: false,
+    sender_filter: null,
+  };
   await browserMcp.init();
   native.status.mockResolvedValue(mcpStatus({ asks: [ask], pairing: mcpAsking() }));
   browserMcp.follow(true);

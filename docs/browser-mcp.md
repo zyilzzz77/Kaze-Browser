@@ -17,7 +17,7 @@ Windows only: elsewhere the settings are not offered and the server never starts
 | Settings, who may come in, starting and stopping, tool calls, requests to the person | `desktop/src/browser_mcp/` |
 | Entries in the settings of other apps | `desktop/src/browser_mcp/apps/` |
 | Starting without coming to the front | `desktop/src/background_launch.rs` |
-| Preferences `mcp.enabled`, `mcp.port`, `mcp.space`, `mcp.allow-js`, `mcp.auto-start`, `mcp.devtools`, `mcp.devtools-sites` | `crates/zephium-core/src/preferences.rs` |
+| Preferences `mcp.enabled`, `mcp.port`, `mcp.space`, `mcp.allow-js`, `mcp.auto-start`, `mcp.devtools`, `mcp.devtools-sites`, `mcp.confirm-actions` | `crates/zephium-core/src/preferences.rs` |
 
 `service.rs` has one task that starts and stops the server and alone writes the
 list of who may come in; of several switches in a row only the last counts.
@@ -27,8 +27,11 @@ engine the storage identity the shell gave. `errand.rs` holds the tabs that a se
 (`search.rs`, `results.rs`) and reading several pages (`pages.rs`) open and close again.
 `change.rs` tells what an act made of its page, `yours.rs` remembers which tabs an
 agent opened, `devtools.rs` guards network requests and `upload.rs` files. `handoff.rs`
-holds what agents ask the person to do or to allow. `connection.rs` owns the connection file, `stdio.rs` the bridge mode
-and `wake.rs` starting Zephium for it.
+holds what agents ask the person to do or to allow. `web_fetch.rs` owns lazy SSRF-vetted
+native HTTP reads, `maps.rs` structured Google Maps/transit extraction and Nominatim lookup,
+`payment.rs` strict single-use DPAPI blind-fill of saved cards, and `otp.rs` read-only
+anti-prompt-injection webmail OTP extraction. `connection.rs` owns the connection file,
+`stdio.rs` the bridge mode and `wake.rs` starting Zephium for it.
 
 ## Connecting an agent
 

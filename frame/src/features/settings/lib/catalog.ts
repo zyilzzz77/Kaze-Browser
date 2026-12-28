@@ -470,6 +470,13 @@ export const fields = {
     description: m.mcp_devtools_sites_help,
     initial: "",
   },
+  "mcp.confirm-actions": {
+    section: "mcp",
+    windowsOnly: true,
+    label: m.mcp_confirm_actions,
+    description: m.mcp_confirm_actions_help,
+    initial: true,
+  },
   "mcp.setup": {
     section: "mcp",
     windowsOnly: true,

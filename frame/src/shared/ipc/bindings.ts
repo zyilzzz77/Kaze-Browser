@@ -863,6 +863,8 @@ export const commands = {
 	browserMcpDisconnect: () => __TAURI_INVOKE<boolean>("browser_mcp_disconnect"),
 	/**  The person did what an agent asked for, or will not. */
 	browserMcpAnswer: (id: string, done: boolean) => __TAURI_INVOKE<boolean>("browser_mcp_answer", { id, done }),
+	/**  Brings the target tab of an open ask/handoff card to the front. */
+	browserMcpFocusAskTab: (id: string) => __TAURI_INVOKE<boolean>("browser_mcp_focus_ask_tab", { id }),
 	/**
 	 *  The apps this computer may have, whether they are here, and whether they
 	 *  are connected. Reads their settings, starts none of them.
@@ -1801,13 +1803,27 @@ export type BrowserMcpAppState = "not_installed" | "ready" | "connected" |
 /**  Something an agent needs the person to do, or to allow. */
 export type BrowserMcpAsk = {
 	id: string,
+	kind: BrowserMcpAskKind,
 	client: string,
 	site: string | null,
 	/**  The agent's own words, as plain text. Empty when there are `files`. */
 	message: string,
+	/**  Structured checkpoint reason for `pause_for_human` (e.g. `captcha`, `two_factor`). */
+	reason: string | null,
+	/**  Whether this ask is linked to a live tab that can be focused. */
+	has_tab: boolean,
 	/**  Files the site gets when the person agrees. */
 	files: BrowserMcpFile[],
+	/**  Payment card metadata (non-secret) for `payment_fill`. */
+	card_brand: string | null,
+	card_last4: string | null,
+	card_label: string | null,
+	fill_cvv: boolean,
+	/**  Optional sender/service filter for `email_otp`. */
+	sender_filter: string | null,
 };
+
+export type BrowserMcpAskKind = "user_action" | "upload" | "pause_for_human" | "action_confirm" | "payment_fill" | "email_otp";
 
 /**
  *  The server, its agents or their requests changed; whoever shows them asks
@@ -1832,6 +1848,7 @@ export type BrowserMcpClient = {
 export type BrowserMcpFile = {
 	name: string,
 	folder: string,
+	size_bytes: number,
 };
 
 /**  An app that signed in by address. */

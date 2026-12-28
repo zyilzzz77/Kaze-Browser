@@ -263,10 +263,18 @@ test("the list closes with the last agent, and leads to its settings", async () 
 
 const ask = {
   id: "7",
+  kind: "user_action" as const,
   client: "claude-code",
   site: "github.com",
   message: "Please sign in.\n<b>Then</b> I can open the pull request.",
+  reason: null,
+  has_tab: true,
   files: [],
+  card_brand: null,
+  card_last4: null,
+  card_label: null,
+  fill_cvv: false,
+  sender_filter: null,
 };
 
 test("a request for the person is told in the agent's own words and takes only an answer", async () => {
@@ -319,9 +327,9 @@ test("an upload names every file, its folder and the site, and none of the agent
   await page.viewport(680, 600);
   await open("sidebar");
   const files = ["report.pdf", `${"long-".repeat(40)}name.txt`, "c.txt", "d.txt", "e.txt"].map(
-    (name) => ({ name, folder: String.raw`C:\Users\Ada\Documents` }),
+    (name) => ({ name, folder: String.raw`C:\Users\Ada\Documents`, size_bytes: 1024 }),
   );
-  await told({ asks: [{ ...ask, message: "The bank asked for it", files }] });
+  await told({ asks: [{ ...ask, kind: "upload", message: "The bank asked for it", files }] });
   const notice = page.getByRole("alertdialog", {
     name: "claude-code wants to upload 5 files to github.com",
   });
