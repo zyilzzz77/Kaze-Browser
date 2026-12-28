@@ -14,21 +14,22 @@ describe("settings discovery", () => {
   });
 });
 
-it("finds the agent destinations without exposing unimplemented controls", async () => {
+it("finds Browser MCP on Windows without exposing removed Work or AI sections", async () => {
+  vi.resetModules();
+  vi.doMock("$shared/platform", () => ({ IS_WINDOWS: true, IS_MAC: false }));
   const { searchSettings, searchSections, sections } = await import("../lib/settings-model");
   expect(sections.some((section) => String(section.id) === "plugins")).toBe(false);
-  expect(searchSections("models").some((section) => section.id === "ai")).toBe(true);
-  expect(searchSections("site access").some((section) => section.id === "sites")).toBe(true);
+  expect(
+    sections.some((section) =>
+      ["work", "ai", "skills", "memory", "sites"].includes(String(section.id)),
+    ),
+  ).toBe(false);
   expect(searchSections("MCP").some((section) => section.id === "mcp")).toBe(true);
-  for (const query of ["API key", "Jev", "TypeSafe"]) {
-    expect(searchSettings(query).map(({ section, target }) => ({ section, target }))).toEqual([
-      { section: "ai", target: "work.decisions.key" },
-    ]);
-  }
-  expect(searchSettings("Decisions").some((result) => result.section === "work")).toBe(false);
   expect(searchSettings("reset settings").some((result) => result.target === "about.reset")).toBe(
     true,
   );
+  vi.doUnmock("$shared/platform");
+  vi.resetModules();
 });
 
 it("shows links from other apps opening in tabs, as the browser does by default", async () => {
@@ -61,11 +62,11 @@ it("offers Account through the identity card and search, outside the groups", as
   );
 });
 
-it("groups sections as Browser, Work and App with stable ids", async () => {
+it("groups sections as Browser and App with stable ids", async () => {
   const { groups, sections } = await import("../lib/settings-model");
   const listed = (group: string) =>
     sections.filter((section) => section.group === group).map((section) => section.id);
-  expect(groups.map((group) => group.id)).toEqual(["browser", "work", "app"]);
+  expect(groups.map((group) => group.id)).toEqual(["browser", "app"]);
   expect(listed("browser").filter((id) => id !== "profiles")).toEqual([
     "general",
     "appearance",
@@ -81,8 +82,8 @@ it("groups sections as Browser, Work and App with stable ids", async () => {
     "clipboard",
     "focus",
     "performance",
+    "mcp",
   ]);
-  expect(listed("work")).toEqual(["work", "ai", "skills", "memory", "sites", "mcp"]);
   expect(listed("app")).toEqual(["features", "shortcuts", "about"]);
 });
 
@@ -119,37 +120,17 @@ it.each([false, true])(
       return {
         preferences: {
           ...real.preferences,
-          aiEnabled: () => !off.has("ai"),
           enabled: (feature: string) => !off.has(feature),
         },
       };
     });
-    const { shownSections, searchSettings, searchSections } = await import("../lib/settings-model");
+    const { shownSections, searchSettings } = await import("../lib/settings-model");
     const shown = () => shownSections().map((section) => section.id);
-    expect(shown()).toEqual(expect.arrayContaining(["work", "ai", "focus", "features"]));
-    off.add("ai");
-    const gone = new Set(["ai", "skills", "memory", "sites"]);
-    // On Windows the browser's own server is on it, which needs no AI.
-    if (!windows) gone.add("mcp");
-    expect(shown().filter((id) => gone.has(id))).toEqual([]);
-    expect(shown()).toContain("work");
+    expect(shown()).toEqual(expect.arrayContaining(["focus", "features"]));
     expect(shown().includes("mcp")).toBe(windows);
-    for (const query of [
-      "models",
-      "skills",
-      "memory",
-      "site access",
-      "MCP",
-      "API key",
-      "dictation",
-    ])
-      expect(searchSettings(query).some((result) => gone.has(result.section))).toBe(false);
-    expect(searchSections("models").some((section) => gone.has(section.id))).toBe(false);
-    off.add("work");
     off.add("time");
-    expect(shown()).not.toContain("work");
     expect(shown()).not.toContain("focus");
-    expect(searchSettings("AI").map((result) => result.target)).toContain("ai.enabled");
+    expect(searchSettings("Notes").map((result) => result.target)).toContain("notes.enabled");
     vi.doUnmock("$domain/preferences");
     vi.doUnmock("$shared/platform");
     vi.resetModules();

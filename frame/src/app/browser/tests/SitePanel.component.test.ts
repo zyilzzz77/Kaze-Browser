@@ -9,7 +9,6 @@ import { surface } from "$domain/surface";
 import { tabs } from "$domain/tabs";
 import Shell from "../Shell.svelte";
 
-vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 // The new tab's own figures read the blocker's stats; only the panel's
 // requests are under test here.
 vi.mock(

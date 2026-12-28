@@ -12,14 +12,10 @@ import {
   Shield01Icon,
   KeyboardIcon,
   Globe02Icon,
-  ChipIcon,
-  Briefcase02Icon,
   Clock01Icon,
   DashboardSpeed01Icon,
   InformationCircleIcon,
   UserMultiple02Icon,
-  Mortarboard02Icon,
-  Brain01Icon,
   Plug01Icon,
   DashboardSquare02Icon,
   Bookmark02Icon,
@@ -137,47 +133,10 @@ const allSections = [
     icon: UserMultiple02Icon,
   },
   {
-    id: "work",
-    group: "work",
-    title: m.section_work,
-    description: m.ai_switch_section_description,
-    icon: Briefcase02Icon,
-  },
-  {
-    id: "ai",
-    group: "work",
-    title: m.section_ai,
-    description: m.section_ai_description,
-    icon: ChipIcon,
-  },
-  {
-    id: "skills",
-    group: "work",
-    title: m.section_skills,
-    description: m.section_skills_description,
-    icon: Mortarboard02Icon,
-  },
-  {
-    id: "memory",
-    group: "work",
-    title: m.section_memory,
-    description: m.section_memory_description,
-    icon: Brain01Icon,
-  },
-  {
-    id: "sites",
-    group: "work",
-    title: m.section_sites,
-    description: m.section_sites_description,
-    icon: Globe02Icon,
-  },
-  {
     id: "mcp",
-    group: "work",
+    group: "browser",
     title: m.section_mcp,
-    // Without AI only the browser's own server is left on it.
-    description: () =>
-      preferences.aiEnabled() ? m.section_mcp_description() : m.section_mcp_server_description(),
+    description: m.section_mcp_server_description,
     icon: Plug01Icon,
   },
   {
@@ -223,21 +182,13 @@ export const sections = allSections.filter(
 const featureSections: Partial<Record<SettingsSection, () => boolean>> = {
   clipboard: () => IS_WINDOWS,
   cloud: () => IS_WINDOWS,
-  work: () => preferences.enabled("work"),
   focus: () => preferences.enabled("time"),
-  ai: preferences.aiEnabled,
-  skills: preferences.aiEnabled,
-  memory: preferences.aiEnabled,
-  sites: preferences.aiEnabled,
-  // The browser's own server needs no AI here, and has to be in reach to be
-  // turned on and to shut an app out.
-  mcp: () => IS_WINDOWS || preferences.aiEnabled(),
+  mcp: () => IS_WINDOWS,
 };
 export const shownSections = () =>
   sections.filter((section) => featureSections[section.id]?.() ?? true);
 export const groups = [
   { id: "browser", label: m.settings_browser },
-  { id: "work", label: m.section_work },
   { id: "app", label: m.settings_application },
 ] as const;
 

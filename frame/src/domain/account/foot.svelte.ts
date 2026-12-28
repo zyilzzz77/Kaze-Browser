@@ -1,6 +1,5 @@
 import * as accountSession from "./account.svelte";
 import { avatarUrl, initials, planName, usageTone } from "./account-model";
-import { preferences } from "$domain/preferences";
 import { drawn, profiles } from "$domain/profiles";
 
 /**
@@ -19,15 +18,7 @@ export function accountFoot(options: { private?: () => boolean } = {}) {
     const current = profiles.current();
     return current && current.avatar.revision > 0 ? drawn(current) : null;
   });
-  // The same test Settings applies before it offers credits for sale.
-  const canTopUp = $derived(
-    signedIn &&
-      account?.billing === true &&
-      !account.plan_change &&
-      !account.billing_review &&
-      preferences.aiEnabled() &&
-      account.offers.some((offer) => offer.kind === "top_up"),
-  );
+  const canTopUp = false;
 
   return {
     /** The account service answers here, and this is not a private window. */

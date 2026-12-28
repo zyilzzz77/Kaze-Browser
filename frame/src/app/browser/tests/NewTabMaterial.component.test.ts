@@ -13,7 +13,6 @@ import Shell from "../Shell.svelte";
 
 vi.mock("$shared/platform", () => ({ IS_WINDOWS: true, IS_MAC: false }));
 const caption = vi.hoisted(() => ({ shown: false, replay: vi.fn() }));
-vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 vi.mock("$domain/resources", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   mediaUrl: () => landscapeFixture,

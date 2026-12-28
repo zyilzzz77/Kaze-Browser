@@ -19,7 +19,6 @@ const native = vi.hoisted(() => ({
 
 // Windows: the toolbar must leave room for the native caption buttons.
 vi.mock("$shared/platform", () => ({ IS_MAC: false, IS_WINDOWS: true }));
-vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
@@ -187,24 +186,25 @@ test("top bar controls never overlap one another or the caption buttons at any w
   }
 });
 
-test("back, forward and reload stand right after the mode switch, on its midline", async () => {
+test("back, forward and reload stand right after Space on its midline with no mode switch", async () => {
   await page.viewport(1280, 720);
   const screen = await showTopBar("Home");
+  expect(screen.container.querySelector(".top-modes")).toBeNull();
+  expect(screen.container.querySelector(".mode-switch")).toBeNull();
   for (const width of [680, 720, 960, 1280, 1920]) {
     await page.viewport(width, 720);
     await new Promise(requestAnimationFrame);
     const row = toolbarRow(screen.container);
     const at = (name: string) => row.find((entry) => entry.name === name)!;
     const middle = (name: string) => (at(name).top + at(name).bottom) / 2;
-    const gap = at("back").left - at("modes").right;
-    expect(gap, `mode to nav at ${width}px`).toBeGreaterThanOrEqual(4);
-    expect(gap, `mode to nav at ${width}px`).toBeLessThanOrEqual(12);
+    const gap = at("back").left - at("space").right;
+    expect(gap, `space to nav at ${width}px`).toBeGreaterThanOrEqual(4);
+    expect(gap, `space to nav at ${width}px`).toBeLessThanOrEqual(12);
     expect(at("forward").left - at("back").right, `nav gap at ${width}px`).toBeLessThanOrEqual(4);
     expect(at("reload").left - at("forward").right).toBeLessThanOrEqual(4);
     for (const name of ["back", "forward", "reload"]) {
       expect(at(name).right - at(name).left, `${name} at ${width}px`).toBe(28);
-      const switcher = screen.container.querySelector(".mode-switch")!.getBoundingClientRect();
-      expect(Math.abs(middle(name) - (switcher.top + switcher.bottom) / 2)).toBeLessThanOrEqual(1);
+      expect(Math.abs(middle(name) - middle("space"))).toBeLessThanOrEqual(1);
       expect(Math.abs(middle(name) - middle("address"))).toBeLessThanOrEqual(1);
     }
 
@@ -220,24 +220,17 @@ test("back, forward and reload stand right after the mode switch, on its midline
   expect(Math.abs((address.left + address.right) / 2 - 960)).toBeLessThanOrEqual(48);
 });
 
-test("going to Work and back, or pointing at a button, moves nothing before the address", async () => {
+test("pointing at a nav button moves nothing before the address", async () => {
   await page.viewport(1280, 720);
   const screen = await showTopBar("Home");
   const places = () =>
-    [".mode-switch", ".top-nav", ".toolbar-center"].map((selector) => {
+    [".toolbar-left", ".top-nav", ".toolbar-center"].map((selector) => {
       const { x, y, width } = screen.container.querySelector(selector)!.getBoundingClientRect();
       return [x, y, width];
     });
   const before = places();
   await userEvent.hover(page.getByRole("button", { name: "Reload", exact: true }));
   expect(places()).toEqual(before);
-  for (const on of ["work", "return"]) {
-    emitNativeEvent("uiCommand", `browser.${on}`);
-    await expect
-      .poll(() => screen.container.querySelector(".mode-switch")?.getAttribute("data-work"))
-      .toBe(String(on === "work"));
-    expect(places()).toEqual(before);
-  }
 });
 
 test("inside the address, the URL text and trailing buttons never overlap", async () => {

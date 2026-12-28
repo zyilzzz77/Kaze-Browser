@@ -48,17 +48,6 @@ vi.mock("$shared/ipc/bindings", async () => {
       },
     }),
     accountAvatarDiscard: async () => ({ account: state.account!, fault: null, retry_after: null }),
-    workCall: vi.fn(async (profile: string, call: unknown) => {
-      const work = /"work":"(\w+)"/u.exec(JSON.stringify(call))?.[1] ?? "";
-      return {
-        version: 1,
-        profile,
-        reply: {
-          kind: "projection",
-          projection: { work: { objective: "" }, executions: [{ title: titles[work] ?? null }] },
-        },
-      } as never;
-    }),
   });
 });
 
@@ -89,13 +78,6 @@ const history: AccountHistoryV1 = {
   ],
   next_cursor: "more",
   fault: null,
-};
-
-const titles: Record<string, string> = {
-  w1: "Standing desks, compared",
-  w2: "Flights to Lisbon in March",
-  w3: "Summarise the Q3 board deck",
-  w4: "Reply to the landlord about the lease",
 };
 
 /** Calls spread over the last days, newest first, the way the service lists them. */

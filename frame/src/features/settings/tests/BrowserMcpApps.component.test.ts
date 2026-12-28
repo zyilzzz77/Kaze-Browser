@@ -44,13 +44,6 @@ vi.mock("$shared/ipc/bindings", async () => {
     browserMcpRevoke: native.revoke,
     browserMcpPair: native.pair,
     browserMcpCopy: native.copy,
-    workConnections: async (profile: string) => ({
-      version: 1 as const,
-      profile,
-      clis: [],
-      servers: [],
-      error: null,
-    }),
   });
 });
 

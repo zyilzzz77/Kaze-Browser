@@ -42,7 +42,6 @@ vi.mock("$shared/ipc/bindings", async () => {
     accountChangeEmail: native.changeEmail,
     accountUsageHistory: native.history,
     accountReceipt: native.receipt,
-    workCall: native.workCall,
     profilesGet: async () => ({ status: "ok" as const, data: null }),
     settingGet: async (key: string) => native.settings[key] ?? null,
   });

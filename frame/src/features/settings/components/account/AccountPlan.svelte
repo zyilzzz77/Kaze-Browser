@@ -9,7 +9,6 @@
     usageTone,
   } from "$domain/account";
   import { ArrowDown01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons";
-  import { preferences } from "$domain/preferences";
   import * as m from "$shared/i18n/messages";
   import Button from "$shared/ui/Button";
   import Icon from "$shared/ui/Icon";
@@ -33,8 +32,7 @@
   /** Under billing review nothing new is bought; export, the portal and downgrades remain. */
   const review = $derived(account?.billing_review === true);
   const change = $derived(account?.plan_change ?? null);
-  // Off, the plan stays and Zephium AI's usage and credits leave with Work.
-  const ai = $derived(preferences.aiEnabled());
+  const ai = false;
   /** Credits exist only where the server states how many units make one. */
   const per = $derived(usage?.credit_units ?? null);
 

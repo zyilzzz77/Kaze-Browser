@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { preferences } from "$domain/preferences";
   import { normalizeSite } from "$domain/time";
-  import { languageName } from "$domain/voice";
+  import { languageName } from "$shared/lib/language-name";
   import * as m from "$shared/i18n/messages";
   import { getLocale } from "$shared/i18n/runtime";
   import {

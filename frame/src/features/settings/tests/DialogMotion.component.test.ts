@@ -4,7 +4,6 @@ import { tick } from "svelte";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import ClearBrowsingData from "../components/ClearBrowsingData.svelte";
-import FeatureSwitch from "../components/FeatureSwitch.svelte";
 import DialogHost from "./DialogHost.svelte";
 
 const native = vi.hoisted(() => ({ clear: vi.fn() }));
@@ -12,7 +11,6 @@ vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
     browsingDataCall: native.clear as never,
-    workRunning: (async () => false) as never,
   });
 });
 vi.mock("$domain/tabs", () => ({ tabs: { profile: () => ({ id: "profile" }) } }));
@@ -120,15 +118,6 @@ const nativeDialogs = [
       return screen.getByRole("dialog", { name: "Clear site data" }).element();
     },
     settle: () => page.getByRole("button", { name: "Finish with failure" }).click(),
-  },
-  {
-    name: "a feature's question",
-    open: async () => {
-      const screen = await render(FeatureSwitch, { feature: "work" });
-      await screen.getByRole("switch").click();
-      return screen.getByRole("dialog").element();
-    },
-    settle: async () => {},
   },
 ];
 

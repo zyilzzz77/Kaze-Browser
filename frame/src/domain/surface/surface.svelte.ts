@@ -5,19 +5,8 @@ import { settle, type Settlement } from "$domain/operations";
 import { events } from "$shared/ipc/native-events";
 
 export type BrowserPage =
-  | "settings"
-  | "extensions"
-  | "history"
-  | "downloads"
-  | "work"
-  | "tasks"
-  | "notes"
-  | "time"
-  | "source";
+  "settings" | "extensions" | "history" | "downloads" | "tasks" | "notes" | "time" | "source";
 let page = $state<BrowserPage | null>(null);
-// The page a browser page was opened over, so closing it returns there: Settings
-// opened from Work gives the window back to Work, not to Browse.
-let underneath: BrowserPage | null = null;
 // Extensions is a browser-owned tab; when it was opened from Settings, its Back
 // returns to Settings rather than to the webpage underneath.
 let extensionsFromSettings = false;
@@ -41,7 +30,6 @@ async function initialize(epoch: number) {
   const listeners = await listenAll([
     events.browserReturn.listen(() => {
       if (epoch !== generation) return;
-      underneath = null;
       extensionsFromSettings = false;
       flushSync(() => {
         page = null;
@@ -58,8 +46,7 @@ async function initialize(epoch: number) {
       const confirmed: BrowserPage | null | undefined =
         destination === "return"
           ? null
-          : destination === "work" ||
-              destination === "settings" ||
+          : destination === "settings" ||
               destination === "extensions" ||
               destination === "history" ||
               destination === "downloads" ||
@@ -71,18 +58,13 @@ async function initialize(epoch: number) {
             : undefined;
       if (confirmed !== undefined) {
         navigationEpoch++;
-        if (confirmed === null || confirmed === "work") {
-          underneath = null;
+        if (confirmed === null) {
           extensionsFromSettings = false;
         } else if (confirmed === "extensions" && page === "settings") {
-          // Extensions opened from Settings: Back returns to Settings, while
-          // Settings keeps whatever page it was opened over.
+          // Extensions opened from Settings: Back returns to Settings.
           extensionsFromSettings = true;
-        } else if (confirmed === "settings" && page === "extensions") {
-          extensionsFromSettings = false;
         } else {
           extensionsFromSettings = false;
-          if (page === "work") underneath = "work";
         }
         flushSync(() => {
           error = false;
@@ -125,7 +107,6 @@ export function dispose() {
   stop?.();
   stop = null;
   page = null;
-  underneath = null;
   extensionsFromSettings = false;
   error = false;
 }
@@ -149,14 +130,8 @@ export async function open(next: BrowserPage | null): Promise<Settlement["outcom
   }
 }
 
-/** Closes the current page, returning to the one it was opened over. */
+/** Closes the current page, returning to the active webpage. */
 export function close() {
-  if (page === "work") return open(null);
-  if (page === "extensions") {
-    // Settings owns the return target in Rust: Back goes to Settings when it
-    // was opened from there, otherwise to the active webpage.
-    if (extensionsFromSettings) return open(null);
-    return open(underneath);
-  }
-  return open(underneath);
+  if (page === "extensions" && extensionsFromSettings) return open(null);
+  return open(null);
 }

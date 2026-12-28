@@ -40,11 +40,6 @@ const PAGES = [
   "focus",
   "performance",
   "profiles",
-  "work",
-  "ai",
-  "skills",
-  "memory",
-  "sites",
   "mcp",
   "features",
   "shortcuts",
@@ -54,20 +49,8 @@ const PAGES = [
 
 export function handleNativeSection(id: string) {
   const section = id.slice("settings.section.".length);
-  if (
-    id.startsWith("settings.section.") &&
-    (section === "connections" || section.startsWith("connections."))
-  ) {
-    const service = section.slice("connections.".length);
-    let target: string | null = null;
-    if (service) {
-      try {
-        target = `connection.${decodeURIComponent(service).toLowerCase()}`;
-      } catch {
-        // A malformed service name still opens the Connections page.
-      }
-    }
-    select("mcp", target);
+  if (id === "settings.section.connections") {
+    select("mcp");
     return;
   }
   // The connected agents' list opens the switch that lets them in.

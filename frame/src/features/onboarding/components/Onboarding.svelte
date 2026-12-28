@@ -4,8 +4,7 @@
   import * as m from "$shared/i18n/messages";
   import { browserImport } from "$domain/browser-import";
   import { tabs } from "$domain/tabs";
-  import { preferences } from "$domain/preferences";
-  import { commands, type WorkLocalServerV1 } from "$shared/ipc/bindings";
+  import { commands } from "$shared/ipc/bindings";
   import Button from "$shared/ui/Button";
   import Icon from "$shared/ui/Icon";
   import KeyHint from "$shared/ui/KeyHint";
@@ -19,12 +18,10 @@
   import { neighbour, position, stepsFor, type Step } from "../lib/flow";
   import { formName, type Box } from "../lib/formation";
   import { keptSites } from "../lib/kept";
-  import type { Mind } from "../lib/minds";
   import Window from "./Window.svelte";
   import Import from "./steps/Import.svelte";
   import Essentials from "./steps/Essentials.svelte";
   import Launcher from "./steps/Launcher.svelte";
-  import Models from "./steps/Models.svelte";
 
   let {
     onfinish,
@@ -61,11 +58,6 @@
   let windowElement = $state<HTMLElement>();
   let flights = $state<HTMLElement>();
 
-  let mind = $state<Mind | null>(null);
-  let server = $state.raw<WorkLocalServerV1 | null>(null);
-  let discovering = $state(true);
-  let waitingForLocal = $derived(step === "ai" && mind === "local" && discovering);
-
   let kept = $derived(keptSites(tabs.sidebarNodes(), tabs.tabs(), SITE_URLS));
   let sites = $derived([...kept.keys()].flatMap((id) => SITES.filter((site) => site.id === id)));
   let imported = $derived.by(() => {
@@ -90,8 +82,7 @@
   let masked = $derived(
     step === "welcome" || step === "import" || step === "ai" || step === "ready",
   );
-  // Work and its models are offered only while Work and AI are on.
-  let ai = $derived(preferences.aiEnabled());
+  let ai = false;
   let place = $derived(position(step, ai));
 
   // The name forms once the window is actually on screen and its sky in
@@ -139,23 +130,8 @@
   }
 
   async function finish() {
-    if (leaving || waitingForLocal) return;
+    if (leaving) return;
     leaving = true;
-    const profile = tabs.profile()?.id;
-    // A server already running here is connected now, so Work opens ready.
-    if (mind === "local") {
-      if (!server || !profile) {
-        leaving = false;
-        say(m.onb_local_model_failed());
-        return;
-      }
-      const saved = await commands.workSetModelEndpoint(profile, server.base).catch(() => null);
-      if (!saved || saved.fault) {
-        leaving = false;
-        say(m.onb_local_model_failed());
-        return;
-      }
-    }
     // The scene ends on the new tab, so the browser opens on one: a tab left
     // on a page from before is set aside for a new one.
     if (tabs.activeTab()?.url) tabs.open();
@@ -170,12 +146,10 @@
 
   const primary = $derived.by((): string => {
     if (step === "import") return imported ? m.onb_continue() : m.onb_skip_step();
-    if (step === "ai") return mind ? m.onb_continue() : m.onb_not_now();
     if (step === "ready") return m.onb_start();
     return m.onb_continue();
   });
   const advance = () => {
-    if (waitingForLocal) return;
     if (step === "ready") void finish();
     else go(neighbour(step, 1, ai));
   };
@@ -296,13 +270,6 @@
           <Essentials {kept} {landing} flights={() => flights} onfailed={failed} />
         {:else if step === "launcher"}
           <Launcher />
-        {:else if step === "ai"}
-          <Models bind:mind bind:server bind:discovering onsubmit={advance} />
-          {#if discovering}
-            <p id="local-discovery-status" class="discovery" role="status">
-              {m.onb_ai_discovering()}
-            </p>
-          {/if}
         {/if}
       </div>
     {/key}
@@ -330,15 +297,7 @@
         {/if}
       </span>
       <span class="side end">
-        <Button
-          variant="primary"
-          size="large"
-          shape="capsule"
-          onclick={advance}
-          pending={leaving}
-          aria-describedby={waitingForLocal ? "local-discovery-status" : undefined}
-          disabled={waitingForLocal}
-        >
+        <Button variant="primary" size="large" shape="capsule" onclick={advance} pending={leaving}>
           {primary}<KeyHint keys={["↵"]} />
         </Button>
       </span>
@@ -347,13 +306,7 @@
 
   <div class="top" data-tauri-drag-region data-native-caption={IS_WINDOWS || undefined}>
     {#if step !== "welcome" && step !== "ready"}
-      <button
-        type="button"
-        class="skip"
-        disabled={waitingForLocal}
-        aria-describedby={waitingForLocal ? "local-discovery-status" : undefined}
-        onclick={() => void finish()}
-      >
+      <button type="button" class="skip" onclick={() => void finish()}>
         {m.onb_skip()}
       </button>
     {/if}
@@ -581,16 +534,6 @@
 
   .scene[data-scene="launcher"] {
     inset-block-start: 226px;
-  }
-
-  .scene[data-scene="ai"] {
-    inset-block-start: 236px;
-  }
-
-  .discovery {
-    margin: 16px 0 0;
-    color: var(--color-muted);
-    font-size: var(--text-label);
   }
 
   /* One quiet row for the whole journey, at the foot of the stage: nothing

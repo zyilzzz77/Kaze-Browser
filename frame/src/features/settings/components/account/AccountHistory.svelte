@@ -22,7 +22,6 @@
     startOfDay,
     type CallGroup,
   } from "../../lib/call-groups";
-  import { taskTitle } from "../../lib/task-titles";
 
   /**
    * Hosted usage, one row per Work task (voice and the rest have their own).
@@ -45,10 +44,7 @@
   let openGroup = $state<string | null>(null);
   let open = $state<string | null>(null);
   let receipt = $state.raw<AccountRequestV1 | AccountFaultV1 | null>(null);
-  let titles = $state.raw<Record<string, string | null>>({});
   let range = $state<Range>("all");
-  /** Tasks whose name was asked for; not state, so asking never re-runs the effect. */
-  const asked: Record<string, boolean> = {};
   const per = $derived(session.account()?.usage?.credit_units ?? null);
   const today = startOfDay(Date.now());
   const ranges = [
@@ -133,24 +129,11 @@
 
   onMount(() => void load(null));
 
-  $effect(() => {
-    for (const group of days.flatMap((day) => day.groups)) {
-      if (!group.task || asked[group.key]) continue;
-      asked[group.key] = true;
-      const { profile, work } = group.task;
-      void taskTitle(profile, work).then((title) => {
-        titles = { ...titles, [group.key]: title };
-        // A failed read may be retried the next time the history opens.
-        if (title === null) delete asked[group.key];
-      });
-    }
-  });
-
   function name(group: CallGroup) {
     if (group.kind === "voice") return m.account_history_voice();
     if (group.kind === "page") return m.account_history_ask();
     if (group.kind === "other") return m.account_history_other();
-    return titles[group.key] ?? m.account_history_task();
+    return m.account_history_task();
   }
 
   function toggleGroup(key: string) {
@@ -277,7 +260,7 @@
                 onclick={() => toggleGroup(id)}
               >
                 <span class="what">
-                  <span class="name" data-quiet={group.task && !titles[group.key] ? "" : undefined}>
+                  <span class="name" data-quiet={group.task ? "" : undefined}>
                     {name(group)}
                   </span>
                   <span class="meta">

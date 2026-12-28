@@ -16,7 +16,6 @@
     holdShown,
     isCompact,
     isHidden,
-    sidebarMode,
     sidebarResizeActive,
     sidebarResizeSettlement,
     toggleMode,
@@ -46,29 +45,10 @@
     dock: Snippet<[boolean]>;
   } = $props();
   let settings = $derived(browserPage.currentPage() === "settings");
-  // Work gives the window to its canvas: the column is always the rail there,
-  // and only there.
-  let inWork = $derived(browserPage.currentPage() === "work");
-  // Work keeps the column as its compact rail, always: a panel open in Browse
-  // closes on the way in, and a tool asked for while in Work opens over its
-  // canvas instead of beside it.
-  let settledInWork = false;
-  $effect(() => {
-    const tool = tools.activeTool();
-    const work = inWork;
-    untrack(() => {
-      if (work && tool !== null) {
-        tools.close();
-        if (settledInWork)
-          window.dispatchEvent(new CustomEvent("zephium:work-tool", { detail: tool }));
-      }
-      settledInWork = work;
-    });
-  });
   // A tool stands in a panel beside the rail, which keeps the spaces, the
   // current tab, the way to all the others and the kept sites. Settings takes
   // the whole column for its sections.
-  let tool = $derived(inWork ? null : tools.activeTool());
+  let tool = $derived(tools.activeTool());
   let navigating = $derived(settings);
   let paneled = $derived(settings || tool !== null);
   // Escape leaves a field typed in first, then the tool; whatever is open
@@ -104,14 +84,14 @@
     event.preventDefault();
     tools.close();
   }
-  // A tool in full keeps the column as Work does, as the rail beside it;
+  // A tool in full keeps the column as the rail beside it;
   // put away, the column stays put away.
-  let railed = $derived(!fullColumnShown() && (inWork || (browserPage.toolPage() && !isHidden())));
+  let railed = $derived(!fullColumnShown() && browserPage.toolPage() && !isHidden());
   let compact = $derived(!fullColumnShown() && (railed || tool !== null || isCompact()));
-  // Work's rail and Settings' sections want the column in view; a tool opened
+  // Settings' sections want the column in view; a tool opened
   // while the column is put away comes out on the card instead.
   $effect(() => {
-    holdShown(navigating || inWork);
+    holdShown(navigating);
   });
 
   // Hidden, the column waits off to the side, beneath the page, and comes
@@ -145,11 +125,7 @@
       getComputedStyle(document.documentElement).getPropertyValue("--ease-sidebar").trim() ||
       "ease-out",
   });
-  let workBefore = untrack(() => inWork);
   $effect(() => {
-    const work = untrack(() => inWork);
-    const fromWork = hidden && workBefore && !work;
-    workBefore = work;
     if (!hidden && untrack(() => away && peeking && overPage && !reducedMotion())) {
       // Shown from the card, the card is the column at once, its window
       // controls with it, while native slides the page out from beside it;
@@ -188,7 +164,7 @@
     if (untrack(() => away)) return;
     // Back from Work, the rail it held out goes straight back to being the
     // card: the column it would open into is never seen.
-    if (reducedMotion() || fromWork) {
+    if (reducedMotion()) {
       away = true;
       return;
     }
@@ -531,15 +507,7 @@
               main.animate([{ translate: `${shift}px 0` }, { translate: "0 0" }], pushTiming());
           });
       }
-      // Work holds the column out until the effects after this pass. A
-      // hidden Browse column has no visible marks to fly to or from.
-      const hiddenSwitch =
-        inWork !== settledInWork &&
-        sidebarMode() === "hidden" &&
-        !fullColumnShown() &&
-        !navigating &&
-        (!inWork || (away && !peeking));
-      if (widthOnly || hiddenSwitch) {
+      if (widthOnly) {
         morph = null;
         reshaping = false;
         reshapingClosing = false;
@@ -693,7 +661,7 @@
       launcher={tool !== null && !fullColumnShown()}
       ontoggle={toggleShape}
       pageControls={!railed}
-      search={!railed || inWork}
+      search={!railed}
     />{/if}
   <div
     bind:this={columns}

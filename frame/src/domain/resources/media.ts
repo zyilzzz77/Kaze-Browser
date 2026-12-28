@@ -1,21 +1,8 @@
-import type {
-  WorkRecordMediaRefV1,
-  MediaAssetV1_Deserialize as MediaAssetV1,
-} from "$shared/ipc/bindings";
 import { IS_MAC } from "$shared/platform";
-
-export type { MediaAssetV1 };
 
 const DIGEST = /^[0-9a-f]{64}$/;
 const PROFILE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const STEP_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const base = IS_MAC ? "zephium-media://localhost/" : "http://zephium-media.localhost/";
-
-/** The newest frame of one agent page; the generation only busts caches. */
-export function pageFrameUrl(attempt: string, step: string, generation: number): string | null {
-  if (!STEP_ID.test(attempt) || !STEP_ID.test(step) || !Number.isInteger(generation)) return null;
-  return `${base}frame/${attempt}/${step}/${generation}`;
-}
 
 /**
  * The privileged media route for one admitted blob. Rust serves only images
@@ -36,29 +23,4 @@ export function mediaSize(bytes: number): string {
   // 1.0 MB, so step into the next unit rather than print its base twice.
   if (kilobytes < 1024) return `${kilobytes} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** The host serves this exact immutable profile and record; it never fetches a URL. */
-export function recordMediaUrl(media: WorkRecordMediaRefV1): string | null {
-  if (
-    !PROFILE.test(media.profile) ||
-    !DIGEST.test(media.source) ||
-    !DIGEST.test(media.digest) ||
-    media.width < 1 ||
-    media.width > 320 ||
-    media.height < 1 ||
-    media.height > 240
-  )
-    return null;
-  const encoded = btoa(JSON.stringify(media))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
-  return `${base}record/${encoded}`;
-}
-export type WorkPicture = { profile: string; digest: string; record?: WorkRecordMediaRefV1 };
-export function pictureUrl(picture: WorkPicture, width = 720): string | null {
-  return picture.record
-    ? recordMediaUrl(picture.record)
-    : mediaUrl(picture.profile, picture.digest, width);
 }

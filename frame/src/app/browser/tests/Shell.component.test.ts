@@ -32,7 +32,6 @@ const native = vi.hoisted(() => ({
 
 // The new tab is drawn here as on macOS; NewTabMaterial covers Windows' caption band.
 vi.mock("$shared/platform", () => ({ IS_MAC: true, IS_WINDOWS: false }));
-vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
@@ -148,55 +147,7 @@ test("Settings takes the whole column and returns to the same web tab", async ()
   );
 });
 
-test("Work keeps the column as the rail of tabs, and a tab chosen there opens over the canvas", async () => {
-  await surface.init();
-  await tabs.init();
-  const tab = tabFixture();
-  emitNativeEvent("itemsChanged", {
-    projection_revision: revision(43),
-    profile: { id: "profile", name: "Personal", kind: "default" },
-    spaces: [spaceFixture("space", "Home")],
-    active_space_id: "space",
-    nodes: [],
-    tabs: [tab],
-    active: tab.id,
-    split_group: null,
-  });
-  const screen = await render(Shell);
-  const column = screen.container.querySelector("aside")!;
-  expect(screen.container.querySelector(".shelf")).not.toBeNull();
-
-  emitNativeEvent("uiCommand", "browser.work");
-  await expect.poll(() => column.style.width).toBe("56px");
-  await expect.poll(() => screen.container.querySelector("[data-work-stage-stub]")).not.toBeNull();
-  // The account closes the rail, where Browse keeps its tools.
-  await expect.element(screen.getByRole("button", { name: "Account" })).toBeVisible();
-  await page.viewport(900, 640);
-  const rail = page.elementLocator(column);
-  await rail.screenshot({ path: "../../../../../target/work-shell/rail-work.png" });
-  await screen.getByRole("button", { name: "Work", exact: true }).click();
-  await expect.element(screen.getByRole("button", { name: "Browse", exact: true })).toBeVisible();
-  await new Promise((done) => setTimeout(done, 400));
-  await rail.screenshot({ path: "../../../../../target/work-shell/rail-work-open.png" });
-  await userEvent.keyboard("{Escape}");
-  // The same column, not a new one: the rail, its tabs, no tool case.
-  expect(screen.container.querySelector("aside")).toBe(column);
-  expect(screen.container.querySelector(".shelf")).toBeNull();
-  const rowSelector = `[data-zephium-tab-id="${tab.id}"] button`;
-  await expect.poll(() => screen.container.querySelector(rowSelector)).not.toBeNull();
-  const row = screen.container.querySelector<HTMLElement>(rowSelector)!;
-  const { tabRequest } = await import("$session/work-tab.svelte");
-  row.click();
-  await expect.poll(() => tabRequest()?.tab).toBe(tab.id);
-  expect(surface.currentPage()).toBe("work");
-
-  emitNativeEvent("uiCommand", "browser.return");
-  await expect.poll(() => screen.container.querySelector(".shelf")).not.toBeNull();
-  expect(screen.container.querySelector("aside")).toBe(column);
-  await expect.poll(() => screen.container.querySelector(".account-trigger")).toBeNull();
-});
-
-test("leaving Work or Settings gives back the column the window had", async () => {
+test("leaving Settings gives back the column the window had and omits Work mode controls", async () => {
   await surface.init();
   await tabs.init();
   const tab = tabFixture();
@@ -220,15 +171,8 @@ test("leaving Work or Settings gives back the column the window had", async () =
     toggle: !!screen.container.querySelector('[aria-label="Toggle sidebar"]'),
     modes: !!screen.container.querySelector('[aria-label="Switch between Browse and Work"]'),
   });
-  const browse = { width: expanded, resize: true, toggle: true, modes: true };
+  const browse = { width: expanded, resize: true, toggle: true, modes: false };
   expect(shown()).toEqual(browse);
-
-  for (let round = 0; round < 2; round++) {
-    emitNativeEvent("uiCommand", "browser.work");
-    await expect.poll(() => column.style.width).toBe("56px");
-    emitNativeEvent("uiCommand", "browser.return");
-    await expect.poll(shown).toEqual(browse);
-  }
 
   emitNativeEvent("uiCommand", "browser.settings");
   await expect

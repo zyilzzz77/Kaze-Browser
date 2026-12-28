@@ -1,4 +1,4 @@
-import { languageName } from "$domain/voice";
+import { languageName } from "$shared/lib/language-name";
 import * as m from "$shared/i18n/messages";
 import { getLocale } from "$shared/i18n/runtime";
 import type { TranslateReasonView } from "$shared/ipc/bindings";

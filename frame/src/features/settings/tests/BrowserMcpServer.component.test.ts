@@ -2,7 +2,7 @@ import "$styles/global.css";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import type { BrowserMcpStatus, WorkConnectionsResponseV1 } from "$shared/ipc/bindings";
+import type { BrowserMcpStatus } from "$shared/ipc/bindings";
 import { mcpApp, mcpClient, mcpStatus } from "$shared/testing/browser-mcp";
 import { revision, spaceFixture } from "$shared/testing/fixtures";
 import { emitNativeEvent } from "$shared/testing/native-events";
@@ -40,7 +40,6 @@ vi.mock("$shared/ipc/bindings", async () => {
     browserMcpNewToken: native.newToken,
     browserMcpCopy: native.copy,
     browserMcpApps: async () => [mcpApp()],
-    workConnections: native.connections,
   });
 });
 
@@ -101,15 +100,6 @@ beforeEach(async () => {
   native.token.mockResolvedValue(SECRET);
   native.newToken.mockResolvedValue(true);
   native.copy.mockResolvedValue(true);
-  native.connections.mockImplementation(
-    async (profile: string): Promise<WorkConnectionsResponseV1> => ({
-      version: 1,
-      profile,
-      clis: [],
-      servers: [],
-      error: null,
-    }),
-  );
   await page.viewport(1000, 2200);
 });
 afterEach(() => {
@@ -169,12 +159,10 @@ test("neither status events nor a reloading session reset a port half typed", as
   await told({ clients: [mcpClient()], port: 47831 });
   emitNativeEvent("uiCommand", "preference.mcp.allow-js=true");
   emitNativeEvent("uiCommand", "preference.mcp.port=47831");
-  // Another profile's session, then the private window: all below is new.
+  // Another profile's session, then the private window: the port input stays intact.
   showProfile("default", "other");
   showProfile("incognito");
-  await expect.element(page.getByText("regular profile", { exact: false }).first()).toBeVisible();
   showProfile("default");
-  await expect.element(page.getByRole("button", { name: "Add…" })).toBeVisible();
   expect(port().element()).toBe(field);
   expect(document.activeElement).toBe(field);
   expect((field as HTMLInputElement).selectionStart).toBe(1);

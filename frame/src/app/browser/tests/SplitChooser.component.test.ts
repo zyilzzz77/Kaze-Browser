@@ -21,7 +21,6 @@ const native = vi.hoisted(() => ({
   hidden: vi.fn(async (_hidden: boolean) => {}),
 }));
 
-vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 vi.mock("$features/tools", () => ({ loadToolSlot: () => import("./SplitToolStub.svelte") }));
 vi.mock("$features/notes", () => ({ loadNotesPage: () => import("./StageStub.svelte") }));
 vi.mock("$shared/lib/motion", async (original) => ({

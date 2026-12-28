@@ -9,15 +9,10 @@ test("every settings page a menu or command names is the one that opens", () => 
     "account",
     "profiles",
     "newtab",
-    "ai",
-    "sites",
     "focus",
     "appearance",
     "tabs",
     "performance",
-    "work",
-    "skills",
-    "memory",
     "mcp",
     "features",
     "search",
@@ -37,11 +32,11 @@ test("Search opens at Search whichever page Settings was last left on", () => {
   expect(section()).toBe("search");
 });
 
-test("a connection link decodes its service and a malformed link still opens Connections", () => {
-  handleNativeSection("settings.section.connections.L%69near");
+test("Browser MCP section link opens MCP settings at its enable switch", () => {
+  handleNativeSection("settings.section.mcp.server");
   expect(section()).toBe("mcp");
-  expect(highlighted()).toBe("connection.linear");
-  handleNativeSection("settings.section.connections.%E0%A4%A");
+  expect(highlighted()).toBe("mcp.enabled");
+  handleNativeSection("settings.section.connections");
   expect(section()).toBe("mcp");
   expect(highlighted()).toBeNull();
 });

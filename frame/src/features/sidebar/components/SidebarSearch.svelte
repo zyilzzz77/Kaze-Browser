@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { surface } from "$domain/surface";
   import { tabs } from "$domain/tabs";
   import * as m from "$shared/i18n/messages";
   import { commands } from "$shared/ipc/bindings";
@@ -9,7 +8,7 @@
   let { small = false }: { small?: boolean } = $props();
 
   function editAddress() {
-    const tab = surface.currentPage() === "work" ? null : tabs.activeTab();
+    const tab = tabs.activeTab();
     if (tab?.url && (tab.content ?? "web") === "web") void commands.launcherEdit(tab.id, tab.url);
     else void commands.runCommand("launcher.toggle");
   }

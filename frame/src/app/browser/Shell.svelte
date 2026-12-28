@@ -1,6 +1,5 @@
 <script lang="ts">
-  const loadWorkWorkspace = () => import("./WorkWorkspace.svelte");
-  // Loaded on the first visit to Work, the only place it shows.
+  // Loaded lazily so the account button stays off the startup graph.
   let accountButton: ReturnType<typeof importAccountButton> | null = null;
   function importAccountButton() {
     return import("$features/account").then((account) => account.loadAccountButton());
@@ -64,7 +63,6 @@
   import { loadNavigationError, loadTabCapacityState } from "$features/tabs";
   import { selectionGlide } from "$features/tabs";
   import * as tabDrag from "$session/tab-drag.svelte";
-  import { requestTab } from "$session/work-tab.svelte";
   import { expanded as sidebarWidth, expandBriefly } from "$session/sidebar-mode.svelte";
   import { uiCommands as ui } from "$domain/ui-commands";
   import { airspaceCut } from "$session/airspace.svelte";
@@ -108,7 +106,6 @@
   import { loadNewTabSearch } from "$features/search";
   import { loadNewTab } from "$features/newtab";
   import {
-    ModeTabs,
     PrivateBar,
     PrivateReturn,
     Sidebar,
@@ -318,7 +315,6 @@
     splitGeneration++;
     releaseSplit?.();
   });
-  let inWork = $derived(browserPage.currentPage() === "work");
   // Every "Open Downloads" lands on the full page, which hosts the download
   // manager and exists in both chrome shapes; the tool column does not.
   const openDownloads = () => void browserPage.open("downloads");
@@ -327,20 +323,10 @@
     toolHost.activeTool() !== null || browserPage.currentPage() === "settings",
   );
   // A tool in full keeps the same rail beside its page, under the window's
-  // own head, as Work does.
+  // own head.
   let toolPage = $derived(browserPage.toolPage());
   let besideRail = $derived(paneled || toolPage);
   let incognito = $derived(tabs.profile()?.kind === "incognito");
-  // The column's body settles in only when the environment changes, never on launch.
-  let modeSwitched = $state(false);
-  let shownMode: boolean | null = null;
-  $effect(() => {
-    const next = inWork;
-    untrack(() => {
-      if (shownMode !== null && shownMode !== next) modeSwitched = true;
-      shownMode = next;
-    });
-  });
 
   // Kept sites fill the row beside the tool shelf first; the rest stack in
   // rows of even columns above it. The floor is the narrowest a tile may get
@@ -565,9 +551,7 @@
       finishSplit();
       return;
     }
-    // In Work a tab opens over the canvas; the work stays where it is.
-    if (inWork) requestTab(id);
-    else tabs.activate(id);
+    tabs.activate(id);
   }
 
   // The optional top tab bar: the same chrome state and tab store laid out
@@ -738,15 +722,6 @@
                 >
                   {#snippet children(View)}<View />{/snippet}
                 </LazyView>
-              {:else if browserPage.currentPage() === "work"}
-                {#key tabs.profile()?.id}<LazyView
-                    loader={loadWorkWorkspace}
-                    loadingLabel={m.surface_loading()}
-                    failureLabel={m.surface_render_failed()}
-                    retryLabel={m.surface_retry()}
-                  >
-                    {#snippet children(View)}<View />{/snippet}
-                  </LazyView>{/key}
               {:else if browserPage.currentPage() === "notes"}
                 {#key tabs.profile()?.id}<LazyView
                     loader={loadNotesPage}
@@ -817,7 +792,6 @@
   class="shell flex h-screen w-screen p-2"
   data-tauri-drag-region
   data-layout={topBar ? "top" : "sidebar"}
-  class:pb-0={inWork && !topBar}
   data-caption={IS_WINDOWS || undefined}
   data-zephium-active-tab={tabs.activeId() ?? ""}
   data-zephium-surface={browserPage.currentPage() ?? "browse"}
@@ -834,17 +808,11 @@
       <!-- Every empty part of both rows moves the window. A bare drag region
            would answer only for itself and shut its children out of that. -->
       <header class="top-toolbar" data-tauri-drag-region="deep">
-        <!-- Workspace context: which Space, and Browse or Work. -->
+        <!-- Workspace context: Space switcher and page navigation anchored cleanly at the left edge. -->
         <div class="toolbar-left">
           <div class="top-space" data-tauri-drag-region="false"><SpaceBar /></div>
-          {#if !incognito && preferences.enabled("work")}<div
-              class="top-modes"
-              data-tauri-drag-region="false"
-            >
-              <ModeTabs compact standalone />
-            </div>{/if}
         </div>
-        <!-- Back, forward and reload stand beside the mode switch, and never
+        <!-- Back, forward and reload stand beside the Space switcher and never
              yield: the Space name and the address do. -->
         <div
           class="top-nav"
@@ -997,119 +965,106 @@
   {:else}
     <Sidebar>
       {#snippet browserBody(compact, sidebarVisible)}
-        {#if compact && (inWork || besideRail)}
-          {#if !inWork && !(toolPage && !paneled)}<AddressField {compact} /><StoreInstallRail
-            /><DownloadButton /><McpButton />{/if}
+        {#if compact && besideRail}
+          {#if !(toolPage && !paneled)}<AddressField {compact} /><StoreInstallRail /><DownloadButton
+            /><McpButton />{/if}
           {#if paneled && IS_WINDOWS}
-            {#if browserPage.currentPage() === "settings"}<ModeTabs compact standalone />{/if}
             <div class="rail-search"><SidebarSearch /></div>
-          {:else if paneled}<ModeTabs compact standalone />{/if}
+          {/if}
         {:else if compact}<AddressField {compact} /><StoreInstallRail /><DownloadButton /><McpButton
           />
         {:else}<div
             class="sidebar-head"
             data-tight={(browserMcp.clients().length > 0 && sidebarWidth() < 270) || undefined}
           >
-            {#if !incognito && preferences.enabled("work")}<ModeTabs />{:else}<span
-                class="sidebar-head-spacer"
-              ></span>{/if}
+            <span class="sidebar-head-spacer"></span>
             <McpButton compact />
             <DownloadButton compact />
             {#if !incognito}<BookmarksMenuButton compact />{/if}
           </div>{/if}
-        <!-- One column in both environments: only what it lists changes, and the
-           new list settles in where the old one was. -->
-        {#key inWork}<div class="sidebar-mode-body" data-arriving={modeSwitched}>
-            {#if compact}
-              <TabRail
-                entries={besideRail && !inWork ? railCurrent : railTabs}
-                closable={railClosable}
-                onSelect={selectTab}
-                switcher={besideRail && !inWork ? openSwitcher : undefined}
-                spaces={!inWork}
-                roomy={besideRail || inWork}
-              />
-            {:else}
-              <!--
+        <div class="sidebar-mode-body">
+          {#if compact}
+            <TabRail
+              entries={besideRail ? railCurrent : railTabs}
+              closable={railClosable}
+              onSelect={selectTab}
+              switcher={besideRail ? openSwitcher : undefined}
+              spaces={true}
+              roomy={besideRail}
+            />
+          {:else}
+            <!--
             The switch sits above the address field because it governs the
             whole column, field included; the tray rides the field itself,
             because everything in it acts on the page the field names.
           -->
-              <AddressField {compact} {sidebarVisible}>
-                {#snippet trailing(page)}
-                  <AutofillIndicatorButton />
-                  <TranslateButton />
-                  <StarButton />
-                  <UtilityTray
-                    label={page === null
-                      ? m.utilities()
-                      : page.warning
-                        ? m.site_info_label_status({ status: page.warning })
-                        : m.site_info_label()}
-                    warning={page?.warning}
-                  >
-                    {#snippet children(open)}
-                      {#snippet siteHead(name: string | null, control?: Snippet)}
-                        <SiteHead {page} label={name}>{@render control?.()}</SiteHead>
-                      {/snippet}
-                      <BlockerShield {open} head={page ? siteHead : undefined} />
-                      <ExtensionsSection />
-                      {#if open}<ClipboardTrayRow
-                        />{#await loadScreenshotTrayRow() then { default: ScreenshotTrayRow }}<ScreenshotTrayRow
-                          />{/await}{/if}
-                      <SiteDetails {page} {open} />
+            <AddressField {compact} {sidebarVisible}>
+              {#snippet trailing(page)}
+                <AutofillIndicatorButton />
+                <TranslateButton />
+                <StarButton />
+                <UtilityTray
+                  label={page === null
+                    ? m.utilities()
+                    : page.warning
+                      ? m.site_info_label_status({ status: page.warning })
+                      : m.site_info_label()}
+                  warning={page?.warning}
+                >
+                  {#snippet children(open)}
+                    {#snippet siteHead(name: string | null, control?: Snippet)}
+                      <SiteHead {page} label={name}>{@render control?.()}</SiteHead>
                     {/snippet}
-                  </UtilityTray>
-                {/snippet}
-              </AddressField>
-              <!-- Work floats its page over the whole window, sidebar included. -->
-              {#if !inWork}<SidebarPagePermission />{/if}
-              {#if bookmarksBar && !inWork && !incognito}<BookmarksSidebarSection />{/if}
+                    <BlockerShield {open} head={page ? siteHead : undefined} />
+                    <ExtensionsSection />
+                    {#if open}<ClipboardTrayRow
+                      />{#await loadScreenshotTrayRow() then { default: ScreenshotTrayRow }}<ScreenshotTrayRow
+                        />{/await}{/if}
+                    <SiteDetails {page} {open} />
+                  {/snippet}
+                </UtilityTray>
+              {/snippet}
+            </AddressField>
+            <SidebarPagePermission />
+            {#if bookmarksBar && !incognito}<BookmarksSidebarSection />{/if}
 
-              <HidingBar />
-              {#if splitting}<div class="flex shrink-0 items-center gap-1 px-3 pb-1">
-                  <p class="flex-1 text-[12px] text-accent" aria-live="polite">
-                    {m.choose_split()}
-                  </p>
-                  <Button variant="ghost" bind:ref={splitCancel} onclick={() => finishSplit()}>
-                    {m.action_cancel()}
-                  </Button>
-                </div>{/if}
-              <SidebarBody
-                bind:this={sidebarBody}
-                pinned={tree.pinned}
-                today={tree.today}
-                {splitting}
-                onSelect={selectTab}
-              >
-                {#snippet extras()}<PinnedExtensions />{/snippet}
-              </SidebarBody>
-              <!-- Brief notices and downloads sit at the foot of the column, by the dock. -->
-              <SidebarNotice />
-              {#if tabs.profile()?.id}<DownloadStatus
-                  profile={tabs.profile()!.id}
-                  onopen={openDownloads}
-                />{/if}
-              <UpdateNotice view="cards" />
-              <PrivateReturn />
-              {@render player(false)}
-            {/if}
-          </div>{/key}
-      {/snippet}{#snippet dock(
-        compact,
-      )}{#snippet accountFoot()}{#await loadAccountButton() then { default: AccountButton }}<AccountButton
-              name={tabs.profile()?.name ?? ""}
-            />{/await}{/snippet}{#if compact && incognito}{@render player(true)}<PrivateBar
+            <HidingBar />
+            {#if splitting}<div class="flex shrink-0 items-center gap-1 px-3 pb-1">
+                <p class="flex-1 text-[12px] text-accent" aria-live="polite">
+                  {m.choose_split()}
+                </p>
+                <Button variant="ghost" bind:ref={splitCancel} onclick={() => finishSplit()}>
+                  {m.action_cancel()}
+                </Button>
+              </div>{/if}
+            <SidebarBody
+              bind:this={sidebarBody}
+              pinned={tree.pinned}
+              today={tree.today}
+              {splitting}
+              onSelect={selectTab}
+            >
+              {#snippet extras()}<PinnedExtensions />{/snippet}
+            </SidebarBody>
+            <!-- Brief notices and downloads sit at the foot of the column, by the dock. -->
+            <SidebarNotice />
+            {#if tabs.profile()?.id}<DownloadStatus
+                profile={tabs.profile()!.id}
+                onopen={openDownloads}
+              />{/if}
+            <UpdateNotice view="cards" />
+            <PrivateReturn />
+            {@render player(false)}
+          {/if}
+        </div>
+      {/snippet}{#snippet dock(compact)}{#if compact && incognito}{@render player(true)}<PrivateBar
             compact
-          />{:else if compact}{@render player(
-            true,
-          )}{#if tabs.profile()?.id && !inWork}<DownloadPulse
+          />{:else if compact}{@render player(true)}{#if tabs.profile()?.id}<DownloadPulse
               profile={tabs.profile()?.id ?? ""}
             />{/if}<PrivateReturn compact /><UpdateNotice view="glyph" onabout={openAbout} /><Dock
             compact
             roomy={besideRail}
-            tools={!inWork}
-            foot={inWork ? accountFoot : undefined}
+            tools={true}
           >
             {#snippet sites()}<EssentialsRail
                 entries={railEssentials}
@@ -1319,18 +1274,6 @@
     min-height: 0;
   }
 
-  .sidebar-mode-body[data-arriving="true"] {
-    /* Release the opacity backdrop root after entry so descendant menus can blur. */
-    animation: mode-body-in var(--motion-slow) var(--ease-emphasized) backwards;
-  }
-
-  @keyframes mode-body-in {
-    from {
-      opacity: 0;
-      translate: 0 6px;
-    }
-  }
-
   /* ---- Top tab bar layout (optional; the left sidebar stays the default) ---- */
   .shell[data-layout="top"] {
     flex-direction: column;
@@ -1383,7 +1326,7 @@
     gap: 8px;
     height: 44px;
     min-width: 0;
-    padding-inline: 8px;
+    padding-inline: var(--menu-item-inset);
   }
 
   /* Shrinks ahead of the address: a truncated Space name costs less than a
@@ -1503,18 +1446,6 @@
     max-width: min(312px, calc(100vw - 120px));
   }
 
-  .top-modes {
-    display: flex;
-    flex: none;
-    align-items: center;
-  }
-
-  /* The room a rail keeps around the switch would lift it off this row's
-     midline. */
-  .top-toolbar .top-modes :global(.mode-switch) {
-    margin-block: 0;
-  }
-
   /* Pinned extensions are the one right-hand item that yields: they clip
      before the address shrinks below its floor or anything overlaps. */
   .top-extensions {
@@ -1540,22 +1471,15 @@
   /* The native minimum in CSS pixels once Windows text scaling is up: 680
      becomes 544 at 125%. The controls that stay still never overlap. */
   @media (width < 660px) {
-    .top-modes,
     .top-bookmarks {
       display: none;
     }
   }
 
   /* An agent's button comes on top of what the row already holds. It must stay
-     in sight, so the bookmarks and then the mode switch make room for it. */
+     in sight, so bookmarks make room for it at narrow widths. */
   @media (width < 760px) {
     .toolbar-right:has(.top-mcp) .top-bookmarks {
-      display: none;
-    }
-  }
-
-  @media (width < 680px) {
-    .top-toolbar:has(.top-mcp) .top-modes {
       display: none;
     }
   }

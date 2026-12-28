@@ -41,9 +41,7 @@
     "@tiptap/extension-strike": "3.35.2",
     "@tiptap/extension-text": "3.35.2",
     "@tiptap/pm": "3.35.2",
-    "@xyflow/svelte": "1.7.1",
     "bits-ui": "2.24.1",
-    "elkjs": "0.12.2",
     "marked": "18.4.2",
     "svelte": "5.61.1"
   },

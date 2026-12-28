@@ -13,7 +13,6 @@ import * as notices from "$session/notice.svelte";
 import Shell from "../Shell.svelte";
 
 const native = vi.hoisted(() => ({ load: vi.fn<() => Promise<void>>(), clear: vi.fn() }));
-vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 vi.mock("$features/settings", async (original) => {
   const views = await original<typeof import("$features/settings")>();
   return {

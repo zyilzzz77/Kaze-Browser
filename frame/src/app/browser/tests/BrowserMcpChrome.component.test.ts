@@ -17,7 +17,6 @@ const native = vi.hoisted(() => ({
   accepts: true,
 }));
 vi.mock("$shared/platform", () => ({ IS_MAC: false, IS_WINDOWS: true }));
-vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({

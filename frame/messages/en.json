@@ -889,7 +889,7 @@
   "essential_move_failed": "Could not move this tab. Try again.",
   "section_models": "Models",
   "section_models_description": "",
-  "section_mcp": "Connections",
+  "section_mcp": "Browser MCP",
   "section_mcp_description": "Command-line tools and MCP servers Work can use as you.",
   "section_mcp_server_description": "The apps on this computer that may use Zephium as you.",
   "section_skills": "Skills",
