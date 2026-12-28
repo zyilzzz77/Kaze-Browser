@@ -10,7 +10,7 @@ pub(crate) const READ_PAGES: &str = "browser_read_pages";
 
 /// Tools whose answers can be long. Claude Code puts a long answer in a file
 /// unless the tool says how long it may be.
-const LONG_ANSWERS: [&str; 8] = [
+const LONG_ANSWERS: [&str; 10] = [
     "browser_list_tabs",
     "browser_search",
     "browser_snapshot",
@@ -19,6 +19,8 @@ const LONG_ANSWERS: [&str; 8] = [
     "browser_console_logs",
     NETWORK,
     EVALUATE,
+    "web_fetch",
+    "browser_maps_research",
 ];
 
 /// The tools the person has switched on beside the ordinary ones.
@@ -60,6 +62,11 @@ pub(super) enum Kind {
         max: u64,
     },
     Choice(&'static [&'static str]),
+    /// A JSON object mapping header names to string values.
+    Headers {
+        max_entries: usize,
+        max_value: usize,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -130,7 +137,7 @@ const CHANGES: Field = optional(
 );
 const URL: Field = required("url", Kind::Url, "Full http:// or https:// address.");
 
-static TOOLS: [Tool; 27] = [
+static TOOLS: [Tool; 30] = [
     Tool {
         name: "browser_list_tabs",
         title: "List tabs",
@@ -266,7 +273,7 @@ static TOOLS: [Tool; 27] = [
     Tool {
         name: "browser_wait",
         title: "Wait",
-        about: "Wait for one thing: give exactly one of selector, text, load, network_idle or ms.",
+        about: "Wait for one thing: give exactly one of selector, text, url_contains, load, network_idle, network_quiet_ms or ms.",
         effect: Effect::Reads,
         fields: &[
             optional(
@@ -280,6 +287,11 @@ static TOOLS: [Tool; 27] = [
                 "Until the page shows this text.",
             ),
             optional(
+                "url_contains",
+                Kind::Text { max: 1_000 },
+                "Until the tab's URL contains this substring.",
+            ),
+            optional(
                 "load",
                 Kind::Flag { default: false },
                 "Until the page has loaded.",
@@ -287,7 +299,16 @@ static TOOLS: [Tool; 27] = [
             optional(
                 "network_idle",
                 Kind::Flag { default: false },
-                "Until the page's requests have settled.",
+                "Until the page's requests have settled (500 ms quiet).",
+            ),
+            optional(
+                "network_quiet_ms",
+                Kind::Number {
+                    default: 0,
+                    min: 100,
+                    max: 10_000,
+                },
+                "Until the page's requests have been quiet for this many milliseconds.",
             ),
             optional(
                 "ms",
@@ -657,6 +678,130 @@ static TOOLS: [Tool; 27] = [
             TAB,
         ],
     },
+    Tool {
+        name: "web_fetch",
+        title: "Fetch a web URL",
+        about: "Fetch a public http:// or https:// URL directly in native Rust with SSRF protection, per-hop redirect validation, bounded decompression, and clean extraction modes (markdown, text, links, json, raw, metadata).",
+        effect: Effect::ReadsTheWeb,
+        fields: &[
+            URL,
+            optional(
+                "method",
+                Kind::Choice(&["GET", "POST", "HEAD", "PUT", "DELETE"]),
+                "HTTP method. Default: GET.",
+            ),
+            optional(
+                "headers",
+                Kind::Headers {
+                    max_entries: 32,
+                    max_value: 2_048,
+                },
+                "Optional HTTP request headers (hop-by-hop/forbidden headers are rejected).",
+            ),
+            optional(
+                "body",
+                Kind::Exact { max: 262_144 },
+                "Optional UTF-8/JSON request body for POST/PUT/DELETE.",
+            ),
+            optional(
+                "mode",
+                Kind::Choice(&["markdown", "text", "links", "json", "raw", "metadata"]),
+                "Response extraction mode. Default: markdown.",
+            ),
+            optional(
+                "max_bytes",
+                Kind::Number {
+                    default: 524_288,
+                    min: 1_024,
+                    max: 4_194_304,
+                },
+                "Maximum decompressed response bytes (default 512 KiB, hard cap 4 MiB).",
+            ),
+            optional(
+                "timeout_ms",
+                Kind::Number {
+                    default: 15_000,
+                    min: 1_000,
+                    max: 30_000,
+                },
+                "Request timeout in milliseconds (default 15000, cap 30000).",
+            ),
+            optional(
+                "follow_redirects",
+                Kind::Flag { default: true },
+                "Follow up to 5 HTTP redirects with per-hop SSRF and cross-origin header stripping.",
+            ),
+        ],
+    },
+    Tool {
+        name: "browser_input_rich",
+        title: "Type in rich editor",
+        about: "Type reliably into standard inputs or contenteditable rich editors (Lexical, Draft.js, Slate, React controlled inputs on Instagram/X/TikTok/YouTube/Threads/Facebook). Give exactly one of ref or selector.",
+        effect: Effect::Destroys,
+        fields: &[
+            REF,
+            SELECTOR,
+            required(
+                "text",
+                Kind::Exact { max: 20_000 },
+                "Text to insert.",
+            ),
+            optional(
+                "clear_first",
+                Kind::Flag { default: false },
+                "Clear existing editor content before inserting.",
+            ),
+            optional(
+                "press_enter",
+                Kind::Flag { default: false },
+                "Press Enter after inserting.",
+            ),
+            TAB,
+        ],
+    },
+    Tool {
+        name: "browser_maps_research",
+        title: "Research Maps & transit",
+        about: "Extract structured places (restaurants, ratings, addresses, hours, stations) or public transit/driving/walking directions (KRL, MRT, LRT, TransJakarta, bus segments) from Google Maps, or run a lightweight OpenStreetMap/Nominatim lookup.",
+        effect: Effect::ReadsTheWeb,
+        fields: &[
+            required(
+                "action",
+                Kind::Choice(&["search_places", "get_directions", "osm_lookup"]),
+                "Research action to run.",
+            ),
+            optional(
+                "query",
+                Kind::Text { max: 400 },
+                "Search query for search_places or osm_lookup (e.g. 'kuliner dekat Stasiun Sudirman').",
+            ),
+            optional(
+                "origin",
+                Kind::Text { max: 300 },
+                "Starting point for get_directions.",
+            ),
+            optional(
+                "destination",
+                Kind::Text { max: 300 },
+                "Destination for get_directions.",
+            ),
+            optional(
+                "travel_mode",
+                Kind::Choice(&["transit", "driving", "walking", "two_wheeler"]),
+                "Travel mode for get_directions. Default: transit.",
+            ),
+            optional(
+                "max_results",
+                Kind::Number {
+                    default: 10,
+                    min: 1,
+                    max: 25,
+                },
+                "Maximum number of places or route options to extract.",
+            ),
+            TAB,
+        ],
+    },
 ];
 
 pub(crate) fn find(name: &str) -> Option<&'static Tool> {
@@ -748,6 +893,11 @@ impl Field {
             Kind::Choice(choices) => {
                 json!({"type": "string", "description": self.about, "enum": choices})
             }
+            Kind::Headers { .. } => json!({
+                "type": "object",
+                "description": self.about,
+                "additionalProperties": {"type": "string"},
+            }),
         }
     }
 }
@@ -765,12 +915,15 @@ mod tests {
     #[test]
     fn every_schema_is_closed_and_every_tool_is_annotated() {
         let tools = listing(EVERY);
-        assert_eq!(tools.len(), 27);
+        assert_eq!(tools.len(), 30);
         let names: HashSet<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 27);
+        assert_eq!(names.len(), 30);
         for tool in &tools {
             let name = tool["name"].as_str().unwrap();
-            assert!(name.starts_with("browser_"));
+            assert!(
+                name.starts_with("browser_") || name == "web_fetch",
+                "{name}"
+            );
             assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{name}");
             assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
             assert!(!tool["description"].as_str().unwrap().is_empty(), "{name}");
@@ -790,17 +943,17 @@ mod tests {
             let has = |name: &str| tools.iter().any(|tool| tool["name"] == name);
             (has(EVALUATE), has(NETWORK), tools.len())
         };
-        assert_eq!(named(false, false), (false, false, 25));
-        assert_eq!(named(true, false), (true, false, 26));
-        assert_eq!(named(false, true), (false, true, 26));
-        assert_eq!(named(true, true), (true, true, 27));
+        assert_eq!(named(false, false), (false, false, 28));
+        assert_eq!(named(true, false), (true, false, 29));
+        assert_eq!(named(false, true), (false, true, 29));
+        assert_eq!(named(true, true), (true, true, 30));
     }
 
-    /// Every agent reads all of it in every session.
+    /// Every agent reads all of it in every session; scaled for 30+ tools.
     #[test]
     fn the_list_stays_short() {
         let long = serde_json::to_string(&listing(Allowed::default())).unwrap();
-        assert!(long.len() < 20_000, "{} bytes", long.len());
+        assert!(long.len() < 28_000, "{} bytes", long.len());
     }
 
     /// Shown by default, a tab takes the place of what the person looks at.

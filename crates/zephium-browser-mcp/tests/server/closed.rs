@@ -72,7 +72,7 @@ async fn closed_zephium_still_lists_tools_and_wakes_once_for_ten_calls() {
         .ask(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
         .await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 25);
+    assert_eq!(tools.len(), 28);
     assert!(tools.iter().all(|tool| tool["name"] != "browser_evaluate"));
     let pong = agent
         .ask(&json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}))

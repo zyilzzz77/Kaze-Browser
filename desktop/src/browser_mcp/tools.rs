@@ -46,8 +46,6 @@ pub(super) const REST_LIMIT: Duration = Duration::from_secs(6);
 const QUIET_LIMIT: Duration = Duration::from_secs(4);
 /// For closing several tabs; the server ends the whole call at 30 s.
 const CLOSE_LIMIT: Duration = Duration::from_secs(20);
-/// The network counts as idle when no file came in for this long.
-const IDLE_MS: u64 = 500;
 /// How long a call waits for another one on the same tab.
 pub(super) const TURN_LIMIT: Duration = Duration::from_secs(10);
 /// What the shell needs to answer; it normally takes far less than 1 ms.
@@ -160,6 +158,48 @@ impl Tools {
                 message,
                 timeout_ms,
             } => self.hand_off(caller, tab, message, timeout_ms).await,
+            ToolCall::WebFetch {
+                url,
+                method,
+                headers,
+                body,
+                mode,
+                max_bytes,
+                timeout_ms,
+                follow_redirects,
+            } => {
+                super::web_fetch::execute(super::web_fetch::FetchRequest {
+                    url,
+                    method,
+                    headers,
+                    body,
+                    mode,
+                    max_bytes,
+                    timeout_ms,
+                    follow_redirects,
+                })
+                .await
+            }
+            ToolCall::MapsResearch {
+                tab,
+                action,
+                query,
+                origin,
+                destination,
+                travel_mode,
+                max_results,
+            } => {
+                self.maps_research(
+                    tab,
+                    action,
+                    query,
+                    origin,
+                    destination,
+                    travel_mode,
+                    max_results,
+                )
+                .await
+            }
             call => {
                 let began = Instant::now();
                 let id = self.resolve(call.tab()).await?;
@@ -242,6 +282,29 @@ impl Tools {
                 }
                 if value["truncated"] == true {
                     text.push_str("\n[Cut off. Raise max_chars for more, or read one part with browser_get_text and a selector.]");
+                }
+                if let Some(hints) = value.get("hints").filter(|h| h.is_object()) {
+                    let mut flags = Vec::new();
+                    if hints["has_captcha_widget"] == true {
+                        flags.push("captcha_widget");
+                    }
+                    if hints["has_file_input"] == true {
+                        flags.push("file_input");
+                    }
+                    if hints["has_payment_form"] == true {
+                        flags.push("payment_form");
+                    }
+                    let kind = hints["page_kind"].as_str().unwrap_or("generic");
+                    if !flags.is_empty() || kind != "generic" {
+                        text.push_str(&format!(
+                            "\n[Page hints: kind={kind}{}]",
+                            if flags.is_empty() {
+                                String::new()
+                            } else {
+                                format!(", detected={}", flags.join(","))
+                            }
+                        ));
+                    }
                 }
                 Ok(text_answer(&state, &value, text))
             }
@@ -328,6 +391,21 @@ impl Tools {
                 };
                 self.change(id, op, submit && changes, typed).await
             }
+            ToolCall::InputRich {
+                target,
+                text,
+                clear_first,
+                press_enter,
+                ..
+            } => {
+                let op = PageAgentOp::InputRich {
+                    target: element(target),
+                    text,
+                    clear_first,
+                    press_enter,
+                };
+                self.change(id, op, press_enter, typed).await
+            }
             ToolCall::PressKey { key, changes, .. } => {
                 self.change(id, PageAgentOp::Press { key }, changes, |_| {
                     Ok(json!({ "pressed": true }))
@@ -405,7 +483,9 @@ impl Tools {
             | ToolCall::HandleDialog { .. }
             | ToolCall::Search { .. }
             | ToolCall::ReadPages { .. }
-            | ToolCall::RequestUserAction { .. } => Err(failure(say::NO_TAB)),
+            | ToolCall::RequestUserAction { .. }
+            | ToolCall::WebFetch { .. }
+            | ToolCall::MapsResearch { .. } => Err(failure(say::NO_TAB)),
         }
     }
 
@@ -767,8 +847,9 @@ impl Tools {
             match until {
                 WaitFor::Selector(_) => "nothing shown on the page matches that selector yet.",
                 WaitFor::Text(_) => "the page does not show that text yet.",
+                WaitFor::UrlContains(_) => "the tab's URL does not contain that text yet.",
                 WaitFor::Load | WaitFor::Ms(_) => "the page has not finished loading.",
-                WaitFor::NetworkIdle => "the page keeps loading things.",
+                WaitFor::NetworkIdle { .. } => "the page keeps loading things.",
             },
             if loading && !matches!(until, WaitFor::Load) {
                 " It is still loading."
@@ -786,7 +867,14 @@ impl Tools {
     ) -> Result<bool> {
         let op = match until {
             WaitFor::Load | WaitFor::Ms(_) => return Ok(!state.tab.loading),
-            WaitFor::NetworkIdle => PageAgentOp::State,
+            WaitFor::UrlContains(needle) => {
+                return Ok(state
+                    .tab
+                    .url
+                    .as_deref()
+                    .is_some_and(|u| u.contains(needle.as_str())));
+            }
+            WaitFor::NetworkIdle { .. } => PageAgentOp::State,
             WaitFor::Selector(selector) => PageAgentOp::Has {
                 selector: Some(selector.clone()),
                 text: None,
@@ -798,16 +886,18 @@ impl Tools {
         };
         let look = self.browser.page(state.tab.id, state.storage_profile, op);
         match timeout_at(deadline + LAST_LOOK, look).await {
-            Ok(Ok(PageAgentReply::Value(value))) => Ok(if matches!(until, WaitFor::NetworkIdle) {
-                !state.tab.loading
-                    && value["ready_state"] == "complete"
-                    && value["navigating"] == false
-                    && value["idle_ms"]
-                        .as_u64()
-                        .is_some_and(|idle| idle >= IDLE_MS)
-            } else {
-                value["found"] == true
-            }),
+            Ok(Ok(PageAgentReply::Value(value))) => {
+                Ok(if let WaitFor::NetworkIdle { quiet_ms } = until {
+                    !state.tab.loading
+                        && value["ready_state"] == "complete"
+                        && value["navigating"] == false
+                        && value["idle_ms"]
+                            .as_u64()
+                            .is_some_and(|idle| idle >= *quiet_ms)
+                } else {
+                    value["found"] == true
+                })
+            }
             // The next look may find the page again.
             Ok(Err(
                 PageAgentFailure::Navigated

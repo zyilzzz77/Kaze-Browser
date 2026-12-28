@@ -18,6 +18,7 @@ mod source;
 mod tests;
 mod types;
 
+pub use decode::{Coding as DecodeCoding, DecodeError, Pipeline as DecodePipeline};
 pub use limits::*;
 pub use reader::{CounterSnapshot, PublicReader, ReadSession, USER_AGENT};
 pub use route::PublicRoute;

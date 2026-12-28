@@ -373,7 +373,7 @@ async fn an_idle_network_means_loaded_and_quiet() {
         idle += 200;
         value(json!({ "ready_state": "complete", "navigating": false, "idle_ms": idle }))
     });
-    call(&fake.tools(), wait(WaitFor::NetworkIdle))
+    call(&fake.tools(), wait(WaitFor::NetworkIdle { quiet_ms: 500 }))
         .await
         .unwrap();
     assert_eq!(fake.world().ops.len(), 3);

@@ -31,9 +31,67 @@ pub enum HistoryAction {
 pub enum WaitFor {
     Selector(String),
     Text(String),
+    UrlContains(String),
     Load,
-    NetworkIdle,
+    NetworkIdle { quiet_ms: u64 },
     Ms(u64),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Head,
+    Put,
+    Delete,
+}
+
+impl HttpMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Head => "HEAD",
+            Self::Put => "PUT",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FetchMode {
+    Markdown,
+    Text,
+    Links,
+    Json,
+    Raw,
+    Metadata,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MapsAction {
+    SearchPlaces,
+    GetDirections,
+    OsmLookup,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TravelMode {
+    Transit,
+    Driving,
+    Walking,
+    TwoWheeler,
+}
+
+impl TravelMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Transit => "transit",
+            Self::Driving => "driving",
+            Self::Walking => "walking",
+            Self::TwoWheeler => "two_wheeler",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,6 +298,38 @@ pub enum ToolCall {
         message: String,
         timeout_ms: u64,
     },
+    /// Native Rust HTTP/HTTPS fetch with SSRF protection, per-hop redirect
+    /// checks, bounded decompression, and HTML extraction.
+    WebFetch {
+        url: String,
+        method: HttpMethod,
+        headers: Vec<(String, String)>,
+        body: Option<String>,
+        mode: FetchMode,
+        max_bytes: usize,
+        timeout_ms: u64,
+        follow_redirects: bool,
+    },
+    /// Rich-editor input supporting standard inputs and contenteditable editors
+    /// (Lexical, Draft.js, Slate, React controlled inputs).
+    InputRich {
+        tab: Option<String>,
+        target: PageTarget,
+        text: String,
+        clear_first: bool,
+        press_enter: bool,
+    },
+    /// Structured Google Maps place & public-transit research, plus optional
+    /// OpenStreetMap/Nominatim lookup.
+    MapsResearch {
+        tab: Option<String>,
+        action: MapsAction,
+        query: Option<String>,
+        origin: Option<String>,
+        destination: Option<String>,
+        travel_mode: TravelMode,
+        max_results: usize,
+    },
 }
 
 impl ToolCall {
@@ -273,6 +363,9 @@ impl ToolCall {
             Self::Network { .. } => NETWORK,
             Self::Evaluate { .. } => EVALUATE,
             Self::RequestUserAction { .. } => "browser_request_user_action",
+            Self::WebFetch { .. } => "web_fetch",
+            Self::InputRich { .. } => "browser_input_rich",
+            Self::MapsResearch { .. } => "browser_maps_research",
         }
     }
 
@@ -283,7 +376,8 @@ impl ToolCall {
             | Self::NewTab { .. }
             | Self::CloseYours
             | Self::Search { .. }
-            | Self::ReadPages { .. } => None,
+            | Self::ReadPages { .. }
+            | Self::WebFetch { .. } => None,
             Self::SwitchTab { tab } => Some(tab),
             Self::CloseTab { tabs } => match tabs.as_slice() {
                 [tab] => Some(tab),
@@ -309,7 +403,9 @@ impl ToolCall {
             | Self::SavePdf { tab }
             | Self::Network { tab, .. }
             | Self::Evaluate { tab, .. }
-            | Self::RequestUserAction { tab, .. } => tab.as_deref(),
+            | Self::RequestUserAction { tab, .. }
+            | Self::InputRich { tab, .. }
+            | Self::MapsResearch { tab, .. } => tab.as_deref(),
         }
     }
 }

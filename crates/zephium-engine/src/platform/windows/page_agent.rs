@@ -436,6 +436,23 @@ fn start(run: &Rc<Run>, op: PageAgentOp) -> Result<(), PageAgentFailure> {
             clear,
             submit,
         } => write(run, &target, text, clear, submit)?,
+        PageAgentOp::InputRich {
+            target,
+            text,
+            clear_first,
+            press_enter,
+        } => write_rich(run, &target, text, clear_first, press_enter)?,
+        PageAgentOp::MapsExtract { mode, max_results } => {
+            let mode = match mode.as_str() {
+                "directions" => "directions",
+                _ => "places",
+            };
+            run.ask(
+                "mapsExtract",
+                json!({ "mode": mode, "maxResults": max_results.clamp(1, 25) }),
+                |run, value| with_url(run, value),
+            );
+        }
         PageAgentOp::Press { key } => {
             let events = page_agent::key_press(&key)?.events().to_vec();
             run.input("Input.dispatchKeyEvent", events, |run, taken| {
@@ -858,6 +875,64 @@ fn write(
                 }
             });
         });
+    });
+    Ok(())
+}
+
+fn write_rich(
+    run: &Rc<Run>,
+    target: &AgentTarget,
+    text: String,
+    clear_first: bool,
+    press_enter: bool,
+) -> Result<(), PageAgentFailure> {
+    page_agent::writable(&text)?;
+    let field = json!({ "target": page_agent::target(target)?, "clear": clear_first });
+    run.ask("openField", field, move |run, opened| {
+        let written = json!({ "text": text });
+        let insert = opened.get("insert") == Some(&Value::Bool(true));
+        let editable = opened.get("rich") == Some(&Value::Bool(true));
+        if !insert || !run.on_screen() {
+            return write_by_script(run, written, press_enter);
+        }
+        let finish_insert = move |run: &Rc<Run>| {
+            if text.is_empty() {
+                return run.ask("took", written.clone(), move |run, taken| {
+                    wrote(run, "keyboard", Some(taken), press_enter);
+                });
+            }
+            run.send("Input.insertText", written.clone(), move |run, _| {
+                if run.moved_on() {
+                    return wrote(run, "keyboard", None, false);
+                }
+                run.ask("took", written.clone(), move |run, taken| {
+                    let told = |key: &str| taken.get(key) == Some(&Value::Bool(true));
+                    if told("took") || told("heard") {
+                        wrote(run, "keyboard", Some(taken), press_enter);
+                    } else {
+                        write_by_script(run, written, press_enter);
+                    }
+                });
+            });
+        };
+        if clear_first && editable {
+            match page_agent::key_press("Backspace") {
+                Ok(bs) => {
+                    run.input(
+                        "Input.dispatchKeyEvent",
+                        bs.events().to_vec(),
+                        move |run, _| {
+                            if run.still() {
+                                finish_insert(run);
+                            }
+                        },
+                    );
+                }
+                Err(_) => finish_insert(run),
+            }
+        } else {
+            finish_insert(run);
+        }
     });
     Ok(())
 }

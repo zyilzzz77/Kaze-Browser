@@ -77,7 +77,10 @@ impl EngineHost {
         // page's own events tell of a person's typing only.
         if matches!(
             op,
-            PageAgentOp::Type { .. } | PageAgentOp::Select { .. } | PageAgentOp::SetFiles { .. }
+            PageAgentOp::Type { .. }
+                | PageAgentOp::InputRich { .. }
+                | PageAgentOp::Select { .. }
+                | PageAgentOp::SetFiles { .. }
         ) {
             let _ = navigation.protect_assistant_edit(epoch.raw());
         }

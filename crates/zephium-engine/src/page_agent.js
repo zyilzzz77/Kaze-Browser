@@ -836,6 +836,36 @@ first => {
     return { lines, changed, truncated };
   };
 
+  const pageHints = () => {
+    const host = (location.hostname || '').toLowerCase();
+    let hasCaptcha = false;
+    let hasFileInput = false;
+    let hasPaymentForm = false;
+    for (const root of roots()) {
+      if (!hasCaptcha && matchesIn(root, 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare.com"],iframe[src*="arkoselabs"],[class*="g-recaptcha"],[class*="h-captcha"],[class*="cf-turnstile"],[data-sitekey]').length > 0) {
+        hasCaptcha = true;
+      }
+      if (!hasFileInput && matchesIn(root, 'input[type="file"]').length > 0) {
+        hasFileInput = true;
+      }
+      if (!hasPaymentForm && matchesIn(root, 'input[autocomplete^="cc-"],iframe[src*="stripe"],iframe[src*="midtrans"],iframe[src*="xendit"],iframe[src*="adyen"],iframe[src*="braintree"]').length > 0) {
+        hasPaymentForm = true;
+      }
+      if (hasCaptcha && hasFileInput && hasPaymentForm) break;
+    }
+    let pageKind = 'generic';
+    if (host.includes('google.') && location.pathname.startsWith('/maps')) pageKind = 'maps';
+    else if (['mail.google.com', 'outlook.live.com', 'outlook.office.com', 'mail.proton.me', 'mail.yahoo.com'].includes(host)) pageKind = 'webmail';
+    else if (/(?:instagram|x|twitter|tiktok|facebook|youtube|threads)\./.test(host)) pageKind = 'social';
+    else if (hasPaymentForm || /checkout|payment|pay\b|billing|cart/.test(location.pathname.toLowerCase())) pageKind = 'checkout';
+    return {
+      has_captcha_widget: hasCaptcha,
+      has_file_input: hasFileInput,
+      has_payment_form: hasPaymentForm,
+      page_kind: pageKind,
+    };
+  };
+
   // The last look of each session, the latest asked last.
   const MAX_LOOKS = 8;
   const looks = new Map();
@@ -850,6 +880,7 @@ first => {
       const scroller = scrollerOf(document);
       return {
         title: short(titleIn(document), 200), text, truncated, changes_only: changes, next,
+        hints: pageHints(),
         viewport: { width: innerWidth, height: innerHeight, scroll_y: Math.round(scrollY),
           page_height: scroller ? scroller.scrollHeight : 0 },
       };
@@ -1778,7 +1809,7 @@ first => {
     }
     field = { el, clear, lost, before: written(el), heard: false, passed: false };
     hear(field);
-    return { insert, empty: field.before === '' };
+    return { insert, empty: field.before === '', rich: !isField(el) };
   };
   const squeeze = value => value.replace(/[\s\u200b\ufeff]+/g, '');
   const outcome = given => {
@@ -1914,6 +1945,88 @@ first => {
       position: Math.round(now), most: Math.round(most) };
   };
 
-  const tools = { snapshot, mark, rest, changes, control, played, pair, carry, fileField, fileHeld, filesNow, text, links, state, present, frame, aim, still, beside, gesture, openField, took, put, submit, select, scroll };
+  // ---- Google Maps structured extraction ----
+
+  const mapsExtract = async ({ mode, maxResults }) => {
+    const limit = Math.max(1, Math.min(25, maxResults || 10));
+    const feed = document.querySelector('div[role="feed"]');
+    if (mode === 'places') {
+      if (feed) {
+        for (let step = 0; step < 3; step++) {
+          const cards = matchesIn(feed, 'a[href*="/maps/place/"],div[role="article"]');
+          if (cards.length >= limit) break;
+          feed.scrollBy({ top: 700, behavior: 'instant' });
+          await pause(220);
+        }
+      }
+      const seen = new Set();
+      const rawPlaces = [];
+      const root = feed || document.querySelector('div[role="main"]') || bodyOf(document);
+      if (root) {
+        const anchors = Array.from(matchesIn(root, 'a[href*="/maps/place/"]'));
+        for (const anchor of anchors) {
+          if (rawPlaces.length >= limit) break;
+          const href = attr(anchor, 'href') || '';
+          const card = closest(anchor, 'div[role="article"]') || parentOf(anchor) || anchor;
+          const label = clean(attr(anchor, 'aria-label') || attr(card, 'aria-label') || '');
+          const lines = lined(card, 500);
+          const name = label || lines[0] || '';
+          if (!name) continue;
+          const key = `${name.toLowerCase()}|${href.slice(0, 120)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const star = card.querySelector('[role="img"][aria-label*="star" i],[role="img"][aria-label*="bintang" i],[aria-label*="reviews" i],[aria-label*="ulasan" i]');
+          rawPlaces.push({
+            name: short(name, 140),
+            rating_label: star ? short(attr(star, 'aria-label') || '', 80) : '',
+            lines: lines.slice(0, 8).map(l => short(l, 180)),
+            maps_url: href.startsWith('http') ? href.slice(0, 500) : '',
+          });
+        }
+        // Fallback for single-place detail pane
+        if (rawPlaces.length === 0) {
+          const h1 = root.querySelector('h1');
+          if (h1 && clean(textOf(h1))) {
+            rawPlaces.push({
+              name: short(textOf(h1), 140),
+              rating_label: '',
+              lines: lined(root, 1200).slice(0, 12).map(l => short(l, 180)),
+              maps_url: location.href.slice(0, 500),
+            });
+          }
+        }
+      }
+      return { mode: 'places', title: short(titleIn(document), 200), raw_places: rawPlaces };
+    }
+    const main = document.querySelector('div[role="main"]') || bodyOf(document);
+    const routes = [];
+    if (main) {
+      const candidates = Array.from(matchesIn(main, '[data-trip-index],div[role="listitem"],div[role="button"]'))
+        .filter(el => {
+          const txt = clean(textOf(el));
+          return txt.length > 8 && txt.length < 1600 && /\b(?:min|mnt|menit|hr|jam|km|m\b|krl|mrt|lrt|transjakarta|bus|walk|jalan)\b/i.test(txt);
+        });
+      const seenText = new Set();
+      for (const el of candidates) {
+        if (routes.length >= limit) break;
+        const lines = lined(el, 1000).slice(0, 20).map(l => short(l, 180));
+        const sig = lines.join(' | ').toLowerCase();
+        if (!sig || seenText.has(sig)) continue;
+        seenText.add(sig);
+        const badges = Array.from(matchesIn(el, 'img[alt],span[aria-label]'))
+          .map(node => short(attr(node, 'alt') || attr(node, 'aria-label') || '', 60))
+          .filter(Boolean)
+          .slice(0, 12);
+        routes.push({ lines, badges });
+      }
+      if (routes.length === 0) {
+        const lines = lined(main, 2400).slice(0, 30).map(l => short(l, 180));
+        if (lines.length > 0) routes.push({ lines, badges: [] });
+      }
+    }
+    return { mode: 'directions', title: short(titleIn(document), 200), raw_routes: routes };
+  };
+
+  const tools = { snapshot, mark, rest, changes, control, played, pair, carry, fileField, fileHeld, filesNow, text, links, state, present, frame, aim, still, beside, gesture, openField, took, put, submit, select, scroll, mapsExtract };
   return Object.fromEntries(Object.entries(tools).map(([key, tool]) => [key, args => answer(() => tool(args))]));
 }

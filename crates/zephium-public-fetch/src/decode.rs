@@ -6,10 +6,10 @@ use crate::limits::{MAX_BROTLI_WINDOW_BITS, MAX_GZIP_HEADER_FIELD};
 const OUTPUT_CHUNK: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DecodeError;
+pub struct DecodeError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Coding {
+pub enum Coding {
     Identity,
     Gzip,
     Brotli,
@@ -19,14 +19,14 @@ type Emit<'a> = dyn FnMut(&[u8]) -> Result<bool, DecodeError> + 'a;
 
 /// Content decoding, an optional gzip wrapper for `.xml.gz`, and the capped
 /// body, all push-driven so nothing past the cap is ever produced or kept.
-pub(crate) struct Pipeline {
+pub struct Pipeline {
     content: Stage,
     wrapper: Option<Wrapper>,
     body: Body,
 }
 
 impl Pipeline {
-    pub(crate) fn new(coding: Coding, wrapped: bool, cap: usize) -> Self {
+    pub fn new(coding: Coding, wrapped: bool, cap: usize) -> Self {
         Self {
             content: Stage::new(coding),
             wrapper: wrapped.then_some(Wrapper::Undecided),
@@ -39,7 +39,7 @@ impl Pipeline {
     }
 
     /// Feeds wire bytes; `Ok(false)` once the body is full and reading should stop.
-    pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<bool, DecodeError> {
+    pub fn push(&mut self, chunk: &[u8]) -> Result<bool, DecodeError> {
         let Self {
             content,
             wrapper,
@@ -52,11 +52,11 @@ impl Pipeline {
         content.push(chunk, &mut sink)
     }
 
-    pub(crate) fn decoded(&self) -> &[u8] {
+    pub fn decoded(&self) -> &[u8] {
         &self.body.bytes
     }
 
-    pub(crate) fn finish(self) -> Result<(Vec<u8>, bool), DecodeError> {
+    pub fn finish(self) -> Result<(Vec<u8>, bool), DecodeError> {
         if !self.body.truncated
             && (!self.content.complete() || self.wrapper.as_ref().is_some_and(|w| !w.complete()))
         {

@@ -5,8 +5,8 @@ use url::Url;
 
 use super::schema::{Field, Kind, Tool};
 use super::{
-    HistoryAction, MediaAction, MouseButton, NetworkAction, OptionChoice, PageTarget, ReadFrom,
-    ScrollDirection, Since, ToolCall, WaitFor,
+    FetchMode, HistoryAction, HttpMethod, MapsAction, MediaAction, MouseButton, NetworkAction,
+    OptionChoice, PageTarget, ReadFrom, ScrollDirection, Since, ToolCall, TravelMode, WaitFor,
 };
 use crate::text::clean_line;
 
@@ -236,24 +236,99 @@ impl Args {
                     timeout_ms: self.number("timeout_ms"),
                 }
             }
+            "web_fetch" => ToolCall::WebFetch {
+                url: self.needed("url")?,
+                method: match self.text("method").as_deref() {
+                    Some("POST") => HttpMethod::Post,
+                    Some("HEAD") => HttpMethod::Head,
+                    Some("PUT") => HttpMethod::Put,
+                    Some("DELETE") => HttpMethod::Delete,
+                    _ => HttpMethod::Get,
+                },
+                headers: self.headers("headers"),
+                body: self.text("body"),
+                mode: match self.text("mode").as_deref() {
+                    Some("text") => FetchMode::Text,
+                    Some("links") => FetchMode::Links,
+                    Some("json") => FetchMode::Json,
+                    Some("raw") => FetchMode::Raw,
+                    Some("metadata") => FetchMode::Metadata,
+                    _ => FetchMode::Markdown,
+                },
+                max_bytes: self.size("max_bytes"),
+                timeout_ms: self.number("timeout_ms"),
+                follow_redirects: self.flag("follow_redirects"),
+            },
+            "browser_input_rich" => ToolCall::InputRich {
+                tab,
+                target: self.target()?,
+                text: self.needed("text")?,
+                clear_first: self.flag("clear_first"),
+                press_enter: self.flag("press_enter"),
+            },
+            "browser_maps_research" => {
+                let action = match self.needed("action")?.as_str() {
+                    "get_directions" => MapsAction::GetDirections,
+                    "osm_lookup" => MapsAction::OsmLookup,
+                    _ => MapsAction::SearchPlaces,
+                };
+                let query = self.text("query").map(|q| q.trim().to_owned());
+                let origin = self.text("origin").map(|o| o.trim().to_owned());
+                let destination = self.text("destination").map(|d| d.trim().to_owned());
+                match action {
+                    MapsAction::OsmLookup if query.is_none() => {
+                        return Err("browser_maps_research with osm_lookup needs query.".into());
+                    }
+                    MapsAction::GetDirections if origin.is_none() || destination.is_none() => {
+                        return Err(
+                            "browser_maps_research with get_directions needs origin and destination."
+                                .into(),
+                        );
+                    }
+                    _ => {}
+                }
+                ToolCall::MapsResearch {
+                    tab,
+                    action,
+                    query,
+                    origin,
+                    destination,
+                    travel_mode: match self.text("travel_mode").as_deref() {
+                        Some("driving") => TravelMode::Driving,
+                        Some("walking") => TravelMode::Walking,
+                        Some("two_wheeler") => TravelMode::TwoWheeler,
+                        _ => TravelMode::Transit,
+                    },
+                    max_results: self.size("max_results"),
+                }
+            }
             _ => return Err("There is no such tool.".into()),
         })
     }
 
     fn wait_for(&mut self) -> Checked<WaitFor> {
         let ms = self.given.contains_key("ms").then(|| self.number("ms"));
+        let quiet_ms = self
+            .given
+            .contains_key("network_quiet_ms")
+            .then(|| self.number("network_quiet_ms"));
         let mut given = [
             self.text("selector").map(WaitFor::Selector),
             self.text("text").map(WaitFor::Text),
+            self.text("url_contains").map(WaitFor::UrlContains),
             self.flag("load").then_some(WaitFor::Load),
-            self.flag("network_idle").then_some(WaitFor::NetworkIdle),
+            self.flag("network_idle")
+                .then_some(WaitFor::NetworkIdle { quiet_ms: 500 }),
+            quiet_ms.map(|quiet_ms| WaitFor::NetworkIdle { quiet_ms }),
             ms.map(WaitFor::Ms),
         ]
         .into_iter()
         .flatten();
         match (given.next(), given.next()) {
             (Some(until), None) => Ok(until),
-            _ => Err(self.one_of("selector, text, load, network_idle or ms")),
+            _ => Err(self.one_of(
+                "selector, text, url_contains, load, network_idle, network_quiet_ms or ms",
+            )),
         }
     }
 
@@ -317,6 +392,18 @@ impl Args {
             }
         }
         Some(list)
+    }
+
+    fn headers(&mut self, name: &str) -> Vec<(String, String)> {
+        let Some(Value::Object(map)) = self.given.remove(name) else {
+            return Vec::new();
+        };
+        map.into_iter()
+            .filter_map(|(k, v)| match v {
+                Value::String(s) => Some((k, s)),
+                _ => None,
+            })
+            .collect()
     }
 
     fn needed(&mut self, name: &str) -> Checked<String> {
@@ -432,6 +519,34 @@ impl Field {
                     format!("{name} must be a full http:// or https:// address without a user name or password.")
                 })?;
                 *value = url.into();
+                Ok(())
+            }
+            Kind::Headers {
+                max_entries,
+                max_value,
+            } => {
+                let map = value.as_object().ok_or_else(|| {
+                    format!("{name} must be an object of header names to text values.")
+                })?;
+                if map.len() > max_entries {
+                    return Err(format!("{name} can have at most {max_entries} headers."));
+                }
+                for (key, val) in map {
+                    let valid_key = !key.is_empty()
+                        && key.len() <= 128
+                        && key
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+                    if !valid_key {
+                        return Err(format!("{name} contains an invalid header name."));
+                    }
+                    let Some(text) = val.as_str() else {
+                        return Err(format!("{name} values must be text."));
+                    };
+                    if text.len() > max_value || text.chars().any(|c| c.is_control() && c != '\t') {
+                        return Err(format!("{name} contains an invalid header value."));
+                    }
+                }
                 Ok(())
             }
         }
@@ -733,8 +848,46 @@ mod tests {
                     timeout_ms: 45_000,
                 },
             ),
+            (
+                "web_fetch",
+                json!({"url": "https://example.com"}),
+                ToolCall::WebFetch {
+                    url: url(),
+                    method: HttpMethod::Get,
+                    headers: Vec::new(),
+                    body: None,
+                    mode: FetchMode::Markdown,
+                    max_bytes: 524_288,
+                    timeout_ms: 15_000,
+                    follow_redirects: true,
+                },
+            ),
+            (
+                "browser_input_rich",
+                json!({"ref": "e1", "text": "Hello world"}),
+                ToolCall::InputRich {
+                    tab: None,
+                    target: e1(),
+                    text: "Hello world".into(),
+                    clear_first: false,
+                    press_enter: false,
+                },
+            ),
+            (
+                "browser_maps_research",
+                json!({"action": "search_places", "query": "kuliner Sudirman"}),
+                ToolCall::MapsResearch {
+                    tab: None,
+                    action: MapsAction::SearchPlaces,
+                    query: Some("kuliner Sudirman".into()),
+                    origin: None,
+                    destination: None,
+                    travel_mode: TravelMode::Transit,
+                    max_results: 10,
+                },
+            ),
         ];
-        assert_eq!(cases.len(), 27);
+        assert_eq!(cases.len(), 30);
         for (tool, args, expected) in cases {
             let call = read(tool, args).unwrap();
             assert_eq!(call.name(), tool);

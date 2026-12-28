@@ -163,6 +163,16 @@ pub enum PageAgentOp {
         clear: bool,
         submit: bool,
     },
+    /// Rich-editor input (`contenteditable`, Lexical, Draft.js, Slate, React
+    /// controlled inputs) using CDP `Input.insertText` and verified DOM events.
+    InputRich {
+        target: AgentTarget,
+        text: String,
+        clear_first: bool,
+        press_enter: bool,
+    },
+    /// Structured extraction from a Google Maps tab (`places` or `directions`).
+    MapsExtract { mode: String, max_results: usize },
     /// `{via, navigating}`.
     Press { key: String },
     /// `{took, changed}`.
@@ -226,6 +236,8 @@ impl fmt::Debug for PageAgentOp {
             Self::Has { .. } => "Has",
             Self::Click { .. } => "Click",
             Self::Type { .. } => "Type",
+            Self::InputRich { .. } => "InputRich",
+            Self::MapsExtract { .. } => "MapsExtract",
             Self::Press { .. } => "Press",
             Self::Select { .. } => "Select",
             Self::Hover { .. } => "Hover",

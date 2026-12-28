@@ -36,6 +36,7 @@ mod errand;
 mod fake;
 mod handoff;
 mod leave;
+mod maps;
 mod pages;
 mod results;
 mod roster;
@@ -47,6 +48,7 @@ mod tools;
 mod upload;
 #[cfg(windows)]
 mod wake;
+mod web_fetch;
 mod yours;
 
 pub(crate) use commands::BrowserMcpChanged;

@@ -197,10 +197,10 @@ fn limit_for(call: &ToolCall) -> Duration {
             until: WaitFor::Ms(ms),
             ..
         } => *ms,
-        ToolCall::Wait { timeout_ms, .. } | ToolCall::RequestUserAction { timeout_ms, .. } => {
-            *timeout_ms
-        }
-        ToolCall::ReadPages { .. } => return PAGES_LIMIT,
+        ToolCall::Wait { timeout_ms, .. }
+        | ToolCall::RequestUserAction { timeout_ms, .. }
+        | ToolCall::WebFetch { timeout_ms, .. } => *timeout_ms,
+        ToolCall::ReadPages { .. } | ToolCall::MapsResearch { .. } => return PAGES_LIMIT,
         ToolCall::UploadFile { .. } => return UPLOAD_LIMIT,
         _ => return CALL_LIMIT,
     };
@@ -218,7 +218,8 @@ fn line_for(call: &ToolCall) -> Option<&str> {
         | ToolCall::CloseYours
         | ToolCall::Search { .. }
         | ToolCall::HandleDialog { .. }
-        | ToolCall::ReadPages { .. } => None,
+        | ToolCall::ReadPages { .. }
+        | ToolCall::WebFetch { .. } => None,
         ToolCall::CloseTab { tabs } if tabs.len() > 1 => None,
         _ => Some(call.tab().unwrap_or(ACTIVE_TAB)),
     }
