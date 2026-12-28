@@ -1041,6 +1041,8 @@ fn prepare_private_root(root: &Path) -> Result<(), CacheError> {
     if !root.is_absolute() || root.file_name().is_none() {
         return Err(CacheError::Unsafe);
     }
+    #[allow(unused_variables)]
+    let mut created = false;
     match fs::symlink_metadata(root) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1054,9 +1056,12 @@ fn prepare_private_root(root: &Path) -> Result<(), CacheError> {
                 builder.mode(0o700);
             }
             builder.create(root).map_err(|_| CacheError::Io)?;
+            created = true;
         }
         Err(_) => return Err(CacheError::Io),
     }
+    #[cfg(target_os = "windows")]
+    harden_windows_private_root(root, created)?;
     validate_directory_chain(root, true)
 }
 
@@ -1117,8 +1122,220 @@ fn validate_directory_security(
 }
 
 #[cfg(target_os = "windows")]
+enum WindowsAclStatus {
+    Private,
+    InheritedUntrustedOnly,
+    ExplicitUntrusted,
+    UnsafeOwnerOrStructure,
+}
+
+#[cfg(target_os = "windows")]
+fn is_plain_windows_directory(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.is_dir()
+        && !metadata.file_type().is_symlink()
+        && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
+#[cfg(target_os = "windows")]
+fn is_empty_directory(path: &Path) -> bool {
+    let Ok(mut entries) = fs::read_dir(path) else {
+        return false;
+    };
+    entries.next().is_none()
+}
+
+#[cfg(target_os = "windows")]
+fn harden_windows_private_root(root: &Path, created: bool) -> Result<(), CacheError> {
+    if !is_plain_windows_directory(root) {
+        return Err(CacheError::Unsafe);
+    }
+    match inspect_windows_directory_acl(root) {
+        WindowsAclStatus::Private => Ok(()),
+        WindowsAclStatus::UnsafeOwnerOrStructure => Err(CacheError::Unsafe),
+        WindowsAclStatus::ExplicitUntrusted if created => {
+            if !is_plain_windows_directory(root) {
+                return Err(CacheError::Unsafe);
+            }
+            apply_windows_private_dacl(root)
+        }
+        WindowsAclStatus::ExplicitUntrusted => Err(CacheError::Unsafe),
+        WindowsAclStatus::InheritedUntrustedOnly => {
+            if !created && !is_empty_directory(root) {
+                return Err(CacheError::Unsafe);
+            }
+            if !is_plain_windows_directory(root) {
+                return Err(CacheError::Unsafe);
+            }
+            apply_windows_private_dacl(root)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
+fn apply_windows_private_dacl(path: &Path) -> Result<(), CacheError> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Security::{
+        AddAccessAllowedAceEx, CreateWellKnownSid, GetTokenInformation, InitializeAcl,
+        InitializeSecurityDescriptor, IsValidSid, SetFileSecurityW, SetSecurityDescriptorDacl,
+        TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid, ACL, ACL_REVISION,
+        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_DESCRIPTOR,
+        TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    const MAX_TOKEN_INFORMATION_BYTES: u32 = 64 * 1024;
+    const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+
+    let mut token_handle = HANDLE::default();
+    // SAFETY: the pseudo-process handle is valid and the output points to a
+    // live HANDLE slot.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token_handle) }.is_err()
+        || token_handle.is_invalid()
+    {
+        return Err(CacheError::Io);
+    }
+    // SAFETY: OpenProcessToken returned exclusive ownership of this handle.
+    let token = unsafe { OwnedHandle::from_raw_handle(token_handle.0) };
+    let token_handle = HANDLE(token.as_raw_handle());
+    let mut token_bytes = 0u32;
+    // SAFETY: the null-buffer call is the documented size query.
+    let _ = unsafe { GetTokenInformation(token_handle, TokenUser, None, 0, &raw mut token_bytes) };
+    if token_bytes < u32::try_from(std::mem::size_of::<TOKEN_USER>()).unwrap_or(u32::MAX)
+        || token_bytes > MAX_TOKEN_INFORMATION_BYTES
+    {
+        return Err(CacheError::Io);
+    }
+    let Some(token_words) = usize::try_from(token_bytes)
+        .ok()
+        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<usize>() - 1))
+        .map(|bytes| bytes / std::mem::size_of::<usize>())
+    else {
+        return Err(CacheError::Io);
+    };
+    let mut token_information = vec![0usize; token_words];
+    // SAFETY: the aligned token buffer has the exact capacity reported by
+    // GetTokenInformation and remains live while its SID pointer is used.
+    if unsafe {
+        GetTokenInformation(
+            token_handle,
+            TokenUser,
+            Some(token_information.as_mut_ptr().cast()),
+            token_bytes,
+            &raw mut token_bytes,
+        )
+    }
+    .is_err()
+    {
+        return Err(CacheError::Io);
+    }
+    // SAFETY: the successful TokenUser query returned at least TOKEN_USER.
+    let current_user = unsafe { &*token_information.as_ptr().cast::<TOKEN_USER>() }
+        .User
+        .Sid;
+    if !unsafe { IsValidSid(current_user).as_bool() } {
+        return Err(CacheError::Io);
+    }
+
+    let mut system_sid = [0usize; 16];
+    let mut admins_sid = [0usize; 16];
+    for (storage, kind) in [
+        (&mut system_sid, WinLocalSystemSid),
+        (&mut admins_sid, WinBuiltinAdministratorsSid),
+    ] {
+        let mut bytes = u32::try_from(std::mem::size_of_val(storage)).unwrap_or(u32::MAX);
+        // SAFETY: aligned storage exceeds SECURITY_MAX_SID_SIZE and remains
+        // live until SetFileSecurityW returns.
+        if unsafe {
+            CreateWellKnownSid(
+                kind,
+                None,
+                Some(PSID(storage.as_mut_ptr().cast())),
+                &raw mut bytes,
+            )
+        }
+        .is_err()
+        {
+            return Err(CacheError::Io);
+        }
+    }
+
+    let mut acl = [0usize; 128];
+    let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
+    let acl_bytes = u32::try_from(std::mem::size_of_val(&acl)).unwrap_or(u32::MAX);
+    // SAFETY: `acl` is aligned, large enough for three standard ACEs, and
+    // stays live until SetFileSecurityW returns.
+    if unsafe { InitializeAcl(acl_ptr, acl_bytes, ACL_REVISION) }.is_err() {
+        return Err(CacheError::Io);
+    }
+    for sid in [
+        current_user,
+        PSID(system_sid.as_mut_ptr().cast()),
+        PSID(admins_sid.as_mut_ptr().cast()),
+    ] {
+        // SAFETY: `acl_ptr` is initialized and `sid` is a valid live SID.
+        if unsafe {
+            AddAccessAllowedAceEx(
+                acl_ptr,
+                ACL_REVISION,
+                CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE,
+                FILE_ALL_ACCESS.0,
+                sid,
+            )
+        }
+        .is_err()
+        {
+            return Err(CacheError::Io);
+        }
+    }
+
+    let mut descriptor = SECURITY_DESCRIPTOR::default();
+    let descriptor_ptr = PSECURITY_DESCRIPTOR((&raw mut descriptor).cast());
+    // SAFETY: `descriptor` and `acl_ptr` remain live for SetFileSecurityW.
+    if unsafe { InitializeSecurityDescriptor(descriptor_ptr, SECURITY_DESCRIPTOR_REVISION) }
+        .is_err()
+        || unsafe { SetSecurityDescriptorDacl(descriptor_ptr, true, Some(acl_ptr), false) }.is_err()
+    {
+        return Err(CacheError::Io);
+    }
+
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: NUL-terminated path and security descriptor are live for the call.
+    if !unsafe {
+        SetFileSecurityW(
+            PCWSTR(wide_path.as_ptr()),
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            descriptor_ptr,
+        )
+        .as_bool()
+    } {
+        return Err(CacheError::Io);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
 fn windows_private_directory_acl(path: &Path) -> bool {
+    matches!(
+        inspect_windows_directory_acl(path),
+        WindowsAclStatus::Private
+    )
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn inspect_windows_directory_acl(path: &Path) -> WindowsAclStatus {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -1127,7 +1344,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
     use windows::Win32::Security::{
         GetAce, GetFileSecurityW, GetLengthSid, GetSecurityDescriptorDacl,
         GetSecurityDescriptorOwner, GetTokenInformation, IsValidSid, TokenUser, ACCESS_ALLOWED_ACE,
-        ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, INHERITED_ACE, OWNER_SECURITY_INFORMATION,
         PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
     };
     use windows::Win32::Storage::FileSystem::{
@@ -1156,14 +1373,14 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         );
     }
     if descriptor_bytes == 0 || descriptor_bytes > MAX_SECURITY_DESCRIPTOR_BYTES {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
     let descriptor_words = usize::try_from(descriptor_bytes)
         .ok()
         .and_then(|bytes| bytes.checked_add(std::mem::size_of::<usize>() - 1))
         .map(|bytes| bytes / std::mem::size_of::<usize>());
     let Some(descriptor_words) = descriptor_words else {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     };
     let mut descriptor = vec![0usize; descriptor_words];
     let descriptor_pointer = PSECURITY_DESCRIPTOR(descriptor.as_mut_ptr().cast());
@@ -1179,7 +1396,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         )
         .as_bool()
     } {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
 
     let mut token_handle = HANDLE::default();
@@ -1188,7 +1405,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token_handle) }.is_err()
         || token_handle.is_invalid()
     {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
     // SAFETY: OpenProcessToken returned exclusive ownership of this handle.
     let token = unsafe { OwnedHandle::from_raw_handle(token_handle.0) };
@@ -1199,14 +1416,14 @@ fn windows_private_directory_acl(path: &Path) -> bool {
     if token_bytes < u32::try_from(std::mem::size_of::<TOKEN_USER>()).unwrap_or(u32::MAX)
         || token_bytes > MAX_TOKEN_INFORMATION_BYTES
     {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
     let token_words = usize::try_from(token_bytes)
         .ok()
         .and_then(|bytes| bytes.checked_add(std::mem::size_of::<usize>() - 1))
         .map(|bytes| bytes / std::mem::size_of::<usize>());
     let Some(token_words) = token_words else {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     };
     let mut token_information = vec![0usize; token_words];
     // SAFETY: the aligned token buffer has the exact capacity reported by
@@ -1222,14 +1439,14 @@ fn windows_private_directory_acl(path: &Path) -> bool {
     }
     .is_err()
     {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
     // SAFETY: the successful TokenUser query returned at least TOKEN_USER.
     let current_user = unsafe { &*token_information.as_ptr().cast::<TOKEN_USER>() }
         .User
         .Sid;
     if !unsafe { IsValidSid(current_user).as_bool() } {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
 
     let mut owner = PSID::default();
@@ -1244,7 +1461,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         || !unsafe { IsValidSid(owner).as_bool() }
         || !trusted_windows_cache_owner(owner, current_user, token_handle)
     {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
 
     let mut dacl_present = BOOL::default();
@@ -1264,7 +1481,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         || !dacl_present.as_bool()
         || dacl.is_null()
     {
-        return false;
+        return WindowsAclStatus::UnsafeOwnerOrStructure;
     }
 
     let mutation_rights = FILE_WRITE_DATA.0
@@ -1277,6 +1494,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         | WRITE_OWNER.0
         | GENERIC_WRITE.0
         | GENERIC_ALL.0;
+    let mut has_inherited_untrusted = false;
     // SAFETY: `dacl` points into the live, kernel-validated descriptor.
     let ace_count = unsafe { (*dacl).AceCount };
     for index in 0..u32::from(ace_count) {
@@ -1284,7 +1502,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         // SAFETY: the index is within the ACL's declared ACE count and the
         // output pointer remains inside the live descriptor.
         if unsafe { GetAce(dacl, index, &raw mut ace) }.is_err() || ace.is_null() {
-            return false;
+            return WindowsAclStatus::UnsafeOwnerOrStructure;
         }
         // SAFETY: GetAce returned a valid ACE with at least an ACE_HEADER.
         let header = unsafe { &*ace.cast::<ACE_HEADER>() };
@@ -1296,7 +1514,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         if header.AceType != ACCESS_ALLOWED_ACE_TYPE
             || usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>()
         {
-            return false;
+            return WindowsAclStatus::UnsafeOwnerOrStructure;
         }
         // SAFETY: the size check above proves the fixed ACCESS_ALLOWED_ACE
         // prefix, whose trailing SidStart begins the variable-length SID.
@@ -1306,7 +1524,7 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         }
         let sid = PSID(std::ptr::addr_of!(allowed.SidStart).cast_mut().cast());
         if !unsafe { IsValidSid(sid).as_bool() } {
-            return false;
+            return WindowsAclStatus::UnsafeOwnerOrStructure;
         }
         // SAFETY: IsValidSid established that GetLengthSid may inspect `sid`.
         let sid_bytes = unsafe { GetLengthSid(sid) } as usize;
@@ -1314,12 +1532,22 @@ fn windows_private_directory_acl(path: &Path) -> bool {
         if sid_offset
             .checked_add(sid_bytes)
             .is_none_or(|bytes| bytes > usize::from(header.AceSize))
-            || !trusted_windows_cache_writer(sid, current_user)
         {
-            return false;
+            return WindowsAclStatus::UnsafeOwnerOrStructure;
+        }
+        if !trusted_windows_cache_writer(sid, current_user) {
+            if u32::from(header.AceFlags) & INHERITED_ACE.0 != 0 {
+                has_inherited_untrusted = true;
+            } else {
+                return WindowsAclStatus::ExplicitUntrusted;
+            }
         }
     }
-    true
+    if has_inherited_untrusted {
+        WindowsAclStatus::InheritedUntrustedOnly
+    } else {
+        WindowsAclStatus::Private
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1955,6 +2183,62 @@ mod tests {
         let config = CompiledArtifactCacheConfig::new(root.path()).unwrap();
         assert!(PersistentArtifactCache::open(&config).is_ok());
         set_windows_root_security(root.path(), false, true);
+        assert!(matches!(
+            PersistentArtifactCache::open(&config),
+            Err(CacheError::Unsafe)
+        ));
+    }
+
+    #[cfg(windows)]
+    fn grant_inheritable_public_writer(path: &Path) {
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)M"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cache_hardens_new_directory_under_parent_with_inherited_untrusted_writer() {
+        let parent = tempfile::tempdir().unwrap();
+        grant_inheritable_public_writer(parent.path());
+        let cache_root = parent.path().join("blocker-compiled-v1");
+        let config = CompiledArtifactCacheConfig::new(&cache_root).unwrap();
+        assert!(PersistentArtifactCache::open(&config).is_ok());
+        assert!(windows_private_directory_acl(&cache_root));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cache_repairs_existing_empty_directory_with_inherited_untrusted_writer() {
+        let parent = tempfile::tempdir().unwrap();
+        grant_inheritable_public_writer(parent.path());
+        let cache_root = parent.path().join("blocker-compiled-v1");
+        fs::create_dir(&cache_root).unwrap();
+        assert!(matches!(
+            inspect_windows_directory_acl(&cache_root),
+            WindowsAclStatus::InheritedUntrustedOnly
+        ));
+        let config = CompiledArtifactCacheConfig::new(&cache_root).unwrap();
+        assert!(PersistentArtifactCache::open(&config).is_ok());
+        assert!(windows_private_directory_acl(&cache_root));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cache_refuses_non_empty_directory_with_inherited_untrusted_writer() {
+        let parent = tempfile::tempdir().unwrap();
+        grant_inheritable_public_writer(parent.path());
+        let cache_root = parent.path().join("blocker-compiled-v1");
+        fs::create_dir(&cache_root).unwrap();
+        fs::write(cache_root.join("planted.bin"), b"untrusted").unwrap();
+        assert!(matches!(
+            inspect_windows_directory_acl(&cache_root),
+            WindowsAclStatus::InheritedUntrustedOnly
+        ));
+        let config = CompiledArtifactCacheConfig::new(&cache_root).unwrap();
         assert!(matches!(
             PersistentArtifactCache::open(&config),
             Err(CacheError::Unsafe)
