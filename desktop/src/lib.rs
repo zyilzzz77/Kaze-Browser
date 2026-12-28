@@ -63,6 +63,7 @@ mod linux_shortcut;
 mod linux_shortcut_portal;
 #[cfg(any(target_os = "linux", test))]
 mod linux_x11_shortcut;
+mod localsend;
 mod login_item;
 mod material;
 mod media;
@@ -2137,6 +2138,20 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             github_updater::updater_download,
             github_updater::updater_cancel_download,
             github_updater::updater_install_and_restart,
+            localsend::localsend_get_state,
+            localsend::localsend_set_config,
+            localsend::localsend_start,
+            localsend::localsend_stop,
+            localsend::localsend_scan,
+            localsend::localsend_add_peer_ip,
+            localsend::localsend_send_files,
+            localsend::localsend_send_text,
+            localsend::localsend_cancel_transfer,
+            localsend::localsend_respond_incoming,
+            localsend::localsend_open_received_folder,
+            localsend::localsend_open_received_file,
+            localsend::localsend_pick_files,
+            localsend::localsend_pick_save_dir,
             autofill::autofill_suggestion_pick,
             autofill::autofill_vault_list,
             autofill::autofill_login_reveal,

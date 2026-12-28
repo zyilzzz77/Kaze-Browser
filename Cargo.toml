@@ -37,6 +37,7 @@ zephium-update-transport = { path = "crates/zephium-update-transport", version =
 zephium-app = { path = "crates/zephium-app", version = "=0.1.0" }
 zephium-browser-mcp = { path = "crates/zephium-browser-mcp", version = "=0.1.0" }
 zephium-cloud-sync = { path = "crates/zephium-cloud-sync", version = "=0.1.0" }
+zephium-localsend = { path = "crates/zephium-localsend", version = "=0.1.0" }
 zephium-updater = { path = "crates/zephium-updater", version = "=0.1.0" }
 zephium-translate = { path = "crates/zephium-translate", version = "=0.1.0" }
 
