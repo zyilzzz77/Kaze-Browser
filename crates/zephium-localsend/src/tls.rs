@@ -1,11 +1,12 @@
-//! Persistent self-signed X.509 TLS identity and fingerprint-pinned rustls configs.
+//! Persistent self-signed X.509 TLS identity and mTLS / fingerprint-pinned rustls configs.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, Error as RustlsError, SignatureScheme};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
+use rustls::{DigitallySignedStruct, DistinguishedName, Error as RustlsError, SignatureScheme};
 use sha2::{Digest, Sha256};
 
 use crate::protocol::{hex_lower, LocalSendError};
@@ -84,35 +85,117 @@ pub fn build_server_config(
     let cert = CertificateDer::from(identity.cert_der.clone());
     let key = PrivateKeyDer::try_from(identity.key_der.clone())
         .map_err(|e| LocalSendError::Tls(format!("invalid private key: {e}")))?;
-    let config = rustls::ServerConfig::builder_with_provider(provider)
+    let client_verifier = Arc::new(OptionalSelfSignedClientCertVerifier {
+        provider: provider.clone(),
+    });
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| LocalSendError::Tls(e.to_string()))?
-        .with_no_client_auth()
+        .with_client_cert_verifier(client_verifier)
         .with_single_cert(vec![cert], key)
         .map_err(|e| LocalSendError::Tls(e.to_string()))?;
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
 
+pub type CapturedFingerprint = Arc<Mutex<Option<String>>>;
+
 pub fn build_client_config(
+    identity: &DeviceIdentity,
     expected_fingerprint: Option<String>,
-) -> Result<Arc<rustls::ClientConfig>, LocalSendError> {
+) -> Result<(Arc<rustls::ClientConfig>, CapturedFingerprint), LocalSendError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let captured_fingerprint = Arc::new(Mutex::new(None));
     let verifier = Arc::new(LocalSendCertVerifier {
         expected_fingerprint: expected_fingerprint.map(|s| s.to_ascii_lowercase()),
+        captured_fingerprint: captured_fingerprint.clone(),
         provider: provider.clone(),
     });
-    let config = rustls::ClientConfig::builder_with_provider(provider)
+    let cert = CertificateDer::from(identity.cert_der.clone());
+    let key = PrivateKeyDer::try_from(identity.key_der.clone())
+        .map_err(|e| LocalSendError::Tls(format!("invalid client private key: {e}")))?;
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| LocalSendError::Tls(e.to_string()))?
         .dangerous()
         .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
+        .with_client_auth_cert(vec![cert], key)
+        .map_err(|e| LocalSendError::Tls(format!("client auth cert config failed: {e}")))?;
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok((Arc::new(config), captured_fingerprint))
+}
+
+#[derive(Debug)]
+struct OptionalSelfSignedClientCertVerifier {
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl ClientCertVerifier for OptionalSelfSignedClientCertVerifier {
+    fn offer_client_auth(&self) -> bool {
+        true
+    }
+
+    fn client_auth_mandatory(&self) -> bool {
+        false
+    }
+
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, RustlsError> {
+        if end_entity.as_ref().is_empty() {
+            return Err(RustlsError::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
+        }
+        Ok(ClientCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
 }
 
 #[derive(Debug)]
 struct LocalSendCertVerifier {
     expected_fingerprint: Option<String>,
+    captured_fingerprint: Arc<Mutex<Option<String>>>,
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
 
@@ -125,14 +208,18 @@ impl ServerCertVerifier for LocalSendCertVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, RustlsError> {
+        let actual = hex_lower(&Sha256::digest(end_entity.as_ref()));
         if let Some(expected) = &self.expected_fingerprint {
-            let actual = hex_lower(&Sha256::digest(end_entity.as_ref()));
             if actual != *expected {
                 return Err(RustlsError::General(format!(
                     "peer certificate fingerprint mismatch (expected {expected}, got {actual})"
                 )));
             }
         }
+        *self
+            .captured_fingerprint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(actual);
         Ok(ServerCertVerified::assertion())
     }
 

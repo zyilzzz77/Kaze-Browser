@@ -1,13 +1,13 @@
-//! LocalSend Protocol v2.1 wire types and filename security helpers.
+//! LocalSend Protocol v2.2 wire types and filename security helpers.
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: &str = "2.1";
+pub const PROTOCOL_VERSION: &str = "2.2";
 pub const DEFAULT_PORT: u16 = 53317;
 pub const MULTICAST_ADDR: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -40,7 +40,7 @@ pub enum LocalSendError {
     Io(String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceType {
     Mobile,
@@ -48,16 +48,42 @@ pub enum DeviceType {
     Headless,
     Server,
     #[default]
-    #[serde(other)]
     Desktop,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+impl<'de> Deserialize<'de> for DeviceType {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Option::<String>::deserialize(deserializer)?;
+        Ok(
+            match raw.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                Some("mobile") => Self::Mobile,
+                Some("web") => Self::Web,
+                Some("headless") => Self::Headless,
+                Some("server") => Self::Server,
+                Some("desktop") | None | Some(_) => Self::Desktop,
+            },
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProtocolKind {
     Http,
     #[default]
     Https,
+}
+
+impl<'de> Deserialize<'de> for ProtocolKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Option::<String>::deserialize(deserializer)?;
+        Ok(
+            match raw.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                Some("http") => Self::Http,
+                Some("https") | None | Some(_) => Self::Https,
+            },
+        )
+    }
 }
 
 impl ProtocolKind {
@@ -67,6 +93,12 @@ impl ProtocolKind {
             Self::Https => "https",
         }
     }
+}
+
+/// Normalizes a LocalSend device fingerprint to canonical lowercase hex/string
+/// so uppercase v2.2 peers and lowercase peers never duplicate in peer maps.
+pub fn normalize_fingerprint(fp: &str) -> String {
+    fp.trim().to_ascii_lowercase()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,8 +116,19 @@ pub struct AnnouncementMessage {
     pub protocol: ProtocolKind,
     #[serde(default)]
     pub download: bool,
-    #[serde(default)]
-    pub announce: bool,
+    #[serde(
+        default,
+        alias = "announcement",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub announce: Option<bool>,
+}
+
+impl AnnouncementMessage {
+    /// Per LocalSend v2.1/v2.2, peers reply unless `announce` is explicitly `false`.
+    pub fn should_reply(&self) -> bool {
+        self.announce.unwrap_or(true)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +140,7 @@ pub struct RegisterDto {
     pub device_model: Option<String>,
     #[serde(default)]
     pub device_type: DeviceType,
+    #[serde(default)]
     pub fingerprint: String,
     pub port: u16,
     #[serde(default)]
@@ -114,9 +158,23 @@ pub struct InfoDto {
     pub device_model: Option<String>,
     #[serde(default)]
     pub device_type: DeviceType,
+    #[serde(default)]
     pub fingerprint: String,
     #[serde(default)]
     pub download: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalSendDiagnostics {
+    pub multicast_interfaces: Vec<String>,
+    pub multicast_error: Option<String>,
+    pub packets_sent: u64,
+    pub packets_received: u64,
+    pub parse_errors: u64,
+    pub register_ok: u64,
+    pub register_failed: u64,
+    pub subnet_scan_hits: u64,
+    pub last_discovery_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

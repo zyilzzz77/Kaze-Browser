@@ -7922,6 +7922,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "rcgen",
  "rustls",
  "rustls-pki-types",
@@ -7933,7 +7934,9 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tracing",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

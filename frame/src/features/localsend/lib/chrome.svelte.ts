@@ -28,6 +28,7 @@ function createLocalSendChrome() {
   let saveDir = $state("");
   let lanIp = $state<string | null>(null);
   let port = $state<number | null>(null);
+  let multicastWarning = $state<string | null>(null);
   let pinEnabled = $state(false);
   let quickSave = $state(false);
 
@@ -46,6 +47,13 @@ function createLocalSendChrome() {
 
   let subscribed = false;
   let unsubs: (() => void)[] = [];
+  let lifecycleQueue: Promise<void> = Promise.resolve();
+
+  function enqueueLifecycle(task: () => Promise<void>): Promise<void> {
+    const next = lifecycleQueue.then(task, task);
+    lifecycleQueue = next.catch(() => {});
+    return next;
+  }
 
   function applyStatus(status: LocalSendStatusPayload | null) {
     if (!status) return;
@@ -56,6 +64,7 @@ function createLocalSendChrome() {
     quickSave = status.quickSave;
     lanIp = status.lanIp;
     port = status.port;
+    multicastWarning = status.multicastWarning ?? null;
     peers = status.peers;
     received = status.received;
   }
@@ -100,34 +109,50 @@ function createLocalSendChrome() {
   }
 
   async function startAndScan() {
-    error = null;
-    scanning = true;
-    await ensureSubscribed();
-    try {
-      const res = await commands.localsendStart();
-      if (res.status === "ok") {
-        applyStatus(res.data);
-        await commands.localsendScan();
-      } else {
-        error = res.error;
+    await enqueueLifecycle(async () => {
+      error = null;
+      scanning = true;
+      await ensureSubscribed();
+      try {
+        const res = await commands.localsendStart();
+        if (res.status === "ok") {
+          applyStatus(res.data);
+          const scanRes = await commands.localsendScan();
+          if (scanRes.status === "error") {
+            error = scanRes.error;
+          }
+        } else {
+          error = res.error;
+        }
+      } catch {
+        error = "Could not start LocalSend on this network.";
+      } finally {
+        setTimeout(() => {
+          scanning = false;
+        }, 900);
       }
-    } catch {
-      error = "Could not start LocalSend on this network.";
-    } finally {
-      setTimeout(() => {
-        scanning = false;
-      }, 900);
-    }
+
+      if (!open && !receiveMode && !sending && !incoming) {
+        try {
+          const stopRes = await commands.localsendStop();
+          if (stopRes.status === "ok") applyStatus(stopRes.data);
+        } catch {
+          // Ignore stop failures during teardown.
+        }
+      }
+    });
   }
 
   async function stopIfIdle() {
-    if (receiveMode || sending || incoming) return;
-    try {
-      const res = await commands.localsendStop();
-      if (res.status === "ok") applyStatus(res.data);
-    } catch {
-      // Ignore stop failures during teardown.
-    }
+    await enqueueLifecycle(async () => {
+      if (open || receiveMode || sending || incoming) return;
+      try {
+        const res = await commands.localsendStop();
+        if (res.status === "ok") applyStatus(res.data);
+      } catch {
+        // Ignore stop failures during teardown.
+      }
+    });
   }
 
   return {
@@ -163,6 +188,9 @@ function createLocalSendChrome() {
     },
     get port() {
       return port;
+    },
+    get multicastWarning() {
+      return multicastWarning;
     },
     get pinEnabled() {
       return pinEnabled;
@@ -285,13 +313,23 @@ function createLocalSendChrome() {
     },
 
     async addManualPeer() {
-      const ip = manualIp.trim();
-      if (!ip) return;
+      const raw = manualIp.trim();
+      if (!raw) return;
       error = null;
       notice = null;
       if (!running) await startAndScan();
+      let host = raw;
+      let targetPort: number | null = null;
+      const colonIdx = raw.lastIndexOf(":");
+      if (colonIdx > 0 && raw.indexOf(":") === colonIdx) {
+        const parsed = Number.parseInt(raw.slice(colonIdx + 1), 10);
+        if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+          host = raw.slice(0, colonIdx).trim();
+          targetPort = parsed;
+        }
+      }
       try {
-        const res = await commands.localsendAddPeerIp(ip, null);
+        const res = await commands.localsendAddPeerIp(host, targetPort);
         if (res.status === "ok") {
           manualIp = "";
           notice = `Connected to ${res.data.alias}`;

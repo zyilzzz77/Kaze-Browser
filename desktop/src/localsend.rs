@@ -89,6 +89,20 @@ pub(crate) struct LocalSendReceivedView {
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct LocalSendDiagnosticsView {
+    pub multicast_interfaces: Vec<String>,
+    pub multicast_error: Option<String>,
+    pub packets_sent: f64,
+    pub packets_received: f64,
+    pub parse_errors: f64,
+    pub register_ok: f64,
+    pub register_failed: f64,
+    pub subnet_scan_hits: f64,
+    pub last_discovery_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct LocalSendStateView {
     pub running: bool,
     pub alias: String,
@@ -98,6 +112,8 @@ pub(crate) struct LocalSendStateView {
     pub lan_ip: Option<String>,
     pub port: Option<u16>,
     pub fingerprint: Option<String>,
+    pub multicast_warning: Option<String>,
+    pub diagnostics: LocalSendDiagnosticsView,
     pub peers: Vec<LocalSendPeerView>,
     pub received: Vec<LocalSendReceivedView>,
 }
@@ -261,6 +277,8 @@ fn service(app: &AppHandle) -> Arc<LocalSendService> {
 fn state_view(svc: &LocalSendService) -> LocalSendStateView {
     let cfg = svc.config();
     let endpoint = svc.running_endpoint();
+    let diag = svc.diagnostics();
+    let multicast_warning = endpoint.as_ref().and_then(|_| diag.multicast_error.clone());
     LocalSendStateView {
         running: endpoint.is_some(),
         alias: cfg.alias,
@@ -270,6 +288,18 @@ fn state_view(svc: &LocalSendService) -> LocalSendStateView {
         lan_ip: endpoint.as_ref().map(|(ip, _, _)| ip.clone()),
         port: endpoint.as_ref().map(|(_, port, _)| *port),
         fingerprint: endpoint.map(|(_, _, fp)| fp),
+        multicast_warning,
+        diagnostics: LocalSendDiagnosticsView {
+            multicast_interfaces: diag.multicast_interfaces,
+            multicast_error: diag.multicast_error,
+            packets_sent: diag.packets_sent as f64,
+            packets_received: diag.packets_received as f64,
+            parse_errors: diag.parse_errors as f64,
+            register_ok: diag.register_ok as f64,
+            register_failed: diag.register_failed as f64,
+            subnet_scan_hits: diag.subnet_scan_hits as f64,
+            last_discovery_error: diag.last_discovery_error,
+        },
         peers: svc.peers().iter().map(peer_view).collect(),
         received: svc.recent_received().iter().map(received_view).collect(),
     }

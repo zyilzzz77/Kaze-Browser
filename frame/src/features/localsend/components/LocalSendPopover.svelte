@@ -134,14 +134,13 @@
             buttonSize={26}
             onclick={() => void localSendChrome.scanAgain()}
           />
-          <label class="ls-receive-toggle" title="Keep Receive Mode active when popover closes">
-            <span>Receive</span>
+          <div class="ls-receive-toggle" title="Keep Receive Mode active when popover closes">
             <Switch
               label="Receive Mode"
               checked={localSendChrome.receiveMode}
               onchange={(checked) => void localSendChrome.setReceiveMode(checked)}
             />
-          </label>
+          </div>
         </div>
       </header>
 
@@ -264,6 +263,11 @@
           <Icon icon={AlertCircleIcon} size={14} />
           <span>{localSendChrome.error}</span>
         </div>
+      {:else if localSendChrome.multicastWarning}
+        <div class="ls-feedback" role="status">
+          <Icon icon={AlertCircleIcon} size={14} />
+          <span>{localSendChrome.multicastWarning}</span>
+        </div>
       {:else if localSendChrome.notice}
         <div class="ls-feedback" role="status">
           <span>{localSendChrome.notice}</span>
@@ -333,7 +337,7 @@
               <input
                 type="text"
                 class="ls-input"
-                placeholder="192.168.1.42"
+                placeholder="192.168.1.42 or 192.168.1.42:53317"
                 bind:value={localSendChrome.manualIp}
               />
               <Button size="compact" type="submit">Add</Button>

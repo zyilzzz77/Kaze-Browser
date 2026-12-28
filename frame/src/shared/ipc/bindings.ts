@@ -681,6 +681,8 @@ export const commands = {
 	lanIp: string | null,
 	port: number | null,
 	fingerprint: string | null,
+	multicastWarning: string | null,
+	diagnostics: LocalSendDiagnosticsView,
 	peers: LocalSendPeerView[],
 	received: LocalSendReceivedView[],
 } | null>("localsend_get_state"),
@@ -693,6 +695,8 @@ export const commands = {
 	lanIp: string | null,
 	port: number | null,
 	fingerprint: string | null,
+	multicastWarning: string | null,
+	diagnostics: LocalSendDiagnosticsView,
 	peers: LocalSendPeerView[],
 	received: LocalSendReceivedView[],
 } | null>("localsend_set_config", { input }),
@@ -2791,6 +2795,18 @@ export type LocalSendConfigInput = {
 	quickSave: boolean | null,
 };
 
+export type LocalSendDiagnosticsView = {
+	multicastInterfaces: string[],
+	multicastError: string | null,
+	packetsSent: number | null,
+	packetsReceived: number | null,
+	parseErrors: number | null,
+	registerOk: number | null,
+	registerFailed: number | null,
+	subnetScanHits: number | null,
+	lastDiscoveryError: string | null,
+};
+
 export type LocalSendPeerView = {
 	fingerprint: string,
 	alias: string,
@@ -2829,6 +2845,8 @@ export type LocalSendStateView = {
 	lanIp: string | null,
 	port: number | null,
 	fingerprint: string | null,
+	multicastWarning: string | null,
+	diagnostics: LocalSendDiagnosticsView,
 	peers: LocalSendPeerView[],
 	received: LocalSendReceivedView[],
 };

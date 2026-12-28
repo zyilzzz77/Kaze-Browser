@@ -1,4 +1,4 @@
-//! Embedded LocalSend Protocol v2.1 HTTPS receive server (Phone -> Laptop).
+//! Embedded LocalSend Protocol v2.2 HTTPS receive server (Phone -> Laptop).
 //!
 //! Streams incoming file uploads directly to `tokio::fs::File` in fixed chunks
 //! with optional SHA-256 verification and strict filename sanitization.
@@ -23,8 +23,8 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::client::{TransferDirection, TransferProgress};
 use crate::protocol::{
-    hex_lower, sanitize_filename, unique_destination_path, FileMetadata, InfoDto, LocalSendError,
-    PeerInfo, PrepareUploadRequest, PrepareUploadResponse, RegisterDto,
+    hex_lower, normalize_fingerprint, sanitize_filename, unique_destination_path, FileMetadata,
+    InfoDto, LocalSendError, PeerInfo, PrepareUploadRequest, PrepareUploadResponse, RegisterDto,
 };
 use crate::tls::{build_server_config, DeviceIdentity};
 
@@ -190,21 +190,43 @@ pub async fn start_https_server(
                     let acceptor = acceptor.clone();
                     let shared = shared_loop.clone();
                     tokio::spawn(async move {
-                        let Ok(tls_stream) = acceptor.accept(tcp).await else {
-                            return;
+                        let tls_stream = match acceptor.accept(tcp).await {
+                            Ok(stream) => stream,
+                            Err(err) => {
+                                tracing::debug!(
+                                    remote = %remote_addr.ip(),
+                                    error = %err,
+                                    "localsend incoming TLS handshake failed"
+                                );
+                                return;
+                            }
                         };
+                        let peer_cert_fp = tls_stream
+                            .get_ref()
+                            .1
+                            .peer_certificates()
+                            .and_then(|certs| certs.first())
+                            .map(|der| hex_lower(&Sha256::digest(der.as_ref())));
                         let io = TokioIo::new(tls_stream);
                         let service = service_fn(move |req| {
                             let shared = shared.clone();
+                            let peer_cert_fp = peer_cert_fp.clone();
                             async move {
                                 Ok::<_, std::convert::Infallible>(
-                                    handle_request(req, remote_addr, shared).await,
+                                    handle_request(req, remote_addr, peer_cert_fp, shared).await,
                                 )
                             }
                         });
-                        let _ = hyper::server::conn::http1::Builder::new()
+                        if let Err(err) = hyper::server::conn::http1::Builder::new()
                             .serve_connection(io, service)
-                            .await;
+                            .await
+                        {
+                            tracing::debug!(
+                                remote = %remote_addr.ip(),
+                                error = %err,
+                                "localsend HTTP/1.1 connection ended with error"
+                            );
+                        }
                     });
                 }
             }
@@ -221,6 +243,7 @@ pub async fn start_https_server(
 async fn handle_request(
     req: Request<Incoming>,
     remote_addr: SocketAddr,
+    peer_cert_fp: Option<String>,
     shared: Arc<ServerShared>,
 ) -> Response<Full<Bytes>> {
     let method = req.method().clone();
@@ -229,10 +252,12 @@ async fn handle_request(
     let peer_ip = remote_addr.ip().to_string();
 
     match (method, path.as_str()) {
-        (Method::GET, "/api/localsend/v2/info") => {
+        (Method::GET, "/api/localsend/v2/info") | (Method::GET, "/api/localsend/v1/info") => {
             json_response(StatusCode::OK, &shared.info_dto())
         }
-        (Method::POST, "/api/localsend/v2/register") => handle_register(req, peer_ip, shared).await,
+        (Method::POST, "/api/localsend/v2/register") => {
+            handle_register(req, peer_ip, peer_cert_fp, shared).await
+        }
         (Method::POST, "/api/localsend/v2/prepare-upload") => {
             handle_prepare_upload(req, &query, peer_ip, shared).await
         }
@@ -247,17 +272,32 @@ async fn handle_request(
 async fn handle_register(
     req: Request<Incoming>,
     peer_ip: String,
+    peer_cert_fp: Option<String>,
     shared: Arc<ServerShared>,
 ) -> Response<Full<Bytes>> {
     let Ok(body) = read_bounded_body(req.into_body(), MAX_JSON_BODY_BYTES).await else {
+        tracing::debug!(remote = %peer_ip, "localsend /register body read failed");
         return empty_response(StatusCode::BAD_REQUEST);
     };
-    let Ok(dto) = serde_json::from_slice::<RegisterDto>(&body) else {
-        return empty_response(StatusCode::BAD_REQUEST);
+    let dto = match serde_json::from_slice::<RegisterDto>(&body) {
+        Ok(dto) => dto,
+        Err(err) => {
+            tracing::debug!(remote = %peer_ip, error = %err, "localsend /register JSON parse failed");
+            return empty_response(StatusCode::BAD_REQUEST);
+        }
     };
-    if dto.fingerprint != shared.identity.fingerprint {
+    let resolved_fp = peer_cert_fp.unwrap_or_else(|| normalize_fingerprint(&dto.fingerprint));
+    let own_fp = normalize_fingerprint(&shared.identity.fingerprint);
+    if !resolved_fp.is_empty() && resolved_fp != own_fp {
+        tracing::info!(
+            remote = %peer_ip,
+            alias = %dto.alias,
+            version = %dto.version,
+            port = dto.port,
+            "localsend peer registered via HTTP"
+        );
         (shared.callbacks.on_peer)(PeerInfo {
-            fingerprint: dto.fingerprint,
+            fingerprint: resolved_fp,
             alias: dto.alias,
             version: dto.version,
             device_model: dto.device_model,

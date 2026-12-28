@@ -1,13 +1,14 @@
-//! LocalSend Protocol v2.1 sender client (Laptop -> Phone / Peer).
+//! LocalSend Protocol v2.2 sender client (Laptop -> Phone / Peer).
 //!
 //! Uses streaming 64 KiB file chunks directly from `tokio::fs::File` into
-//! hyper HTTP/1.1 bodies so large files never buffer in RAM.
+//! hyper HTTP/1.1 bodies so large files never buffer in RAM, and presents our
+//! self-signed X.509 client certificate (mTLS) with ALPN `http/1.1`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{Method, Request, StatusCode};
@@ -20,10 +21,12 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 use crate::protocol::{
-    guess_mime_type, FileMetadata, LocalSendError, PeerInfo, PrepareUploadRequest,
-    PrepareUploadResponse, ProtocolKind, RegisterDto, STREAM_CHUNK_BYTES,
+    guess_mime_type, normalize_fingerprint, FileMetadata, LocalSendError, PeerInfo,
+    PrepareUploadRequest, PrepareUploadResponse, ProtocolKind, RegisterDto, STREAM_CHUNK_BYTES,
 };
-use crate::tls::build_client_config;
+use crate::tls::{build_client_config, DeviceIdentity};
+
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub struct TransferProgress {
@@ -50,46 +53,58 @@ enum PeerStream {
     Tls(Box<TokioIo<tokio_rustls::client::TlsStream<TcpStream>>>),
 }
 
+pub fn is_invalid_http_version_error(err: &LocalSendError) -> bool {
+    matches!(err, LocalSendError::Network(msg) if msg.contains("invalid HTTP version"))
+}
+
 async fn connect_peer(
     ip: &str,
     port: u16,
     protocol: ProtocolKind,
+    identity: &DeviceIdentity,
     expected_fingerprint: Option<String>,
-) -> Result<PeerStream, LocalSendError> {
+    timeout: Duration,
+) -> Result<(PeerStream, Option<String>), LocalSendError> {
     let addr = format!("{ip}:{port}");
-    let tcp = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        TcpStream::connect(&addr),
-    )
-    .await
-    .map_err(|_| LocalSendError::Network(format!("connection to {addr} timed out")))?
-    .map_err(|e| LocalSendError::Network(format!("failed to connect to {addr}: {e}")))?;
+    let tcp = tokio::time::timeout(timeout, TcpStream::connect(&addr))
+        .await
+        .map_err(|_| LocalSendError::Network(format!("connection to {addr} timed out")))?
+        .map_err(|e| LocalSendError::Network(format!("failed to connect to {addr}: {e}")))?;
+    let _ = tcp.set_nodelay(true);
 
     match protocol {
-        ProtocolKind::Http => Ok(PeerStream::Plain(TokioIo::new(tcp))),
+        ProtocolKind::Http => Ok((PeerStream::Plain(TokioIo::new(tcp)), None)),
         ProtocolKind::Https => {
-            let cfg = build_client_config(expected_fingerprint)?;
+            let (cfg, captured_fp) = build_client_config(identity, expected_fingerprint)?;
             let connector = TlsConnector::from(cfg);
             let server_name = ServerName::try_from("localhost")
                 .map_err(|e| LocalSendError::Tls(e.to_string()))?;
-            let tls = connector
-                .connect(server_name, tcp)
+            let tls = tokio::time::timeout(timeout, connector.connect(server_name, tcp))
                 .await
+                .map_err(|_| LocalSendError::Tls(format!("TLS handshake to {addr} timed out")))?
                 .map_err(|e| LocalSendError::Tls(format!("TLS handshake failed: {e}")))?;
-            Ok(PeerStream::Tls(Box::new(TokioIo::new(tls))))
+            let peer_fp = captured_fp
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            Ok((PeerStream::Tls(Box::new(TokioIo::new(tls))), peer_fp))
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_json_request(
     ip: &str,
     port: u16,
     protocol: ProtocolKind,
+    identity: &DeviceIdentity,
     expected_fingerprint: Option<String>,
     method: Method,
     path_and_query: &str,
     body: Bytes,
-) -> Result<(StatusCode, Bytes), LocalSendError> {
+    connect_timeout: Duration,
+    response_timeout: Option<Duration>,
+) -> Result<(StatusCode, Bytes, Option<String>), LocalSendError> {
     let req = Request::builder()
         .method(method)
         .uri(path_and_query)
@@ -99,69 +114,94 @@ async fn send_json_request(
         .body(Full::new(body))
         .map_err(|e| LocalSendError::Protocol(e.to_string()))?;
 
-    match connect_peer(ip, port, protocol, expected_fingerprint).await? {
-        PeerStream::Plain(io) => {
-            let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
-                .await
-                .map_err(|e| LocalSendError::Network(e.to_string()))?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            let resp = sender
-                .send_request(req)
-                .await
-                .map_err(|e| LocalSendError::Network(e.to_string()))?;
-            let status = resp.status();
-            let bytes = resp
-                .into_body()
-                .collect()
-                .await
-                .map_err(|e| LocalSendError::Network(e.to_string()))?
-                .to_bytes();
-            Ok((status, bytes))
-        }
-        PeerStream::Tls(io) => {
-            let (mut sender, conn) = hyper::client::conn::http1::handshake(*io)
-                .await
-                .map_err(|e| LocalSendError::Network(e.to_string()))?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            let resp = sender
-                .send_request(req)
-                .await
-                .map_err(|e| LocalSendError::Network(e.to_string()))?;
-            let status = resp.status();
-            let bytes = resp
-                .into_body()
-                .collect()
-                .await
-                .map_err(|e| LocalSendError::Network(e.to_string()))?
-                .to_bytes();
-            Ok((status, bytes))
-        }
-    }
-}
-
-/// Sends `POST /api/localsend/v2/register` to a peer (used both for multicast
-/// responses and manual IP discovery).
-pub async fn register_peer(
-    ip: &str,
-    port: u16,
-    protocol: ProtocolKind,
-    local_info: &RegisterDto,
-    now_ms: u64,
-) -> Result<PeerInfo, LocalSendError> {
-    let payload =
-        serde_json::to_vec(local_info).map_err(|e| LocalSendError::Protocol(e.to_string()))?;
-    let (status, bytes) = send_json_request(
+    let (stream, peer_cert_fp) = connect_peer(
         ip,
         port,
         protocol,
+        identity,
+        expected_fingerprint,
+        connect_timeout,
+    )
+    .await?;
+
+    let exchange = async move {
+        match stream {
+            PeerStream::Plain(io) => {
+                let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
+                    .await
+                    .map_err(|e| LocalSendError::Network(e.to_string()))?;
+                tokio::spawn(async move {
+                    let _ = conn.await;
+                });
+                let resp = sender
+                    .send_request(req)
+                    .await
+                    .map_err(|e| LocalSendError::Network(e.to_string()))?;
+                let status = resp.status();
+                let bytes = resp
+                    .into_body()
+                    .collect()
+                    .await
+                    .map_err(|e| LocalSendError::Network(e.to_string()))?
+                    .to_bytes();
+                Ok((status, bytes, peer_cert_fp))
+            }
+            PeerStream::Tls(io) => {
+                let (mut sender, conn) = hyper::client::conn::http1::handshake(*io)
+                    .await
+                    .map_err(|e| LocalSendError::Network(e.to_string()))?;
+                tokio::spawn(async move {
+                    let _ = conn.await;
+                });
+                let resp = sender
+                    .send_request(req)
+                    .await
+                    .map_err(|e| LocalSendError::Network(e.to_string()))?;
+                let status = resp.status();
+                let bytes = resp
+                    .into_body()
+                    .collect()
+                    .await
+                    .map_err(|e| LocalSendError::Network(e.to_string()))?
+                    .to_bytes();
+                Ok((status, bytes, peer_cert_fp))
+            }
+        }
+    };
+
+    if let Some(limit) = response_timeout {
+        tokio::time::timeout(limit, exchange)
+            .await
+            .map_err(|_| LocalSendError::Network(format!("request to {ip}:{port} timed out")))?
+    } else {
+        exchange.await
+    }
+}
+
+/// Sends `POST /api/localsend/v2/register` to a peer with explicit timeout
+/// (used for multicast replies, subnet fallback probes, and manual IP).
+pub async fn register_peer_with_timeout(
+    ip: &str,
+    port: u16,
+    protocol: ProtocolKind,
+    identity: &DeviceIdentity,
+    local_info: &RegisterDto,
+    now_ms: u64,
+    timeout: Duration,
+) -> Result<PeerInfo, LocalSendError> {
+    let payload =
+        serde_json::to_vec(local_info).map_err(|e| LocalSendError::Protocol(e.to_string()))?;
+    let (status, bytes, peer_cert_fp) = send_json_request(
+        ip,
+        port,
+        protocol,
+        identity,
         None,
         Method::POST,
         "/api/localsend/v2/register",
         Bytes::from(payload),
+        timeout,
+        Some(timeout),
     )
     .await?;
 
@@ -174,8 +214,17 @@ pub async fn register_peer(
     let info: crate::protocol::InfoDto = serde_json::from_slice(&bytes)
         .map_err(|e| LocalSendError::Protocol(format!("invalid register response: {e}")))?;
 
+    // Per LocalSend v2.1/v2.2 §2 & §3.2, in HTTPS mode the peer's TLS certificate
+    // SHA-256 is authoritative; the JSON fingerprint field is ignored.
+    let fingerprint = match protocol {
+        ProtocolKind::Https => peer_cert_fp
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| normalize_fingerprint(&info.fingerprint)),
+        ProtocolKind::Http => normalize_fingerprint(&info.fingerprint),
+    };
+
     Ok(PeerInfo {
-        fingerprint: info.fingerprint,
+        fingerprint,
         alias: info.alias,
         version: info.version,
         device_model: info.device_model,
@@ -187,12 +236,34 @@ pub async fn register_peer(
     })
 }
 
-/// Sends plain text or a URL to a peer using LocalSend v2.1 `text/plain` with
+/// Sends `POST /api/localsend/v2/register` with default 5-second timeout.
+pub async fn register_peer(
+    ip: &str,
+    port: u16,
+    protocol: ProtocolKind,
+    identity: &DeviceIdentity,
+    local_info: &RegisterDto,
+    now_ms: u64,
+) -> Result<PeerInfo, LocalSendError> {
+    register_peer_with_timeout(
+        ip,
+        port,
+        protocol,
+        identity,
+        local_info,
+        now_ms,
+        DEFAULT_CONNECT_TIMEOUT,
+    )
+    .await
+}
+
+/// Sends plain text or a URL to a peer using LocalSend v2.2 `text/plain` with
 /// inline `preview`.
 pub async fn send_text(
     peer: &PeerInfo,
     text: &str,
     pin: Option<&str>,
+    identity: &DeviceIdentity,
     local_info: &RegisterDto,
 ) -> Result<(), LocalSendError> {
     let file_id = uuid::Uuid::new_v4().to_string();
@@ -225,14 +296,17 @@ pub async fn send_text(
         .then(|| peer.fingerprint.clone());
     let payload =
         serde_json::to_vec(&req_body).map_err(|e| LocalSendError::Protocol(e.to_string()))?;
-    let (status, bytes) = send_json_request(
+    let (status, bytes, _) = send_json_request(
         &peer.ip,
         peer.port,
         peer.protocol,
+        identity,
         expected_fp.clone(),
         Method::POST,
         &path,
         Bytes::from(payload),
+        DEFAULT_CONNECT_TIMEOUT,
+        None,
     )
     .await?;
 
@@ -261,14 +335,17 @@ pub async fn send_text(
             url_encode_component(&file_id),
             url_encode_component(token),
         );
-        let (up_status, _) = send_json_request(
+        let (up_status, _, _) = send_json_request(
             &peer.ip,
             peer.port,
             peer.protocol,
+            identity,
             expected_fp,
             Method::POST,
             &upload_path,
             Bytes::copy_from_slice(text.as_bytes()),
+            DEFAULT_CONNECT_TIMEOUT,
+            None,
         )
         .await?;
         if !up_status.is_success() {
@@ -282,13 +359,15 @@ pub async fn send_text(
     Ok(())
 }
 
-/// Streams one or more local files to a LocalSend v2.1 peer with fixed 64 KiB
+/// Streams one or more local files to a LocalSend v2.2 peer with fixed 64 KiB
 /// chunks (zero full-file RAM buffering) and live progress callbacks.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_files<F>(
     transfer_id: String,
     peer: &PeerInfo,
     paths: &[PathBuf],
     pin: Option<&str>,
+    identity: &DeviceIdentity,
     local_info: &RegisterDto,
     cancel: Arc<AtomicBool>,
     on_progress: F,
@@ -350,14 +429,17 @@ where
 
     let payload =
         serde_json::to_vec(&req_body).map_err(|e| LocalSendError::Protocol(e.to_string()))?;
-    let (status, bytes) = send_json_request(
+    let (status, bytes, _) = send_json_request(
         &peer.ip,
         peer.port,
         peer.protocol,
+        identity,
         expected_fp.clone(),
         Method::POST,
         &path,
         Bytes::from(payload),
+        DEFAULT_CONNECT_TIMEOUT,
+        None,
     )
     .await?;
 
@@ -384,7 +466,7 @@ where
 
     for (idx, (file_id, token)) in prep.files.iter().enumerate() {
         if cancel.load(Ordering::Acquire) {
-            let _ = cancel_session(peer, &prep.session_id, expected_fp.clone()).await;
+            let _ = cancel_session(peer, &prep.session_id, identity, expected_fp.clone()).await;
             return Err(LocalSendError::Cancelled);
         }
         let Some((file_path, file_name, total_bytes)) = id_to_path.get(file_id) else {
@@ -400,6 +482,7 @@ where
 
         let result = stream_single_file(
             peer,
+            identity,
             expected_fp.clone(),
             &upload_path,
             file_path,
@@ -414,7 +497,7 @@ where
         .await;
 
         if let Err(err) = result {
-            let _ = cancel_session(peer, &prep.session_id, expected_fp).await;
+            let _ = cancel_session(peer, &prep.session_id, identity, expected_fp).await;
             return Err(err);
         }
     }
@@ -425,6 +508,7 @@ where
 #[allow(clippy::too_many_arguments)]
 async fn stream_single_file<F>(
     peer: &PeerInfo,
+    identity: &DeviceIdentity,
     expected_fp: Option<String>,
     upload_path: &str,
     file_path: &PathBuf,
@@ -525,7 +609,16 @@ where
         .body(StreamBody::new(body_stream))
         .map_err(|e| LocalSendError::Protocol(e.to_string()))?;
 
-    let status = match connect_peer(&peer.ip, peer.port, peer.protocol, expected_fp).await? {
+    let (stream, _) = connect_peer(
+        &peer.ip,
+        peer.port,
+        peer.protocol,
+        identity,
+        expected_fp,
+        DEFAULT_CONNECT_TIMEOUT,
+    )
+    .await?;
+    let status = match stream {
         PeerStream::Plain(io) => {
             let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
                 .await
@@ -574,6 +667,7 @@ where
 async fn cancel_session(
     peer: &PeerInfo,
     session_id: &str,
+    identity: &DeviceIdentity,
     expected_fp: Option<String>,
 ) -> Result<(), LocalSendError> {
     let path = format!(
@@ -584,10 +678,13 @@ async fn cancel_session(
         &peer.ip,
         peer.port,
         peer.protocol,
+        identity,
         expected_fp,
         Method::POST,
         &path,
         Bytes::new(),
+        DEFAULT_CONNECT_TIMEOUT,
+        Some(DEFAULT_CONNECT_TIMEOUT),
     )
     .await;
     Ok(())
