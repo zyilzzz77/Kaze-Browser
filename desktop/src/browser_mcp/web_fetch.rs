@@ -301,7 +301,7 @@ async fn run_fetch(
             if !same_origin(&current_url, &next_url) {
                 headers.retain(|(name, _)| !SENSITIVE_REDIRECT_HEADERS.contains(&name.as_str()));
             }
-            if matches!(status.as_u16(), 301 | 302 | 303)
+            if matches!(status.as_u16(), 301..=303)
                 && !matches!(method, reqwest::Method::GET | reqwest::Method::HEAD)
             {
                 method = reqwest::Method::GET;
@@ -649,13 +649,8 @@ pub(super) fn extract_html(html: &str, base: Option<&Url>) -> ExtractedHtml {
                     }
                 }
                 "p" | "div" | "section" | "article" | "header" | "footer" | "main" => {
-                    if !closing {
-                        ensure_blank_line(&mut md);
-                        ensure_newline(&mut plain_text);
-                    } else {
-                        ensure_blank_line(&mut md);
-                        ensure_newline(&mut plain_text);
-                    }
+                    ensure_blank_line(&mut md);
+                    ensure_newline(&mut plain_text);
                 }
                 "br" => {
                     md.push('\n');
@@ -693,17 +688,13 @@ pub(super) fn extract_html(html: &str, base: Option<&Url>) -> ExtractedHtml {
                 "code" if !in_pre => {
                     md.push('`');
                 }
-                "td" | "th" => {
-                    if closing {
-                        md.push_str(" | ");
-                        plain_text.push(' ');
-                    }
+                "td" | "th" if closing => {
+                    md.push_str(" | ");
+                    plain_text.push(' ');
                 }
-                "tr" => {
-                    if closing {
-                        ensure_newline(&mut md);
-                        ensure_newline(&mut plain_text);
-                    }
+                "tr" if closing => {
+                    ensure_newline(&mut md);
+                    ensure_newline(&mut plain_text);
                 }
                 "a" => {
                     if !closing {

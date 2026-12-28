@@ -217,7 +217,7 @@ impl Tools {
                 travel_mode,
                 max_results,
             } => {
-                self.maps_research(
+                self.maps_research(super::maps::MapsQuery {
                     tab,
                     action,
                     query,
@@ -225,7 +225,7 @@ impl Tools {
                     destination,
                     travel_mode,
                     max_results,
-                )
+                })
                 .await
             }
             call => {
@@ -1123,9 +1123,10 @@ impl Tools {
                 if self.browser.closing() {
                     return true;
                 }
-                match self.shell(AgentTabAct::Ready(id)).await {
-                    Err(AgentTabRefusal::NotFound | AgentTabRefusal::Unavailable) => return true,
-                    _ => {}
+                if let Err(AgentTabRefusal::NotFound | AgentTabRefusal::Unavailable) =
+                    self.shell(AgentTabAct::Ready(id)).await
+                {
+                    return true;
                 }
             }
         };

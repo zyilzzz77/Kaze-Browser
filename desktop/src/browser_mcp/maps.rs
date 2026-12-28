@@ -61,17 +61,27 @@ fn hex_digit(n: u8) -> char {
     }
 }
 
+pub(super) struct MapsQuery {
+    pub(super) tab: Option<String>,
+    pub(super) action: MapsAction,
+    pub(super) query: Option<String>,
+    pub(super) origin: Option<String>,
+    pub(super) destination: Option<String>,
+    pub(super) travel_mode: TravelMode,
+    pub(super) max_results: usize,
+}
+
 impl Tools {
-    pub(super) async fn maps_research(
-        &self,
-        tab: Option<String>,
-        action: MapsAction,
-        query: Option<String>,
-        origin: Option<String>,
-        destination: Option<String>,
-        travel_mode: TravelMode,
-        max_results: usize,
-    ) -> Result<Answer, ToolFailure> {
+    pub(super) async fn maps_research(&self, req: MapsQuery) -> Result<Answer, ToolFailure> {
+        let MapsQuery {
+            tab,
+            action,
+            query,
+            origin,
+            destination,
+            travel_mode,
+            max_results,
+        } = req;
         let limit = max_results.clamp(1, 25);
         match action {
             MapsAction::OsmLookup => {

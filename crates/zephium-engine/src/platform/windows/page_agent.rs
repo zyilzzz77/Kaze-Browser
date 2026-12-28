@@ -450,13 +450,11 @@ fn start(run: &Rc<Run>, op: PageAgentOp) -> Result<(), PageAgentFailure> {
             run.ask(
                 "mapsExtract",
                 json!({ "mode": mode, "maxResults": max_results.clamp(1, 25) }),
-                |run, value| with_url(run, value),
+                with_url,
             );
         }
         PageAgentOp::WebmailOtpScan => {
-            run.ask("webmailOtpScan", json!({}), |run, value| {
-                with_url(run, value)
-            });
+            run.ask("webmailOtpScan", json!({}), with_url);
         }
         PageAgentOp::Press { key } => {
             let events = page_agent::key_press(&key)?.events().to_vec();
