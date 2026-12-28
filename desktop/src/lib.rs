@@ -165,10 +165,15 @@ const SCROLLBAR_CSS: &str = "::-webkit-scrollbar{width:10px;height:10px;backgrou
 
 static APP_STARTED: OnceLock<std::time::Instant> = OnceLock::new();
 static APP_STORE: OnceLock<Arc<SqliteStore>> = OnceLock::new();
-// Work provider futures (reqwest, rustls) run on these workers; the 2 MiB
-// tokio default overflowed the same handshake on the agent runtime worker.
-const ASYNC_WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+// Keep worker threads bounded and stacks compact while preserving headroom for
+// TLS handshakes; allow blocking threads to scale for bursts and exit when idle.
+const ASYNC_WORKER_THREADS: usize = 4;
+const ASYNC_WORKER_STACK_BYTES: usize = 4 * 1024 * 1024;
+const ASYNC_MAX_BLOCKING_THREADS: usize = 24;
+const ASYNC_BLOCKING_KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(10);
 static ASYNC_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+#[cfg(target_os = "windows")]
+static STARTUP_WORKING_SET_TRIMMED: AtomicBool = AtomicBool::new(false);
 static AUTH_DENIAL_LOGS_REMAINING: AtomicUsize = AtomicUsize::new(16);
 static NAVIGATION_DENIAL_LOGS_REMAINING: AtomicUsize = AtomicUsize::new(16);
 static NEXT_OPERATION_ID: AtomicU64 = AtomicU64::new(1);
@@ -520,6 +525,13 @@ impl UiStartupGate {
                 {
                     if let Err(error) = attempt.mark_healthy() {
                         diagnostic!("startup: healthy marker could not settle: {error}");
+                    }
+                    #[cfg(target_os = "windows")]
+                    if STARTUP_WORKING_SET_TRIMMED
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    {
+                        trim_windows_working_set();
                     }
                 }
             })
@@ -7273,10 +7285,34 @@ fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn trim_windows_working_set() {
+    use windows::Win32::System::Memory::{
+        SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    // SAFETY: Passing (usize::MAX, usize::MAX) with flags=0 asks Windows to
+    // trim unused pages from the current process working set without imposing
+    // hard working-set limits.
+    let _ = unsafe {
+        SetProcessWorkingSetSizeEx(
+            GetCurrentProcess(),
+            usize::MAX,
+            usize::MAX,
+            SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+        )
+    };
+}
+
 fn install_async_runtime() {
     match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .worker_threads(ASYNC_WORKER_THREADS)
         .thread_stack_size(ASYNC_WORKER_STACK_BYTES)
+        .max_blocking_threads(ASYNC_MAX_BLOCKING_THREADS)
+        .thread_keep_alive(ASYNC_BLOCKING_KEEP_ALIVE)
         .build()
     {
         Ok(runtime) => {
@@ -8148,6 +8184,8 @@ fn finish_browser_setup(
     let focus_engine = engine.clone();
     let exit_handle = handle.clone();
     let window_shutdown = shutdown.inner().clone();
+    #[cfg(target_os = "windows")]
+    let window_minimized = Arc::new(AtomicBool::new(window.is_minimized().unwrap_or(false)));
     window.on_window_event(move |event| {
                 match event {
                     tauri::WindowEvent::Resized(size)
@@ -8158,7 +8196,14 @@ fn finish_browser_setup(
                             .unwrap_or(size.width == 0 || size.height == 0);
                         resize_shell.dispatch(Command::SetWindowVisible(!minimized));
                         #[cfg(target_os = "windows")]
-                        platform::imp::set_chrome_minimized(&resize_window, minimized);
+                        {
+                            platform::imp::set_chrome_minimized(&resize_window, minimized);
+                            let was_minimized =
+                                window_minimized.swap(minimized, Ordering::AcqRel);
+                            if minimized && !was_minimized {
+                                trim_windows_working_set();
+                            }
+                        }
                         if minimized {
                             return;
                         }
@@ -8267,7 +8312,10 @@ fn finish_browser_setup(
                         // interacted with.
                         resize_shell.dispatch(Command::SetWindowVisible(true));
                         #[cfg(target_os = "windows")]
-                        platform::imp::set_chrome_minimized(&resize_window, false);
+                        {
+                            window_minimized.store(false, Ordering::Release);
+                            platform::imp::set_chrome_minimized(&resize_window, false);
+                        }
                         #[cfg(target_os = "windows")]
                         focus_engine.window_foreground();
                         presence::report_app_active(resize_window.app_handle());
@@ -8285,7 +8333,12 @@ fn finish_browser_setup(
                         if resize_window.is_minimized().unwrap_or(false) {
                             resize_shell.dispatch(Command::SetWindowVisible(false));
                             #[cfg(target_os = "windows")]
-                            platform::imp::set_chrome_minimized(&resize_window, true);
+                            {
+                                platform::imp::set_chrome_minimized(&resize_window, true);
+                                if !window_minimized.swap(true, Ordering::AcqRel) {
+                                    trim_windows_working_set();
+                                }
+                            }
                         }
                         presence::report_app_active(resize_window.app_handle());
                     }

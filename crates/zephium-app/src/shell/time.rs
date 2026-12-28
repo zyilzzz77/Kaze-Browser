@@ -204,7 +204,18 @@ impl Shell {
 
     /// Writes what has been counted, up to now, for every profile or one.
     pub(super) fn flush_time(&mut self, only: Option<ProfileId>) {
+        if only.is_none()
+            && (!self.window_visible || !self.window_focused)
+            && self.time.tracker.current().is_none()
+            && self.time.ledger.is_empty()
+            && self.time.pending_focus_records.is_empty()
+        {
+            return;
+        }
         self.flush_pending_focus_records(false);
+        if self.time.tracker.current().is_none() && self.time.ledger.is_empty() {
+            return;
+        }
         let wall = local_ms(utc_now_ms());
         if let Some(segment) = self
             .time
@@ -213,12 +224,18 @@ impl Shell {
         {
             self.time.ledger.spend(&segment);
         }
+        if self.time.ledger.is_empty() {
+            return;
+        }
         let keep_from_hour = wall.div_euclid(HOUR_MS) - self.time.retention_days * 24;
         for profile in self.time.ledger.profiles() {
             if only.is_some_and(|only| only != profile) {
                 continue;
             }
             let tallies = self.time.ledger.take(profile);
+            if tallies.is_empty() {
+                continue;
+            }
             if !self
                 .store
                 .record_time(profile, tallies.clone(), keep_from_hour)

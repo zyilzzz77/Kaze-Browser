@@ -178,10 +178,13 @@ impl Statistics {
         self.counter.0.store(0, Ordering::Relaxed);
     }
 
-    fn active(&self) -> bool {
+    fn has_pending_delta(&self) -> bool {
         self.counter.0.load(Ordering::Relaxed) != 0
-            || self.counter.1.load(Ordering::Relaxed)
             || self.state.lock().unwrap_or_else(|p| p.into_inner()).dirty
+    }
+
+    fn active(&self) -> bool {
+        self.has_pending_delta() || self.counter.1.load(Ordering::Relaxed)
     }
 }
 
@@ -235,7 +238,11 @@ impl Shell {
     }
 
     pub(super) fn maintain_blocker_statistics(&self) {
+        let window_active = self.window_visible && self.window_focused;
         for (&profile, statistics) in &self.blocker_statistics {
+            if !window_active && !statistics.has_pending_delta() {
+                continue;
+            }
             if !statistics.active() {
                 continue;
             }

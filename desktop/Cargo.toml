@@ -86,6 +86,10 @@ rusqlite.workspace = true
 windows = { version = "0.61", features = ["Win32_Graphics_Gdi"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Use mimalloc for Rust heap allocations only (without C/Win32 malloc override)
+# so fragmented adblock/serde_json pages decommit to the OS without touching
+# Win32 DPAPI, COM, WebView2 or bundled rusqlite allocators.
+mimalloc = { version = "=0.1.52", default-features = false }
 zephium-blocker = { workspace = true, features = ["runtime", "runtime-exact"] }
 raw-window-handle.workspace = true
 webview2-com = "0.38"
