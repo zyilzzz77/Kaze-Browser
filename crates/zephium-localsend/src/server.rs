@@ -140,13 +140,19 @@ pub struct RunningServer {
 pub async fn start_https_server(
     identity: DeviceIdentity,
     preferred_port: u16,
+    bind_loopback_only: bool,
     settings: ServerSettings,
     callbacks: ServerCallbacks,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<RunningServer, LocalSendError> {
-    let listener = match TcpListener::bind(("0.0.0.0", preferred_port)).await {
+    let bind_ip = if bind_loopback_only {
+        "127.0.0.1"
+    } else {
+        "0.0.0.0"
+    };
+    let listener = match TcpListener::bind((bind_ip, preferred_port)).await {
         Ok(l) => l,
-        Err(_) if preferred_port != 0 => TcpListener::bind(("0.0.0.0", 0))
+        Err(_) if preferred_port != 0 => TcpListener::bind((bind_ip, 0))
             .await
             .map_err(|e| LocalSendError::Network(format!("TCP bind failed: {e}")))?,
         Err(e) => return Err(LocalSendError::Network(format!("TCP bind failed: {e}"))),

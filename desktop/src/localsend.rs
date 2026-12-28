@@ -102,6 +102,15 @@ pub(crate) struct LocalSendStateView {
     pub received: Vec<LocalSendReceivedView>,
 }
 
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LocalSendPickedFileView {
+    pub path: String,
+    pub name: String,
+    pub size: f64,
+    pub mime: String,
+}
+
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LocalSendConfigInput {
@@ -241,6 +250,7 @@ fn service(app: &AppHandle) -> Arc<LocalSendService> {
                     quick_save: false,
                     preferred_port: DEFAULT_PORT,
                     enable_multicast: true,
+                    bind_loopback_only: false,
                 },
                 callbacks,
             ))
@@ -477,7 +487,7 @@ pub(crate) fn localsend_open_received_file(caller: WebviewWindow, path: String) 
 
 #[tauri::command]
 #[specta::specta]
-pub(crate) async fn localsend_pick_files(caller: WebviewWindow) -> Vec<String> {
+pub(crate) async fn localsend_pick_files(caller: WebviewWindow) -> Vec<LocalSendPickedFileView> {
     if !authorize(&caller, CallerPolicy::Main, "localsend_pick_files") {
         return Vec::new();
     }
@@ -487,7 +497,21 @@ pub(crate) async fn localsend_pick_files(caller: WebviewWindow) -> Vec<String> {
         files
             .unwrap_or_default()
             .into_iter()
-            .map(|f| f.path().display().to_string())
+            .filter_map(|f| {
+                let path = f.path().to_path_buf();
+                let meta = std::fs::metadata(&path).ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                let name = path.file_name()?.to_str()?.to_owned();
+                let mime = zephium_localsend::protocol::guess_mime_type(&name).to_owned();
+                Some(LocalSendPickedFileView {
+                    path: path.display().to_string(),
+                    name,
+                    size: meta.len() as f64,
+                    mime,
+                })
+            })
             .collect()
     }
     #[cfg(target_os = "linux")]

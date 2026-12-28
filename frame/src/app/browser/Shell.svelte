@@ -82,6 +82,7 @@
   import { SettingsNavigation } from "$features/settings";
   import { loadLibraryPage } from "$features/library";
   import { loadHistoryPage } from "$features/history";
+  import { LocalSendButton, localSendChrome, loadLocalSendPopover } from "$features/localsend";
   import { loadSourcePage } from "$features/source";
   import {
     autofill,
@@ -888,6 +889,7 @@
           {#if browserMcp.clients().length > 0}<div class="top-mcp" data-tauri-drag-region="false">
               <McpButton />
             </div>{/if}
+          <div class="top-localsend" data-tauri-drag-region="false"><LocalSendButton /></div>
           <div class="top-downloads" data-tauri-drag-region="false"><DownloadButton /></div>
           <div class="top-bookmarks" data-tauri-drag-region="false"><BookmarksMenuButton /></div>
           <div class="top-account" data-tauri-drag-region="false">
@@ -979,6 +981,7 @@
           >
             <span class="sidebar-head-spacer"></span>
             <McpButton compact />
+            <LocalSendButton compact />
             <DownloadButton compact />
             {#if !incognito}<BookmarksMenuButton compact />{/if}
           </div>{/if}
@@ -1149,6 +1152,9 @@
 {/if}
 <BookmarkSavePopover />
 <BookmarksMenuPanel />
+{#if localSendChrome.open || localSendChrome.incoming}{#await loadLocalSendPopover() then { default: LocalSendPopover }}<LocalSendPopover
+      activeTabUrl={tabs.activeTab()?.url ?? null}
+    />{/await}{/if}
 {#if autofill.prompt()}{#await loadAutofillSavePopover() then { default: AutofillSavePopover }}<AutofillSavePopover
     />{/await}{/if}
 {#if autofill.suggestions() || autofill.notice()}{#await loadAutofillSuggestions() then { default: AutofillSuggestions }}<AutofillSuggestions

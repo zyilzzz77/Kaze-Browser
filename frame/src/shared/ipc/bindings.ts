@@ -640,6 +640,74 @@ export const commands = {
 	cloudSyncImport: (input: CloudImportInput) => typedError<CloudImportReport, CloudProblem>(__TAURI_INVOKE("cloud_sync_import", { input })),
 	/**  Opens this version's folder in Drive, in a tab. */
 	cloudSyncOpenDriveFolder: () => __TAURI_INVOKE<boolean>("cloud_sync_open_drive_folder"),
+	updaterGetInfo: () => __TAURI_INVOKE<{
+	currentVersion: string,
+	repository: string,
+	supported: boolean,
+	phase: UpdaterPhase,
+	lastCheckedMs: number | null,
+	release: GithubReleaseView | null,
+	staged: StagedInstallerView | null,
+	error: string | null,
+} | null>("updater_get_info"),
+	updaterCheck: () => __TAURI_INVOKE<{
+	currentVersion: string,
+	repository: string,
+	supported: boolean,
+	phase: UpdaterPhase,
+	lastCheckedMs: number | null,
+	release: GithubReleaseView | null,
+	staged: StagedInstallerView | null,
+	error: string | null,
+} | null>("updater_check"),
+	updaterDownload: () => __TAURI_INVOKE<{
+	currentVersion: string,
+	repository: string,
+	supported: boolean,
+	phase: UpdaterPhase,
+	lastCheckedMs: number | null,
+	release: GithubReleaseView | null,
+	staged: StagedInstallerView | null,
+	error: string | null,
+} | null>("updater_download"),
+	updaterCancelDownload: () => __TAURI_INVOKE<boolean>("updater_cancel_download"),
+	updaterInstallAndRestart: () => typedError<null, string>(__TAURI_INVOKE("updater_install_and_restart")),
+	localsendGetState: () => __TAURI_INVOKE<{
+	running: boolean,
+	alias: string,
+	saveDir: string,
+	pinEnabled: boolean,
+	quickSave: boolean,
+	lanIp: string | null,
+	port: number | null,
+	fingerprint: string | null,
+	peers: LocalSendPeerView[],
+	received: LocalSendReceivedView[],
+} | null>("localsend_get_state"),
+	localsendSetConfig: (input: LocalSendConfigInput) => __TAURI_INVOKE<{
+	running: boolean,
+	alias: string,
+	saveDir: string,
+	pinEnabled: boolean,
+	quickSave: boolean,
+	lanIp: string | null,
+	port: number | null,
+	fingerprint: string | null,
+	peers: LocalSendPeerView[],
+	received: LocalSendReceivedView[],
+} | null>("localsend_set_config", { input }),
+	localsendStart: () => typedError<LocalSendStateView, string>(__TAURI_INVOKE("localsend_start")),
+	localsendStop: () => typedError<LocalSendStateView, string>(__TAURI_INVOKE("localsend_stop")),
+	localsendScan: () => typedError<null, string>(__TAURI_INVOKE("localsend_scan")),
+	localsendAddPeerIp: (ip: string, port: number | null) => typedError<LocalSendPeerView, string>(__TAURI_INVOKE("localsend_add_peer_ip", { ip, port })),
+	localsendSendFiles: (peerFingerprint: string, paths: string[], pin: string | null) => typedError<null, string>(__TAURI_INVOKE("localsend_send_files", { peerFingerprint, paths, pin })),
+	localsendSendText: (peerFingerprint: string, text: string, pin: string | null) => typedError<null, string>(__TAURI_INVOKE("localsend_send_text", { peerFingerprint, text, pin })),
+	localsendCancelTransfer: () => __TAURI_INVOKE<boolean>("localsend_cancel_transfer"),
+	localsendRespondIncoming: (offerId: string, accept: boolean, fileIds: string[] | null) => __TAURI_INVOKE<boolean>("localsend_respond_incoming", { offerId, accept, fileIds }),
+	localsendOpenReceivedFolder: () => __TAURI_INVOKE<boolean>("localsend_open_received_folder"),
+	localsendOpenReceivedFile: (path: string) => __TAURI_INVOKE<boolean>("localsend_open_received_file", { path }),
+	localsendPickFiles: () => __TAURI_INVOKE<LocalSendPickedFileView[]>("localsend_pick_files"),
+	localsendPickSaveDir: () => __TAURI_INVOKE<string | null>("localsend_pick_save_dir"),
 	autofillSuggestionPick: (itemId: string, generation: number) => __TAURI_INVOKE<AutofillPickOutcome>("autofill_suggestion_pick", { itemId, generation }),
 	autofillVaultList: (spaceId: string | null) => __TAURI_INVOKE<{
 	space_id: string | null,
@@ -2484,6 +2552,27 @@ export type FocusView = {
 	allowed: string[],
 };
 
+export type GithubReleaseView = {
+	tag: string,
+	version: string,
+	releaseUrl: string,
+	publishedAt: string,
+	notes: string,
+	installerName: string,
+	installerSize: number | null,
+};
+
+export type GithubUpdaterInfo = {
+	currentVersion: string,
+	repository: string,
+	supported: boolean,
+	phase: UpdaterPhase,
+	lastCheckedMs: number | null,
+	release: GithubReleaseView | null,
+	staged: StagedInstallerView | null,
+	error: string | null,
+};
+
 /**  A finished file, as the interface knows it. */
 export type HandoffFile =
 /**  A completed job of the Space's download manager. */
@@ -2693,6 +2782,55 @@ export type LayoutChanged = LayoutState;
 
 export type LayoutState = {
 	dividers: DividerView[],
+};
+
+export type LocalSendConfigInput = {
+	alias: string | null,
+	saveDir: string | null,
+	pin: string | null,
+	quickSave: boolean | null,
+};
+
+export type LocalSendPeerView = {
+	fingerprint: string,
+	alias: string,
+	version: string,
+	deviceModel: string | null,
+	deviceType: string,
+	ip: string,
+	port: number,
+	protocol: string,
+};
+
+export type LocalSendPickedFileView = {
+	path: string,
+	name: string,
+	size: number | null,
+	mime: string,
+};
+
+export type LocalSendReceivedView = {
+	id: string,
+	senderAlias: string,
+	fileName: string,
+	fileType: string,
+	size: number | null,
+	savedPath: string | null,
+	textContent: string | null,
+	receivedAtMs: number | null,
+};
+
+export type LocalSendStateView = {
+	running: boolean,
+	alias: string,
+	saveDir: string,
+	pinEnabled: boolean,
+	quickSave: boolean,
+	lanIp: string | null,
+	port: number | null,
+	fingerprint: string | null,
+	peers: LocalSendPeerView[],
+	received: LocalSendReceivedView[],
 };
 
 export type LoginItemStatus = {
@@ -4256,6 +4394,13 @@ export type SplitGroupView = {
 	members: string[],
 };
 
+export type StagedInstallerView = {
+	version: string,
+	tag: string,
+	sha256: string,
+	bytes: number | null,
+};
+
 export type SwipePhase =
 /**  Fingers landed: a new gesture, even in the middle of the last one's momentum. */
 "began" | "changed" |
@@ -4707,6 +4852,8 @@ export type UpdateStatus = UpdateStatus_Serialize | UpdateStatus_Deserialize;
 export type UpdateStatus_Deserialize = ({ state: "unavailable" }) & { retry_reason?: never; version?: never } | ({ state: "idle" }) & { retry_reason?: never; version?: never } | ({ state: "checking" }) & { retry_reason?: never; version?: never } | ({ state: "upToDate" }) & { retry_reason?: never; version?: never } | ({ state: "downloading" }) & { retry_reason?: never; version?: never } | { state: "ready"; version: string; retry_reason: UpdateRetryReason | null } | ({ state: "manualInstall"; version: string }) & { retry_reason?: never } | ({ state: "installing" }) & { retry_reason?: never; version?: never } | ({ state: "failed" }) & { retry_reason?: never; version?: never };
 
 export type UpdateStatus_Serialize = ({ state: "unavailable" }) & { retry_reason?: never; version?: never } | ({ state: "idle" }) & { retry_reason?: never; version?: never } | ({ state: "checking" }) & { retry_reason?: never; version?: never } | ({ state: "upToDate" }) & { retry_reason?: never; version?: never } | ({ state: "downloading" }) & { retry_reason?: never; version?: never } | { state: "ready"; version: string; retry_reason?: UpdateRetryReason | null } | ({ state: "manualInstall"; version: string }) & { retry_reason?: never } | ({ state: "installing" }) & { retry_reason?: never; version?: never } | ({ state: "failed" }) & { retry_reason?: never; version?: never };
+
+export type UpdaterPhase = "idle" | "checking" | "upToDate" | "available" | "downloading" | "verified" | "installing" | "error";
 
 /**  The vendored Prism fork against its upstream's latest release. */
 export type UpstreamStatus = {

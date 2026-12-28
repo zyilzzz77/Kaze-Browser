@@ -13,6 +13,7 @@
   import Button from "$shared/ui/Button";
   import ZephiumTile from "$shared/ui/ZephiumTile";
   import AboutLinks from "../about/AboutLinks.svelte";
+  import GithubUpdatesCard from "../about/GithubUpdatesCard.svelte";
   import { WEBSITE } from "../../lib/links";
   import { fields } from "../../lib/catalog";
   import PreferenceSwitch from "../PreferenceSwitch.svelte";
@@ -164,6 +165,7 @@
   </div>
   <AboutLinks />
 </header>
+<GithubUpdatesCard />
 <SettingsGroup title={m.about_group_software()}>
   <SettingsRow settingId="about.updates" title={m.pref_about_updates()} description={updateLine}>
     {#if update.state === "ready" || update.state === "installing"}

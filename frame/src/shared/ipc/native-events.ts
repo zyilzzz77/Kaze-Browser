@@ -60,6 +60,42 @@ function scopedEvent<T>(name: string) {
   };
 }
 
+import type { LocalSendPeerView, LocalSendReceivedView, LocalSendStateView } from "./bindings";
+
+export type UpdaterProgressPayload = {
+  downloaded: number;
+  total: number;
+  percent: number;
+};
+
+export type LocalSendIncomingPayload = {
+  offerId: string;
+  senderAlias: string;
+  senderModel: string | null;
+  senderIp: string;
+  files: { id: string; fileName: string; size: number; fileType: string }[];
+  totalBytes: number;
+  isTextOnly: boolean;
+  textPreview: string | null;
+};
+
+export type LocalSendProgressPayload = {
+  transferId: string;
+  direction: string;
+  peerAlias: string;
+  fileName: string;
+  fileIndex: number;
+  fileCount: number;
+  bytesTransferred: number;
+  totalBytes: number;
+  bytesPerSec: number;
+  percent: number;
+};
+
+export type LocalSendPeerPayload = LocalSendPeerView;
+export type LocalSendReceivedPayload = LocalSendReceivedView;
+export type LocalSendStatusPayload = LocalSendStateView;
+
 // Rust delivers these directly into the intended WebView. Do not replace this
 // with @tauri-apps/api/event: its listen command accepts a caller-selected
 // target, which would let the launcher panel subscribe to main-window state.
@@ -82,6 +118,12 @@ export const nativeEventNames = {
   autofillPromptChanged: "zephium:autofill-prompt",
   autofillSuggestionsChanged: "zephium:autofill-suggestions",
   cloudSyncChanged: "zephium:cloud-sync",
+  updaterProgress: "zephium:updater-progress",
+  localSendPeers: "zephium:localsend-peers",
+  localSendIncoming: "zephium:localsend-incoming",
+  localSendProgress: "zephium:localsend-progress",
+  localSendStatus: "zephium:localsend-status",
+  localSendReceived: "zephium:localsend-received",
   translateChanged: "zephium:translate",
   translateSelection: "zephium:translate-selection",
   clipboardChanged: "zephium:clipboard-changed",
@@ -144,6 +186,12 @@ export const events = {
   prismPickerRequested: scopedEvent<PrismPickerRequested>(nativeEventNames.prismPickerRequested),
   prismNotice: scopedEvent<PrismNotice>(nativeEventNames.prismNotice),
   cloudSyncChanged: scopedEvent<CloudSyncChanged>(nativeEventNames.cloudSyncChanged),
+  updaterProgress: scopedEvent<UpdaterProgressPayload>(nativeEventNames.updaterProgress),
+  localSendPeers: scopedEvent<LocalSendPeerPayload[]>(nativeEventNames.localSendPeers),
+  localSendIncoming: scopedEvent<LocalSendIncomingPayload>(nativeEventNames.localSendIncoming),
+  localSendProgress: scopedEvent<LocalSendProgressPayload>(nativeEventNames.localSendProgress),
+  localSendStatus: scopedEvent<LocalSendStatusPayload>(nativeEventNames.localSendStatus),
+  localSendReceived: scopedEvent<LocalSendReceivedPayload>(nativeEventNames.localSendReceived),
   autofillSuggestionsChanged: scopedEvent<AutofillSuggestionsChanged>(
     nativeEventNames.autofillSuggestionsChanged,
   ),

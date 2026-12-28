@@ -36,6 +36,7 @@ pub struct LocalSendConfig {
     pub quick_save: bool,
     pub preferred_port: u16,
     pub enable_multicast: bool,
+    pub bind_loopback_only: bool,
 }
 
 #[derive(Clone)]
@@ -197,6 +198,7 @@ impl LocalSendService {
         let running_server = server::start_https_server(
             identity.clone(),
             cfg.preferred_port,
+            cfg.bind_loopback_only,
             ServerSettings {
                 alias: cfg.alias.clone(),
                 device_model: cfg.device_model.clone(),
@@ -529,6 +531,7 @@ mod tests {
                 quick_save: true,
                 preferred_port: 0,
                 enable_multicast: false,
+                bind_loopback_only: true,
             },
             ServiceCallbacks {
                 on_peers_changed: Arc::new(|_| {}),
@@ -550,6 +553,7 @@ mod tests {
                 quick_save: false,
                 preferred_port: 0,
                 enable_multicast: false,
+                bind_loopback_only: true,
             },
             noop_callbacks(),
         ));
@@ -617,6 +621,7 @@ mod tests {
                 quick_save: false,
                 preferred_port: 0,
                 enable_multicast: false,
+                bind_loopback_only: true,
             },
             ServiceCallbacks {
                 on_peers_changed: Arc::new(|_| {}),
@@ -638,6 +643,7 @@ mod tests {
                 quick_save: false,
                 preferred_port: 0,
                 enable_multicast: false,
+                bind_loopback_only: true,
             },
             ServiceCallbacks {
                 on_peers_changed: Arc::new(|_| {}),
