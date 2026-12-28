@@ -143,6 +143,27 @@ pub enum NetworkAction {
     Stop,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PauseReason {
+    Captcha,
+    TwoFactor,
+    SmsVerification,
+    AccountReview,
+    ManualStep,
+}
+
+impl PauseReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Captcha => "captcha",
+            Self::TwoFactor => "two_factor",
+            Self::SmsVerification => "sms_verification",
+            Self::AccountReview => "account_review",
+            Self::ManualStep => "manual_step",
+        }
+    }
+}
+
 /// Where to begin reading a page's text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReadFrom {
@@ -230,6 +251,7 @@ pub enum ToolCall {
         double: bool,
         /// Whether to answer with the lines of the page that changed.
         changes: bool,
+        confirm_action: bool,
     },
     Type {
         tab: Option<String>,
@@ -238,6 +260,7 @@ pub enum ToolCall {
         clear: bool,
         submit: bool,
         changes: bool,
+        confirm_action: bool,
     },
     PressKey {
         tab: Option<String>,
@@ -318,6 +341,15 @@ pub enum ToolCall {
         text: String,
         clear_first: bool,
         press_enter: bool,
+        confirm_action: bool,
+    },
+    /// Primary human handoff tool for CAPTCHA, 2FA, SMS verification, and
+    /// manual checkpoints with Focus Tab / Resume / Cancel controls.
+    PauseForHuman {
+        tab: Option<String>,
+        reason: PauseReason,
+        instruction: String,
+        timeout_secs: u64,
     },
     /// Structured Google Maps place & public-transit research, plus optional
     /// OpenStreetMap/Nominatim lookup.
@@ -365,6 +397,7 @@ impl ToolCall {
             Self::RequestUserAction { .. } => "browser_request_user_action",
             Self::WebFetch { .. } => "web_fetch",
             Self::InputRich { .. } => "browser_input_rich",
+            Self::PauseForHuman { .. } => "browser_pause_for_human",
             Self::MapsResearch { .. } => "browser_maps_research",
         }
     }
@@ -405,6 +438,7 @@ impl ToolCall {
             | Self::Evaluate { tab, .. }
             | Self::RequestUserAction { tab, .. }
             | Self::InputRich { tab, .. }
+            | Self::PauseForHuman { tab, .. }
             | Self::MapsResearch { tab, .. } => tab.as_deref(),
         }
     }

@@ -108,6 +108,7 @@ pub const KEYS: &[&str] = &[
     "mcp.auto-start",
     "mcp.devtools",
     "mcp.devtools-sites",
+    "mcp.confirm-actions",
 ];
 
 /// SmartScreen ships on. Only an explicit persisted false disables the
@@ -495,6 +496,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "mcp.allow-js"
         | "mcp.auto-start"
         | "mcp.devtools"
+        | "mcp.confirm-actions"
         | "focus.breaks" => {
             matches!(value, "true" | "false")
         }

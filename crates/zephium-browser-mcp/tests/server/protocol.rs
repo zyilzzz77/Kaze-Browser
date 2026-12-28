@@ -187,7 +187,7 @@ async fn javascript_follows_the_setting_at_once() {
     let run = json!({"expression": "1"});
     let count = |listed: Value| listed["result"]["tools"].as_array().unwrap().len();
 
-    assert_eq!(count(running.post(Some(&session), &list).await.json()), 28);
+    assert_eq!(count(running.post(Some(&session), &list).await.json()), 29);
     let refused = running
         .call(&session, 2, "browser_evaluate", run.clone())
         .await;
@@ -196,7 +196,7 @@ async fn javascript_follows_the_setting_at_once() {
     assert!(running.browser.calls.lock().unwrap().is_empty());
 
     running.browser.js.store(true, SeqCst);
-    assert_eq!(count(running.post(Some(&session), &list).await.json()), 29);
+    assert_eq!(count(running.post(Some(&session), &list).await.json()), 30);
     let allowed = running.call(&session, 3, "browser_evaluate", run).await;
     assert_eq!(allowed["result"]["isError"], false);
 
@@ -208,7 +208,7 @@ async fn javascript_follows_the_setting_at_once() {
     assert_eq!(refused["result"]["isError"], true);
     assert!(text(&refused).contains("Settings > Connections"));
     running.browser.devtools.store(true, SeqCst);
-    assert_eq!(count(running.post(Some(&session), &list).await.json()), 30);
+    assert_eq!(count(running.post(Some(&session), &list).await.json()), 31);
     let allowed = running.call(&session, 5, "browser_network", look).await;
     assert_eq!(allowed["result"]["isError"], false);
 }

@@ -2199,6 +2199,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             browser_mcp::commands::browser_mcp_copy,
             browser_mcp::commands::browser_mcp_disconnect,
             browser_mcp::commands::browser_mcp_answer,
+            browser_mcp::commands::browser_mcp_focus_ask_tab,
             browser_mcp::commands::browser_mcp_apps,
             browser_mcp::commands::browser_mcp_connect,
             browser_mcp::commands::browser_mcp_revoke,

@@ -15,7 +15,8 @@ use tokio::time::{sleep, timeout, timeout_at, Instant};
 use zephium_app::{AgentTab, AgentTabAct, AgentTabRefusal, AgentTabReply, AgentTabState};
 use zephium_browser_mcp::{
     Answer, BrowserTools, Caller, Grant, HistoryAction, MediaAction, MouseButton, OptionChoice,
-    PageTarget, ReadFrom, ScrollDirection, ToolCall, ToolFailure, ToolFuture, ToolOutput, WaitFor,
+    PageTarget, PauseReason, ReadFrom, ScrollDirection, ToolCall, ToolFailure, ToolFuture,
+    ToolOutput, WaitFor,
 };
 use zephium_core::ids::ItemId;
 use zephium_engine::{
@@ -158,6 +159,15 @@ impl Tools {
                 message,
                 timeout_ms,
             } => self.hand_off(caller, tab, message, timeout_ms).await,
+            ToolCall::PauseForHuman {
+                tab,
+                reason,
+                instruction,
+                timeout_secs,
+            } => {
+                self.pause_for_human(caller, tab, reason, instruction, timeout_secs)
+                    .await
+            }
             ToolCall::WebFetch {
                 url,
                 method,
@@ -361,8 +371,13 @@ impl Tools {
                 button,
                 double,
                 changes,
+                confirm_action,
                 ..
             } => {
+                if confirm_action {
+                    self.confirm_public_action(caller, id, "Click public submit/action control")
+                        .await?;
+                }
                 let op = PageAgentOp::Click {
                     target: element(target),
                     button: match button {
@@ -381,8 +396,13 @@ impl Tools {
                 clear,
                 submit,
                 changes,
+                confirm_action,
                 ..
             } => {
+                if confirm_action {
+                    self.confirm_public_action(caller, id, "Submit typed input on this page")
+                        .await?;
+                }
                 let op = PageAgentOp::Type {
                     target: element(target),
                     text,
@@ -396,8 +416,17 @@ impl Tools {
                 text,
                 clear_first,
                 press_enter,
+                confirm_action,
                 ..
             } => {
+                if confirm_action {
+                    self.confirm_public_action(
+                        caller,
+                        id,
+                        "Insert & submit content in rich editor on this page",
+                    )
+                    .await?;
+                }
                 let op = PageAgentOp::InputRich {
                     target: element(target),
                     text,
@@ -484,6 +513,7 @@ impl Tools {
             | ToolCall::Search { .. }
             | ToolCall::ReadPages { .. }
             | ToolCall::RequestUserAction { .. }
+            | ToolCall::PauseForHuman { .. }
             | ToolCall::WebFetch { .. }
             | ToolCall::MapsResearch { .. } => Err(failure(say::NO_TAB)),
         }
@@ -942,6 +972,7 @@ impl Tools {
             .asks
             .ask(
                 Wanted {
+                    kind: super::commands::BrowserMcpAskKind::UserAction,
                     upload: None,
                     app: caller.app,
                     session: caller.session,
@@ -949,6 +980,13 @@ impl Tools {
                     tab: id,
                     site: place.clone(),
                     message,
+                    reason: None,
+                    card_brand: None,
+                    card_last4: None,
+                    card_label: None,
+                    fill_cvv: false,
+                    sender_filter: None,
+                    single_use: false,
                 },
                 self.supervisor.is_pairing(),
             )
@@ -964,6 +1002,140 @@ impl Tools {
         };
         Ok(Answer {
             output: ToolOutput::Text(said.into()),
+            site: place,
+        })
+    }
+
+    async fn confirm_public_action(
+        &self,
+        caller: &Caller,
+        id: ItemId,
+        summary: &str,
+    ) -> Result<()> {
+        if !self.choices.read().confirm_actions {
+            return Ok(());
+        }
+        let state = self.ready(id).await?;
+        let place = site(state.tab.url.as_deref()).ok_or_else(|| failure(say::BLANK))?;
+        let waiting = self
+            .asks
+            .ask(
+                Wanted {
+                    kind: super::commands::BrowserMcpAskKind::ActionConfirm,
+                    app: caller.app.clone(),
+                    session: caller.session.clone(),
+                    client: caller.client.clone(),
+                    tab: Some(id),
+                    site: Some(place),
+                    message: summary.to_owned(),
+                    reason: None,
+                    upload: None,
+                    card_brand: None,
+                    card_last4: None,
+                    card_label: None,
+                    fill_cvv: false,
+                    sender_filter: None,
+                    single_use: true,
+                },
+                self.supervisor.is_pairing(),
+            )
+            .map_err(say::not_asked)?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        if waiting.is_new() {
+            let _ = self.shell(AgentTabAct::Focus(id)).await;
+            self.browser.call_attention();
+        }
+        match waiting.until_strict(deadline).await {
+            Reply::Done => Ok(()),
+            Reply::Declined | Reply::Waiting => Err(failure(say::ACTION_DECLINED)),
+            Reply::Withdrawn => Err(failure(say::WITHDRAWN)),
+        }
+    }
+
+    pub(super) async fn pause_for_human(
+        &self,
+        caller: Caller,
+        tab: Option<String>,
+        reason: PauseReason,
+        instruction: String,
+        timeout_secs: u64,
+    ) -> Result<Answer> {
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs.clamp(10, 300));
+        let id = self.resolve(tab.as_deref()).await?;
+        let state = self.act(AgentTabAct::Ready(id)).await?;
+        let place = site(state.tab.url.as_deref());
+        let waiting = self
+            .asks
+            .ask(
+                Wanted {
+                    kind: super::commands::BrowserMcpAskKind::PauseForHuman,
+                    app: caller.app,
+                    session: caller.session,
+                    client: caller.client,
+                    tab: Some(id),
+                    site: place.clone(),
+                    message: instruction,
+                    reason: Some(reason.as_str().to_owned()),
+                    upload: None,
+                    card_brand: None,
+                    card_last4: None,
+                    card_label: None,
+                    fill_cvv: false,
+                    sender_filter: None,
+                    single_use: true,
+                },
+                self.supervisor.is_pairing(),
+            )
+            .map_err(say::not_asked)?;
+
+        if waiting.is_new() {
+            let _ = self.shell(AgentTabAct::Focus(id)).await;
+            self.browser.call_attention();
+        }
+
+        // Watch for tab closure every 2 seconds while keeping the tab awake.
+        // If the user closes the tab while paused, immediately unblock with
+        // `tab_closed` and drop `waiting` so the ask card disappears at once.
+        let tab_watch = async {
+            loop {
+                sleep(Duration::from_secs(2)).await;
+                if self.browser.closing() {
+                    return true;
+                }
+                match self.shell(AgentTabAct::Ready(id)).await {
+                    Err(AgentTabRefusal::NotFound | AgentTabRefusal::Unavailable) => return true,
+                    _ => {}
+                }
+            }
+        };
+
+        let status = tokio::select! {
+            reply = waiting.until_strict(deadline) => match reply {
+                Reply::Done => "resumed",
+                Reply::Declined | Reply::Withdrawn => "cancelled",
+                Reply::Waiting => "timed_out",
+            },
+            _ = tab_watch => "tab_closed",
+        };
+
+        let latest = self.act(AgentTabAct::Ready(id)).await.ok();
+        let current_url = latest
+            .as_ref()
+            .and_then(|s| s.tab.url.clone())
+            .or(state.tab.url);
+        let title = latest
+            .as_ref()
+            .map(|s| plain(&s.tab.title, 200))
+            .unwrap_or_else(|| plain(&state.tab.title, 200));
+
+        Ok(Answer {
+            output: ToolOutput::Json(json!({
+                "status": status,
+                "reason": reason.as_str(),
+                "tab_id": id.to_string(),
+                "current_url": current_url,
+                "title": title,
+            })),
             site: place,
         })
     }

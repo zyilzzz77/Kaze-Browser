@@ -11,7 +11,7 @@ use zephium_core::ids::ItemId;
 
 use zephium_browser_mcp::PageTarget;
 
-use super::commands::{BrowserMcpAsk, BrowserMcpFile};
+use super::commands::{BrowserMcpAsk, BrowserMcpAskKind, BrowserMcpFile};
 use super::say::plain;
 use super::upload::ChosenFile;
 
@@ -52,6 +52,7 @@ pub(super) struct Upload {
 /// Who asks for what, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Wanted {
+    pub kind: BrowserMcpAskKind,
     /// The grant the agent came in with. The ask goes when that does.
     pub app: String,
     pub session: String,
@@ -59,16 +60,30 @@ pub(super) struct Wanted {
     pub tab: Option<ItemId>,
     pub site: Option<String>,
     pub message: String,
+    pub reason: Option<String>,
     /// What the person is asked to allow, instead of a `message`.
     pub upload: Option<Upload>,
+    pub card_brand: Option<String>,
+    pub card_last4: Option<String>,
+    pub card_label: Option<String>,
+    pub fill_cvv: bool,
+    pub sender_filter: Option<String>,
+    /// Strict single-use asks (e.g. payment card blind-fill) are never rejoined
+    /// or cached across separate tool calls.
+    pub single_use: bool,
 }
 
 impl Wanted {
     /// Whether an answer to `self` answers `other` too, in the same tab. Leave
     /// to upload holds for the very same files, field and site.
     fn is_same(&self, other: &Self) -> bool {
-        self.session == other.session
+        if self.single_use || other.single_use {
+            return false;
+        }
+        self.kind == other.kind
+            && self.session == other.session
             && self.message == other.message
+            && self.reason == other.reason
             && self.upload == other.upload
             && (self.upload.is_none() || self.site == other.site)
     }
@@ -228,6 +243,17 @@ impl Asks {
         }
     }
 
+    /// Returns the tab associated with an open ask, if any.
+    pub(super) fn tab_of(&self, id: &str) -> Option<ItemId> {
+        let mut table = self.table();
+        table.prune(Instant::now());
+        table
+            .asks
+            .iter()
+            .find(|ask| ask.id.to_string() == id && ask.open())
+            .and_then(|ask| ask.wanted.tab)
+    }
+
     /// Those the person has not answered, oldest first.
     pub(super) fn views(&self) -> Vec<BrowserMcpAsk> {
         let mut table = self.table();
@@ -238,10 +264,18 @@ impl Asks {
             .filter(|ask| ask.open())
             .map(|ask| BrowserMcpAsk {
                 id: ask.id.to_string(),
+                kind: ask.wanted.kind,
                 client: ask.wanted.client.clone(),
                 site: ask.wanted.site.clone(),
                 message: ask.wanted.message.clone(),
+                reason: ask.wanted.reason.clone(),
+                has_tab: ask.wanted.tab.is_some(),
                 files: ask.wanted.upload.iter().flat_map(shown_files).collect(),
+                card_brand: ask.wanted.card_brand.clone(),
+                card_last4: ask.wanted.card_last4.clone(),
+                card_label: ask.wanted.card_label.clone(),
+                fill_cvv: ask.wanted.fill_cvv,
+                sender_filter: ask.wanted.sender_filter.clone(),
             })
             .collect()
     }
@@ -259,6 +293,7 @@ fn shown_files(upload: &Upload) -> impl Iterator<Item = BrowserMcpFile> + '_ {
     upload.files.iter().map(|file| BrowserMcpFile {
         name: plain(&file.name(), 260),
         folder: plain(&file.folder(), 1_100),
+        size_bytes: file.size_bytes(),
     })
 }
 
@@ -276,6 +311,22 @@ impl Waiting {
     /// Whether this call made the ask, rather than joining one.
     pub(super) fn is_new(&self) -> bool {
         self.new
+    }
+
+    /// Waits without lingering on timeout: removes the ask immediately when
+    /// the deadline expires (used by `browser_pause_for_human` and single-use
+    /// consent cards).
+    pub(super) async fn until_strict(mut self, deadline: Instant) -> Reply {
+        let heard = timeout_at(deadline, self.answer.wait_for(Option::is_some)).await;
+        let reply = match heard.map(|answer| answer.map(|answer| *answer)) {
+            Ok(Ok(Some(true))) => Reply::Done,
+            Ok(Ok(Some(false))) => Reply::Declined,
+            Ok(Ok(None) | Err(_)) => Reply::Withdrawn,
+            Err(_) => Reply::Waiting,
+        };
+        self.settled = true;
+        self.asks.remove(self.id);
+        reply
     }
 
     pub(super) async fn until(mut self, deadline: Instant) -> Reply {
@@ -348,13 +399,21 @@ mod tests {
 
     fn wanted(session: &str, tab: ItemId, message: &str) -> Wanted {
         Wanted {
+            kind: BrowserMcpAskKind::UserAction,
             app: format!("app-{session}"),
             session: session.into(),
             client: "claude-code".into(),
             tab: Some(tab),
             site: Some("github.com".into()),
             message: message.into(),
+            reason: None,
             upload: None,
+            card_brand: None,
+            card_last4: None,
+            card_label: None,
+            fill_cvv: false,
+            sender_filter: None,
+            single_use: false,
         }
     }
 

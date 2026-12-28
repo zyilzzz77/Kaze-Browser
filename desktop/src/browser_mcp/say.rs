@@ -39,7 +39,11 @@ pub(super) const FILE_CHANGED: &str =
     "A file changed after the user was asked, so nothing was uploaded. Call browser_upload_file again.";
 pub(super) const UPLOAD_DECLINED: &str =
     "The user did not allow the upload. Do not ask for it again; say what you could not do.";
-const NOT_A_PAGE: &str =
+pub(super) const SENSITIVE_PATH: &str =
+    "That file is in a protected or sensitive location and cannot be uploaded.";
+pub(super) const ACTION_DECLINED: &str =
+    "The user declined this action. Do not retry it unless the user asks.";
+pub(super) const NOT_A_PAGE: &str =
     "This is not an ordinary web page, so it can't be used. Open an http:// or https:// address.";
 
 pub(super) fn failure(text: impl Into<String>) -> ToolFailure {

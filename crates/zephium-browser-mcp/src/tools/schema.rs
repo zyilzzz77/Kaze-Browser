@@ -137,7 +137,7 @@ const CHANGES: Field = optional(
 );
 const URL: Field = required("url", Kind::Url, "Full http:// or https:// address.");
 
-static TOOLS: [Tool; 30] = [
+static TOOLS: [Tool; 31] = [
     Tool {
         name: "browser_list_tabs",
         title: "List tabs",
@@ -429,7 +429,7 @@ static TOOLS: [Tool; 30] = [
     Tool {
         name: "browser_click",
         title: "Click",
-        about: "Click an element. Give exactly one of ref or selector.",
+        about: "Click an element. Give exactly one of ref or selector. Set confirm_action: true before posting, commenting, submitting account registration, or clicking checkout/pay.",
         effect: Effect::Destroys,
         fields: &[
             REF,
@@ -441,13 +441,18 @@ static TOOLS: [Tool; 30] = [
             ),
             optional("double", Kind::Flag { default: false }, "Double-click."),
             CHANGES,
+            optional(
+                "confirm_action",
+                Kind::Flag { default: false },
+                "Require explicit native user confirmation before executing a high-impact public submit/post/checkout click.",
+            ),
             TAB,
         ],
     },
     Tool {
         name: "browser_type",
         title: "Type text",
-        about: "Type into a field. Give exactly one of ref or selector. Never ask for or type passwords or codes; use browser_request_user_action.",
+        about: "Type into a field. Give exactly one of ref or selector. Never ask for or type passwords or codes; use browser_pause_for_human.",
         effect: Effect::Destroys,
         fields: &[
             REF,
@@ -471,6 +476,11 @@ static TOOLS: [Tool; 30] = [
                 "changes",
                 Kind::Flag { default: true },
                 "With submit, answer with the lines of the page that changed.",
+            ),
+            optional(
+                "confirm_action",
+                Kind::Flag { default: false },
+                "Require explicit native user confirmation before submitting.",
             ),
             TAB,
         ],
@@ -554,15 +564,20 @@ static TOOLS: [Tool; 30] = [
     Tool {
         name: "browser_upload_file",
         title: "Choose files",
-        about: "Put files from this computer into a file field. Zephium asks the user each time. If the answer is \"still waiting\", call it again with the same arguments.",
+        about: "Attach local files onto a file input (including hidden dropzones) via native CDP. Sensitive paths are blocked and Zephium requires user confirmation showing filename, size, and origin. Provide paths or file_paths.",
         effect: Effect::Destroys,
         fields: &[
             REF,
             SELECTOR,
-            required(
+            optional(
                 "paths",
-                Kind::Paths { max: 5 },
-                "Absolute paths of files, 100 MB each at most.",
+                Kind::Paths { max: 20 },
+                "Absolute local paths of files (up to 20 files, 100 MB each).",
+            ),
+            optional(
+                "file_paths",
+                Kind::Paths { max: 20 },
+                "Alias for paths: absolute local paths of files (up to 20 files, 100 MB each).",
             ),
             TAB,
         ],
@@ -657,8 +672,8 @@ static TOOLS: [Tool; 30] = [
     },
     Tool {
         name: "browser_request_user_action",
-        title: "Ask the user",
-        about: "Ask the user to do something in the browser themselves, such as sign in, enter a code or solve a CAPTCHA, and wait for them. If the answer is \"still waiting\", call it again with the same message; the notice stays up meanwhile.",
+        title: "Ask the user (legacy)",
+        about: "Legacy compatibility alias for asking the user to act in the browser. Prefer browser_pause_for_human for CAPTCHA, SMS, 2FA, and manual verification checkpoints.",
         effect: Effect::Changes,
         fields: &[
             required(
@@ -674,6 +689,40 @@ static TOOLS: [Tool; 30] = [
                     max: 240_000,
                 },
                 "How long this call waits. Many agents drop a call after 60 seconds.",
+            ),
+            TAB,
+        ],
+    },
+    Tool {
+        name: "browser_pause_for_human",
+        title: "Pause for human verification",
+        about: "Primary handoff tool for CAPTCHA, SMS, 2FA, account review, or manual verification checkpoints. Focuses the tab, shows a native handoff card with Focus Tab / Resume / Cancel, and returns structured status (resumed, cancelled, tab_closed, timed_out).",
+        effect: Effect::Changes,
+        fields: &[
+            required(
+                "reason",
+                Kind::Choice(&[
+                    "captcha",
+                    "two_factor",
+                    "sms_verification",
+                    "account_review",
+                    "manual_step",
+                ]),
+                "Checkpoint category.",
+            ),
+            required(
+                "instruction",
+                Kind::Text { max: 300 },
+                "Short plain-text instruction shown to the user.",
+            ),
+            optional(
+                "timeout_secs",
+                Kind::Number {
+                    default: 180,
+                    min: 10,
+                    max: 300,
+                },
+                "Seconds to wait before timing out (default 180, max 300).",
             ),
             TAB,
         ],
@@ -755,6 +804,11 @@ static TOOLS: [Tool; 30] = [
                 "press_enter",
                 Kind::Flag { default: false },
                 "Press Enter after inserting.",
+            ),
+            optional(
+                "confirm_action",
+                Kind::Flag { default: false },
+                "Require explicit native user confirmation before submitting.",
             ),
             TAB,
         ],
@@ -915,9 +969,9 @@ mod tests {
     #[test]
     fn every_schema_is_closed_and_every_tool_is_annotated() {
         let tools = listing(EVERY);
-        assert_eq!(tools.len(), 30);
+        assert_eq!(tools.len(), 31);
         let names: HashSet<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 30);
+        assert_eq!(names.len(), 31);
         for tool in &tools {
             let name = tool["name"].as_str().unwrap();
             assert!(
@@ -943,10 +997,10 @@ mod tests {
             let has = |name: &str| tools.iter().any(|tool| tool["name"] == name);
             (has(EVALUATE), has(NETWORK), tools.len())
         };
-        assert_eq!(named(false, false), (false, false, 28));
-        assert_eq!(named(true, false), (true, false, 29));
-        assert_eq!(named(false, true), (false, true, 29));
-        assert_eq!(named(true, true), (true, true, 30));
+        assert_eq!(named(false, false), (false, false, 29));
+        assert_eq!(named(true, false), (true, false, 30));
+        assert_eq!(named(false, true), (false, true, 30));
+        assert_eq!(named(true, true), (true, true, 31));
     }
 
     /// Every agent reads all of it in every session; scaled for 30+ tools.

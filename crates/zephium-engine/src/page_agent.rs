@@ -19,7 +19,7 @@ const MAX_SELECTOR_CHARS: usize = 2_000;
 const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_CONSOLE: usize = 200;
 const MAX_LINKS: usize = 500;
-const MAX_FILES: usize = 5;
+const MAX_FILES: usize = 20;
 /// The most a script's own answer may weigh, as JSON.
 pub(crate) const MAX_VALUE_BYTES: usize = 200_000;
 /// A refused address or a thrown error, as told to the agent.

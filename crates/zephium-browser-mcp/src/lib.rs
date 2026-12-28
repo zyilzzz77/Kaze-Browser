@@ -46,8 +46,8 @@ pub use signin::{Pairing, PairingEnd, PairingStep};
 pub use token::{Token, TokenHash};
 pub use tools::{
     Answer, BrowserTools, Caller, FetchMode, HistoryAction, HttpMethod, MapsAction, MediaAction,
-    MouseButton, NetworkAction, OptionChoice, PageTarget, ReadFrom, ScrollDirection, Since,
-    ToolCall, ToolFailure, ToolFuture, ToolOutput, TravelMode, WaitFor,
+    MouseButton, NetworkAction, OptionChoice, PageTarget, PauseReason, ReadFrom, ScrollDirection,
+    Since, ToolCall, ToolFailure, ToolFuture, ToolOutput, TravelMode, WaitFor,
 };
 
 /// The port the server uses unless the person picked another one.

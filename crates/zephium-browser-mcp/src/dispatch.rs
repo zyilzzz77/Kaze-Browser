@@ -146,7 +146,21 @@ async fn perform(shared: &Shared, caller: Caller, call: ToolCall) -> Result<Answ
     };
     let _hand_off = if matches!(
         call,
-        ToolCall::RequestUserAction { .. } | ToolCall::UploadFile { .. }
+        ToolCall::RequestUserAction { .. }
+            | ToolCall::PauseForHuman { .. }
+            | ToolCall::UploadFile { .. }
+            | ToolCall::Click {
+                confirm_action: true,
+                ..
+            }
+            | ToolCall::Type {
+                confirm_action: true,
+                ..
+            }
+            | ToolCall::InputRich {
+                confirm_action: true,
+                ..
+            }
     ) {
         Some(shared.hand_offs.clone().try_acquire_owned().map_err(|_| {
             sentence("The user is already being asked for something. Wait for that to finish.")
@@ -200,8 +214,21 @@ fn limit_for(call: &ToolCall) -> Duration {
         ToolCall::Wait { timeout_ms, .. }
         | ToolCall::RequestUserAction { timeout_ms, .. }
         | ToolCall::WebFetch { timeout_ms, .. } => *timeout_ms,
+        ToolCall::PauseForHuman { timeout_secs, .. } => timeout_secs.saturating_mul(1_000),
         ToolCall::ReadPages { .. } | ToolCall::MapsResearch { .. } => return PAGES_LIMIT,
-        ToolCall::UploadFile { .. } => return UPLOAD_LIMIT,
+        ToolCall::UploadFile { .. }
+        | ToolCall::Click {
+            confirm_action: true,
+            ..
+        }
+        | ToolCall::Type {
+            confirm_action: true,
+            ..
+        }
+        | ToolCall::InputRich {
+            confirm_action: true,
+            ..
+        } => return UPLOAD_LIMIT,
         _ => return CALL_LIMIT,
     };
     Duration::from_millis(own).saturating_add(OWN_LIMIT_SLACK)

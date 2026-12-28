@@ -70,7 +70,8 @@ const ALLOW_JS: &str = "mcp.allow-js";
 const AUTO_START: &str = "mcp.auto-start";
 const DEVTOOLS: &str = "mcp.devtools";
 const DEVTOOLS_SITES: &str = "mcp.devtools-sites";
-const KEYS: [&str; 7] = [
+const CONFIRM_ACTIONS: &str = "mcp.confirm-actions";
+const KEYS: [&str; 8] = [
     ENABLED,
     PORT,
     SPACE,
@@ -78,6 +79,7 @@ const KEYS: [&str; 7] = [
     AUTO_START,
     DEVTOOLS,
     DEVTOOLS_SITES,
+    CONFIRM_ACTIONS,
 ];
 const SHOWN_ACTIONS: usize = 10;
 /// At most five events a second, however busy the agents are.
@@ -97,6 +99,8 @@ struct Settings {
     /// sites, one a line.
     devtools: bool,
     devtools_sites: String,
+    /// Require explicit native user confirmation for high-impact public actions.
+    confirm_actions: bool,
 }
 
 impl Settings {
@@ -109,6 +113,7 @@ impl Settings {
             auto_start: true,
             devtools: false,
             devtools_sites: String::new(),
+            confirm_actions: true,
         };
         for key in KEYS {
             if let Some(value) = read(key) {
@@ -130,6 +135,7 @@ impl Settings {
             AUTO_START => self.auto_start = value != "false",
             DEVTOOLS => self.devtools = value == "true",
             DEVTOOLS_SITES => self.devtools_sites = value.to_owned(),
+            CONFIRM_ACTIONS => self.confirm_actions = value != "false",
             _ => return false,
         }
         true
@@ -165,6 +171,7 @@ impl Choices {
 }
 
 struct Service {
+    browser: Arc<dyn browser::Browser>,
     choices: Arc<Choices>,
     asks: handoff::Asks,
     supervisor: Supervisor,
@@ -197,12 +204,13 @@ pub(crate) fn init(
         settings.auto_start,
         zephium_core::navigation::set_own_server_port,
     );
+    let live_browser: Arc<dyn browser::Browser> = Arc::new(browser::LiveBrowser::new(
+        app.clone(),
+        shell.clone(),
+        engine,
+    ));
     let tools = Arc::new(tools::Tools {
-        browser: Arc::new(browser::LiveBrowser::new(
-            app.clone(),
-            shell.clone(),
-            engine,
-        )),
+        browser: live_browser.clone(),
         choices: choices.clone(),
         asks: asks.clone(),
         changed: changed.clone(),
@@ -212,6 +220,7 @@ pub(crate) fn init(
         started: Arc::default(),
     });
     let service = Service {
+        browser: live_browser,
         choices,
         asks,
         supervisor,
@@ -432,6 +441,17 @@ impl Service {
     fn answer(&self, id: &str, done: bool) -> bool {
         self.asks.answer(id, done)
     }
+
+    async fn focus_ask_tab(&self, id: &str) -> bool {
+        let Some(tab) = self.asks.tab_of(id) else {
+            return false;
+        };
+        let space = self.choices.read().space;
+        self.browser
+            .tabs(space, zephium_app::AgentTabAct::Focus(tab))
+            .await
+            .is_ok()
+    }
 }
 
 #[cfg(test)]
@@ -452,6 +472,7 @@ mod tests {
                 auto_start: true,
                 devtools: false,
                 devtools_sites: String::new(),
+                confirm_actions: true,
             }
         );
         assert_eq!(settings.wish(), Wish::Off);
@@ -474,6 +495,7 @@ mod tests {
                 auto_start: true,
                 devtools: true,
                 devtools_sites: "a.example".into(),
+                confirm_actions: true,
             }
         );
         assert_eq!(stored.wish(), Wish::On(20000));

@@ -1728,7 +1728,14 @@ first => {
     return {};
   };
   const fileHeld = () => filed;
-  const filesNow = () => ({ files: filed && filed.files ? filed.files.length : 0 });
+  const filesNow = () => {
+    if (filed && alive(filed)) {
+      const view = viewOf(filed);
+      send(filed, new view.Event('input', { bubbles: true, composed: true }));
+      send(filed, new view.Event('change', { bubbles: true, composed: true }));
+    }
+    return { files: filed && filed.files ? filed.files.length : 0 };
+  };
 
   // ---- Writing ----
 

@@ -55,6 +55,7 @@ fn click() -> ToolCall {
         button: MouseButton::Left,
         double: false,
         changes: true,
+        confirm_action: false,
     }
 }
 
@@ -321,6 +322,7 @@ async fn typing_tells_whether_it_took_and_never_what() {
         clear: false,
         submit: false,
         changes: true,
+        confirm_action: false,
     };
     let answers = |took: bool, exact: bool| {
         Fake::new()
@@ -1390,4 +1392,106 @@ async fn a_search_answers_a_list_and_says_when_age_did_not_count() {
     });
     let answer = call(&filtered.tools(), look(Since::Week)).await.unwrap();
     assert!(json(&answer).get("since").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn pause_for_human_handles_resume_cancel_timeout_and_tab_closed() {
+    // 1. Resume
+    let fake = Fake::new();
+    let tools = fake.tools();
+    let asks = tools.asks.clone();
+    let changed = tools.changed.clone();
+    let handle = tokio::spawn(async move {
+        call(
+            &tools,
+            ToolCall::PauseForHuman {
+                tab: None,
+                reason: PauseReason::Captcha,
+                instruction: "Complete CAPTCHA".into(),
+                timeout_secs: 60,
+            },
+        )
+        .await
+    });
+    while asks.views().is_empty() {
+        changed.notified().await;
+    }
+    let open = asks.views();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].reason.as_deref(), Some("captcha"));
+    assert!(asks.answer(&open[0].id, true));
+    let ans = handle.await.unwrap().unwrap();
+    assert_eq!(json(&ans)["status"], "resumed");
+    assert!(asks.views().is_empty());
+
+    // 2. Cancel
+    let fake = Fake::new();
+    let tools = fake.tools();
+    let asks = tools.asks.clone();
+    let changed = tools.changed.clone();
+    let handle = tokio::spawn(async move {
+        call(
+            &tools,
+            ToolCall::PauseForHuman {
+                tab: None,
+                reason: PauseReason::TwoFactor,
+                instruction: "Enter 2FA".into(),
+                timeout_secs: 60,
+            },
+        )
+        .await
+    });
+    while asks.views().is_empty() {
+        changed.notified().await;
+    }
+    let open = asks.views();
+    assert!(asks.answer(&open[0].id, false));
+    let ans = handle.await.unwrap().unwrap();
+    assert_eq!(json(&ans)["status"], "cancelled");
+    assert!(asks.views().is_empty());
+
+    // 3. Timeout
+    let fake = Fake::new();
+    let tools = fake.tools();
+    let asks = tools.asks.clone();
+    let ans = call(
+        &tools,
+        ToolCall::PauseForHuman {
+            tab: None,
+            reason: PauseReason::SmsVerification,
+            instruction: "Wait SMS".into(),
+            timeout_secs: 10,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(json(&ans)["status"], "timed_out");
+    assert!(asks.views().is_empty());
+
+    // 4. Tab closed while paused -> immediate unblock with tab_closed
+    let fake = Fake::new();
+    let tools = fake.tools();
+    let asks = tools.asks.clone();
+    let changed = tools.changed.clone();
+    let fake_close = fake.clone();
+    let handle = tokio::spawn(async move {
+        call(
+            &tools,
+            ToolCall::PauseForHuman {
+                tab: None,
+                reason: PauseReason::Captcha,
+                instruction: "Solve puzzle".into(),
+                timeout_secs: 180,
+            },
+        )
+        .await
+    });
+    while asks.views().is_empty() {
+        changed.notified().await;
+    }
+    assert_eq!(asks.views().len(), 1);
+    fake_close.world().tabs.clear();
+    let ans = handle.await.unwrap().unwrap();
+    assert_eq!(json(&ans)["status"], "tab_closed");
+    assert!(asks.views().is_empty());
 }

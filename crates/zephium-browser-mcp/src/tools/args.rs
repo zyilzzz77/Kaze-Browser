@@ -6,7 +6,8 @@ use url::Url;
 use super::schema::{Field, Kind, Tool};
 use super::{
     FetchMode, HistoryAction, HttpMethod, MapsAction, MediaAction, MouseButton, NetworkAction,
-    OptionChoice, PageTarget, ReadFrom, ScrollDirection, Since, ToolCall, TravelMode, WaitFor,
+    OptionChoice, PageTarget, PauseReason, ReadFrom, ScrollDirection, Since, ToolCall, TravelMode,
+    WaitFor,
 };
 use crate::text::clean_line;
 
@@ -144,6 +145,7 @@ impl Args {
                 },
                 double: self.flag("double"),
                 changes: self.flag("changes"),
+                confirm_action: self.flag("confirm_action"),
             },
             "browser_type" => ToolCall::Type {
                 tab,
@@ -152,6 +154,7 @@ impl Args {
                 clear: self.flag("clear"),
                 submit: self.flag("submit"),
                 changes: self.flag("changes"),
+                confirm_action: self.flag("confirm_action"),
             },
             "browser_press_key" => ToolCall::PressKey {
                 tab,
@@ -188,11 +191,17 @@ impl Args {
                 from: either(self.needed("from")?),
                 to: either(self.needed("to")?),
             },
-            "browser_upload_file" => ToolCall::UploadFile {
-                tab,
-                target: self.target()?,
-                paths: self.list("paths").ok_or_else(|| self.missing("paths"))?,
-            },
+            "browser_upload_file" => {
+                let paths = match (self.list("paths"), self.list("file_paths")) {
+                    (Some(paths), None) | (None, Some(paths)) => paths,
+                    _ => return Err(self.one_of("paths or file_paths")),
+                };
+                ToolCall::UploadFile {
+                    tab,
+                    target: self.target()?,
+                    paths,
+                }
+            }
             "browser_handle_dialog" => ToolCall::HandleDialog {
                 tab,
                 accept: self.flag("accept"),
@@ -265,7 +274,27 @@ impl Args {
                 text: self.needed("text")?,
                 clear_first: self.flag("clear_first"),
                 press_enter: self.flag("press_enter"),
+                confirm_action: self.flag("confirm_action"),
             },
+            "browser_pause_for_human" => {
+                let reason = match self.needed("reason")?.as_str() {
+                    "captcha" => PauseReason::Captcha,
+                    "two_factor" => PauseReason::TwoFactor,
+                    "sms_verification" => PauseReason::SmsVerification,
+                    "account_review" => PauseReason::AccountReview,
+                    _ => PauseReason::ManualStep,
+                };
+                let instruction = clean_line(&self.needed("instruction")?, 300);
+                if instruction.is_empty() {
+                    return Err(self.missing("instruction"));
+                }
+                ToolCall::PauseForHuman {
+                    tab,
+                    reason,
+                    instruction,
+                    timeout_secs: self.number("timeout_secs"),
+                }
+            }
             "browser_maps_research" => {
                 let action = match self.needed("action")?.as_str() {
                     "get_directions" => MapsAction::GetDirections,
@@ -729,6 +758,7 @@ mod tests {
                     button: MouseButton::Left,
                     double: false,
                     changes: true,
+                    confirm_action: false,
                 },
             ),
             (
@@ -741,6 +771,7 @@ mod tests {
                     clear: false,
                     submit: false,
                     changes: true,
+                    confirm_action: false,
                 },
             ),
             (
@@ -871,6 +902,17 @@ mod tests {
                     text: "Hello world".into(),
                     clear_first: false,
                     press_enter: false,
+                    confirm_action: false,
+                },
+            ),
+            (
+                "browser_pause_for_human",
+                json!({"reason": "captcha", "instruction": "Solve CAPTCHA"}),
+                ToolCall::PauseForHuman {
+                    tab: None,
+                    reason: PauseReason::Captcha,
+                    instruction: "Solve CAPTCHA".into(),
+                    timeout_secs: 180,
                 },
             ),
             (
@@ -887,7 +929,7 @@ mod tests {
                 },
             ),
         ];
-        assert_eq!(cases.len(), 30);
+        assert_eq!(cases.len(), 31);
         for (tool, args, expected) in cases {
             let call = read(tool, args).unwrap();
             assert_eq!(call.name(), tool);
@@ -1097,7 +1139,7 @@ mod tests {
             ),
             (
                 "browser_upload_file",
-                json!({"ref": "e1", "paths": vec![secret; 6]}),
+                json!({"ref": "e1", "paths": vec![secret; 21]}),
             ),
             ("browser_scroll", json!({"direction": 1})),
             (

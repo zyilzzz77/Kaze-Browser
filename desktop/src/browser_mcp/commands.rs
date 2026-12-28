@@ -73,18 +73,40 @@ pub(crate) struct BrowserMcpAction {
 pub(crate) struct BrowserMcpFile {
     pub name: String,
     pub folder: String,
+    pub size_bytes: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BrowserMcpAskKind {
+    UserAction,
+    Upload,
+    PauseForHuman,
+    ActionConfirm,
 }
 
 /// Something an agent needs the person to do, or to allow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub(crate) struct BrowserMcpAsk {
     pub id: String,
+    pub kind: BrowserMcpAskKind,
     pub client: String,
     pub site: Option<String>,
     /// The agent's own words, as plain text. Empty when there are `files`.
     pub message: String,
+    /// Structured checkpoint reason for `pause_for_human` (e.g. `captcha`, `two_factor`).
+    pub reason: Option<String>,
+    /// Whether this ask is linked to a live tab that can be focused.
+    pub has_tab: bool,
     /// Files the site gets when the person agrees.
     pub files: Vec<BrowserMcpFile>,
+    /// Payment card metadata (non-secret) for `payment_fill`.
+    pub card_brand: Option<String>,
+    pub card_last4: Option<String>,
+    pub card_label: Option<String>,
+    pub fill_cvv: bool,
+    /// Optional sender/service filter for `email_otp`.
+    pub sender_filter: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
@@ -323,6 +345,19 @@ pub(crate) async fn browser_mcp_answer(caller: WebviewWindow, id: String, done: 
         && admitted(&caller, "browser_mcp_answer").is_some_and(|service| service.answer(&id, done))
 }
 
+/// Brings the target tab of an open ask/handoff card to the front.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn browser_mcp_focus_ask_tab(caller: WebviewWindow, id: String) -> bool {
+    if id.len() > MAX_ASK_ID_BYTES {
+        return false;
+    }
+    match admitted(&caller, "browser_mcp_focus_ask_tab") {
+        Some(service) => service.focus_ask_tab(&id).await,
+        None => false,
+    }
+}
+
 /// The apps this computer may have, whether they are here, and whether they
 /// are connected. Reads their settings, starts none of them.
 #[tauri::command]
@@ -404,7 +439,7 @@ mod tests {
         let source = include_str!("commands.rs");
         let production = source.split("#[cfg(test)]").next().unwrap();
         let commands: Vec<&str> = production.split("#[tauri::command]").skip(1).collect();
-        assert_eq!(commands.len(), 11);
+        assert_eq!(commands.len(), 12);
         for command in commands {
             let name = command
                 .split("async fn ")
