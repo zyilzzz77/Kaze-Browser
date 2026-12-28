@@ -137,7 +137,7 @@ const CHANGES: Field = optional(
 );
 const URL: Field = required("url", Kind::Url, "Full http:// or https:// address.");
 
-static TOOLS: [Tool; 31] = [
+static TOOLS: [Tool; 34] = [
     Tool {
         name: "browser_list_tabs",
         title: "List tabs",
@@ -728,6 +728,60 @@ static TOOLS: [Tool; 31] = [
         ],
     },
     Tool {
+        name: "browser_list_payment_cards",
+        title: "List saved payment cards",
+        about: "List non-secret metadata of saved payment cards in the active Space (card_id, label, brand, last4). Never returns card numbers, CVV, or full expiry.",
+        effect: Effect::Reads,
+        fields: &[],
+    },
+    Tool {
+        name: "browser_fill_payment_card",
+        title: "Blind-fill payment card",
+        about: "Request native DPAPI blind-fill of a saved payment card into an HTTPS checkout page. Requires explicit single-use user confirmation showing exact HTTPS origin, card brand, last4, and CVV fill flag. Card secrets never reach MCP.",
+        effect: Effect::Destroys,
+        fields: &[
+            required(
+                "card_id",
+                Kind::Text { max: 64 },
+                "Card id from browser_list_payment_cards.",
+            ),
+            optional(
+                "card_label",
+                Kind::Text { max: 120 },
+                "Optional human label for display in confirmation.",
+            ),
+            optional(
+                "fill_cvv",
+                Kind::Flag { default: false },
+                "Whether to also fill stored CVV/CVC if saved. Default: false.",
+            ),
+            TAB,
+        ],
+    },
+    Tool {
+        name: "browser_check_email_otp",
+        title: "Check email OTP",
+        about: "Consent-gated, read-only OTP reader for an already-open HTTPS webmail tab (Gmail, Outlook, Proton, Yahoo). Returns only structured OTP candidates; never dumps raw email HTML or bodies.",
+        effect: Effect::Reads,
+        fields: &[
+            optional(
+                "sender_filter",
+                Kind::Text { max: 100 },
+                "Optional sender or service name filter (e.g. 'instagram', 'github', 'tokopedia').",
+            ),
+            optional(
+                "max_age_minutes",
+                Kind::Number {
+                    default: 10,
+                    min: 1,
+                    max: 30,
+                },
+                "Maximum age hint in minutes (default 10, max 30).",
+            ),
+            TAB,
+        ],
+    },
+    Tool {
         name: "web_fetch",
         title: "Fetch a web URL",
         about: "Fetch a public http:// or https:// URL directly in native Rust with SSRF protection, per-hop redirect validation, bounded decompression, and clean extraction modes (markdown, text, links, json, raw, metadata).",
@@ -969,9 +1023,9 @@ mod tests {
     #[test]
     fn every_schema_is_closed_and_every_tool_is_annotated() {
         let tools = listing(EVERY);
-        assert_eq!(tools.len(), 31);
+        assert_eq!(tools.len(), 34);
         let names: HashSet<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 31);
+        assert_eq!(names.len(), 34);
         for tool in &tools {
             let name = tool["name"].as_str().unwrap();
             assert!(
@@ -997,10 +1051,10 @@ mod tests {
             let has = |name: &str| tools.iter().any(|tool| tool["name"] == name);
             (has(EVALUATE), has(NETWORK), tools.len())
         };
-        assert_eq!(named(false, false), (false, false, 29));
-        assert_eq!(named(true, false), (true, false, 30));
-        assert_eq!(named(false, true), (false, true, 30));
-        assert_eq!(named(true, true), (true, true, 31));
+        assert_eq!(named(false, false), (false, false, 32));
+        assert_eq!(named(true, false), (true, false, 33));
+        assert_eq!(named(false, true), (false, true, 33));
+        assert_eq!(named(true, true), (true, true, 34));
     }
 
     /// Every agent reads all of it in every session; scaled for 30+ tools.

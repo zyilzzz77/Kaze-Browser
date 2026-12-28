@@ -2034,6 +2034,47 @@ first => {
     return { mode: 'directions', title: short(titleIn(document), 200), raw_routes: routes };
   };
 
-  const tools = { snapshot, mark, rest, changes, control, played, pair, carry, fileField, fileHeld, filesNow, text, links, state, present, frame, aim, still, beside, gesture, openField, took, put, submit, select, scroll, mapsExtract };
+  // ---- Read-only Webmail OTP Scan (never clicks links or mutates DOM) ----
+
+  const webmailOtpScan = () => {
+    const items = [];
+    const seen = new Set();
+    const pushItem = (sender, subject, snippet, age) => {
+      const s = short(sender || '', 80);
+      const sub = short(subject || '', 120);
+      const body = short(snippet || '', 600);
+      const a = short(age || '', 40);
+      if (!sub && !body) return;
+      const sig = `${s}|${sub}|${body.slice(0, 80)}`.toLowerCase();
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      items.push({ sender: s, subject: sub, snippet: body, age: a });
+    };
+    const rows = Array.from(matchesIn(document, 'tr[role="row"],div[role="listitem"],div[role="option"],[data-legacy-thread-id]'));
+    for (const row of rows) {
+      if (items.length >= 25) break;
+      if (!rendered(row)) continue;
+      const lines = lined(row, 400);
+      if (lines.length === 0) continue;
+      const sender = lines[0] || '';
+      const subject = lines[1] || lines[0] || '';
+      const age = lines.length > 2 ? lines[lines.length - 1] : '';
+      const snippet = lines.join(' ');
+      pushItem(sender, subject, snippet, age);
+    }
+    // Also read currently open email pane (read-only) if visible
+    const main = document.querySelector('div[role="main"]') || bodyOf(document);
+    if (main) {
+      const h = main.querySelector('h2,h1');
+      const subject = h ? clean(textOf(h)) : short(titleIn(document), 120);
+      const bodyText = lined(main, 3000).slice(0, 30).join(' ');
+      if (bodyText) {
+        pushItem('', subject, bodyText, 'open');
+      }
+    }
+    return { title: short(titleIn(document), 200), items };
+  };
+
+  const tools = { snapshot, mark, rest, changes, control, played, pair, carry, fileField, fileHeld, filesNow, text, links, state, present, frame, aim, still, beside, gesture, openField, took, put, submit, select, scroll, mapsExtract, webmailOtpScan };
   return Object.fromEntries(Object.entries(tools).map(([key, tool]) => [key, args => answer(() => tool(args))]));
 }

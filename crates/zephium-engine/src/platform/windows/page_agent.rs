@@ -453,6 +453,11 @@ fn start(run: &Rc<Run>, op: PageAgentOp) -> Result<(), PageAgentFailure> {
                 |run, value| with_url(run, value),
             );
         }
+        PageAgentOp::WebmailOtpScan => {
+            run.ask("webmailOtpScan", json!({}), |run, value| {
+                with_url(run, value)
+            });
+        }
         PageAgentOp::Press { key } => {
             let events = page_agent::key_press(&key)?.events().to_vec();
             run.input("Input.dispatchKeyEvent", events, |run, taken| {

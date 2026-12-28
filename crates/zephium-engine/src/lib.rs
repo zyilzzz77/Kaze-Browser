@@ -1793,6 +1793,39 @@ impl WebviewEngine {
         }
     }
 
+    /// Consent-gated blind-fill of a payment card onto an HTTPS page (and
+    /// strictly HTTPS payment iframes). Dispatches onto the main UI thread.
+    pub fn blind_fill_payment_card(
+        &self,
+        tab_id: ItemId,
+        expected_storage_profile: ProfileId,
+        expected_origin: String,
+        card: CardDetails,
+        done: AutofillFillDone,
+    ) {
+        #[cfg(target_os = "windows")]
+        host::autofill::route_fill(
+            |task| (self.dispatch)(task),
+            move |slot| {
+                host::try_with(move |host| {
+                    host.perform_blind_payment_fill(
+                        tab_id,
+                        expected_storage_profile,
+                        expected_origin,
+                        card,
+                        slot,
+                    );
+                })
+            },
+            done,
+        );
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (tab_id, expected_storage_profile, expected_origin, card);
+            done(AutofillFillOutcome::Unavailable);
+        }
+    }
+
     /// Reads or writes a page's text for translation on the UI thread, and
     /// answers once. Refused when the document it is meant for is no longer
     /// the one there, or its tab is out of sight.

@@ -39,7 +39,7 @@ async fn use_it(running: &Running, client: RunningService<RoleClient, ClientConf
     let info = client.peer_info().unwrap();
     assert_eq!(info.protocol_version, ProtocolVersion::V_2025_11_25);
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 29);
+    assert_eq!(tools.len(), 32);
     let text = tools.iter().find(|tool| tool.name == "browser_get_text");
     let meta = text.unwrap().meta.as_ref().unwrap();
     assert_eq!(
@@ -139,7 +139,7 @@ async fn it_signs_in_by_address() {
         .serve_with_lifecycle(transport, ClientLifecycleMode::Initialize)
         .await
         .unwrap();
-    assert_eq!(client.list_all_tools().await.unwrap().len(), 29);
+    assert_eq!(client.list_all_tools().await.unwrap().len(), 32);
     let seen = &desk.server.clients()[0];
     assert_eq!(seen.client, "Official");
     assert!(seen.app.starts_with("web-"));

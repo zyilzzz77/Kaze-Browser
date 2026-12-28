@@ -173,6 +173,9 @@ pub enum PageAgentOp {
     },
     /// Structured extraction from a Google Maps tab (`places` or `directions`).
     MapsExtract { mode: String, max_results: usize },
+    /// Read-only scan of visible inbox rows and currently open email snippet
+    /// for OTP extraction (never clicks links or mutates the page).
+    WebmailOtpScan,
     /// `{via, navigating}`.
     Press { key: String },
     /// `{took, changed}`.
@@ -238,6 +241,7 @@ impl fmt::Debug for PageAgentOp {
             Self::Type { .. } => "Type",
             Self::InputRich { .. } => "InputRich",
             Self::MapsExtract { .. } => "MapsExtract",
+            Self::WebmailOtpScan => "WebmailOtpScan",
             Self::Press { .. } => "Press",
             Self::Select { .. } => "Select",
             Self::Hover { .. } => "Hover",

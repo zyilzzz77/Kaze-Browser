@@ -1919,6 +1919,159 @@ fn pick_and_fill(store: &SqliteStore, focus: PickTarget, item_id: String) -> Aut
     }
 }
 
+/// Sanitized, non-secret metadata for a saved payment card (safe to expose to
+/// Browser MCP). Never carries PAN, CVV, or full expiry month.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SafeCardMeta {
+    pub id: String,
+    pub label: String,
+    pub cardholder_masked: String,
+    pub brand: String,
+    pub last4: String,
+    pub exp_year: u16,
+    pub kind: &'static str,
+    pub has_cvv: bool,
+}
+
+fn mask_cardholder(name: &str) -> String {
+    name.split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    let stars = chars.count().min(6);
+                    format!("{first}{}", "*".repeat(stars))
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Lists ONLY non-secret metadata of saved payment cards in `storage_profile`.
+/// Performs ZERO DPAPI decryption.
+pub(crate) fn list_cards_metadata(storage_profile: ProfileId) -> Vec<SafeCardMeta> {
+    let Some(store) = APP_STORE.get().cloned() else {
+        return Vec::new();
+    };
+    let AutofillStoreReply::Cards(rows) =
+        store.autofill_call(storage_profile, AutofillStoreCall::ListCards)
+    else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .map(|r| {
+            let brand = brand_name(&r.brand).to_owned();
+            let label = if !r.nickname.is_empty() {
+                r.nickname
+            } else {
+                format!("{brand} •••• {}", r.last4)
+            };
+            let kind = match r.kind {
+                CardKind::Virtual => "virtual",
+                CardKind::Credit => "credit",
+                CardKind::Debit => "debit",
+            };
+            SafeCardMeta {
+                id: r.id,
+                label,
+                cardholder_masked: mask_cardholder(&r.cardholder_name),
+                brand,
+                last4: r.last4,
+                exp_year: r.exp_year,
+                kind,
+                has_cvv: r.code_enc.is_some(),
+            }
+        })
+        .collect()
+}
+
+/// Decrypts a saved card via Windows DPAPI into `Zeroizing` buffers and
+/// dispatches a blind fill directly onto the main UI thread (`WebviewEngine`).
+/// Returns ONLY the list of filled field roles; ZERO secret digits ever leave.
+pub(crate) fn blind_fill_card(
+    tab_id: ItemId,
+    storage_profile: ProfileId,
+    expected_origin: String,
+    card_id: &str,
+    fill_cvv: bool,
+) -> Result<Vec<&'static str>, String> {
+    let Some(store) = APP_STORE.get().cloned() else {
+        return Err("Payment vault is unavailable.".to_owned());
+    };
+    let AutofillStoreReply::Card(Some(record)) = store.autofill_call(
+        storage_profile,
+        AutofillStoreCall::GetCard {
+            id: card_id.to_owned(),
+        },
+    ) else {
+        return Err("Saved payment card not found in this Space.".to_owned());
+    };
+    let pan = unseal_secret(&record.pan_enc, PURPOSE_CARD)
+        .map_err(|_| "Could not decrypt payment card from Windows DPAPI vault.".to_owned())?;
+    let code = if fill_cvv {
+        record
+            .code_enc
+            .as_deref()
+            .and_then(|enc| unseal_secret(enc, PURPOSE_CODE).ok())
+            .unwrap_or_default()
+    } else {
+        Zeroizing::new(String::new())
+    };
+    let has_name = !record.cardholder_name.is_empty();
+    let has_code = fill_cvv && !code.is_empty();
+    let card = CardDetails {
+        cardholder_name: record.cardholder_name,
+        pan,
+        exp_month: record.exp_month,
+        exp_year: record.exp_year,
+        code,
+        postal: record.billing_postal,
+        country: record.billing_country,
+    };
+    let Some(engine) = FILL_ENGINE.get().and_then(std::sync::Weak::upgrade) else {
+        return Err("Browser engine is unavailable.".to_owned());
+    };
+    let outcome = await_fill(
+        move |done| {
+            engine.blind_fill_payment_card(tab_id, storage_profile, expected_origin, card, done);
+        },
+        FILL_TIMEOUT,
+    );
+    match outcome {
+        AutofillFillOutcome::Filled => {
+            let _ = store.autofill_call(
+                storage_profile,
+                AutofillStoreCall::TouchCard {
+                    id: card_id.to_owned(),
+                },
+            );
+            let mut fields = vec!["card_number", "expiry"];
+            if has_name {
+                fields.push("name");
+            }
+            if has_code {
+                fields.push("cvv");
+            }
+            Ok(fields)
+        }
+        AutofillFillOutcome::OriginMismatch => {
+            Err("The page navigated or is not HTTPS; card fill aborted.".to_owned())
+        }
+        AutofillFillOutcome::PartitionMismatch => {
+            Err("The tab does not belong to the active Space vault.".to_owned())
+        }
+        AutofillFillOutcome::StaleTarget | AutofillFillOutcome::RejectedField => {
+            Err("No visible payment card form was found on this HTTPS page.".to_owned())
+        }
+        other => {
+            log_unfilled(fill_reason(other));
+            Err("Payment card blind-fill could not complete.".to_owned())
+        }
+    }
+}
+
 /// Stable, non-identifying reason code for a fill outcome.
 fn fill_reason(outcome: AutofillFillOutcome) -> &'static str {
     match outcome {

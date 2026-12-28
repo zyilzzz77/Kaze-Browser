@@ -168,6 +168,24 @@ impl Tools {
                 self.pause_for_human(caller, tab, reason, instruction, timeout_secs)
                     .await
             }
+            ToolCall::ListPaymentCards => self.list_payment_cards().await,
+            ToolCall::FillPaymentCard {
+                tab,
+                card_id,
+                card_label,
+                fill_cvv,
+            } => {
+                self.fill_payment_card(caller, tab, card_id, card_label, fill_cvv)
+                    .await
+            }
+            ToolCall::CheckEmailOtp {
+                tab,
+                sender_filter,
+                max_age_minutes,
+            } => {
+                self.check_email_otp(caller, tab, sender_filter, max_age_minutes)
+                    .await
+            }
             ToolCall::WebFetch {
                 url,
                 method,
@@ -514,6 +532,9 @@ impl Tools {
             | ToolCall::ReadPages { .. }
             | ToolCall::RequestUserAction { .. }
             | ToolCall::PauseForHuman { .. }
+            | ToolCall::ListPaymentCards
+            | ToolCall::FillPaymentCard { .. }
+            | ToolCall::CheckEmailOtp { .. }
             | ToolCall::WebFetch { .. }
             | ToolCall::MapsResearch { .. } => Err(failure(say::NO_TAB)),
         }

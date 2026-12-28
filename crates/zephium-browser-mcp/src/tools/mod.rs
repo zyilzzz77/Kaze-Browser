@@ -351,6 +351,23 @@ pub enum ToolCall {
         instruction: String,
         timeout_secs: u64,
     },
+    /// Lists ONLY safe non-secret payment card metadata (never PAN/CVV/full expiry).
+    ListPaymentCards,
+    /// Consent-gated DPAPI blind-fill of a saved payment card directly into an
+    /// HTTPS checkout page on the UI thread (zero secret exposure to MCP).
+    FillPaymentCard {
+        tab: Option<String>,
+        card_id: String,
+        card_label: Option<String>,
+        fill_cvv: bool,
+    },
+    /// Scoped, consent-gated, read-only webmail OTP extractor (returns only
+    /// structured OTP candidates, never raw email bodies/HTML).
+    CheckEmailOtp {
+        tab: Option<String>,
+        sender_filter: Option<String>,
+        max_age_minutes: u64,
+    },
     /// Structured Google Maps place & public-transit research, plus optional
     /// OpenStreetMap/Nominatim lookup.
     MapsResearch {
@@ -398,6 +415,9 @@ impl ToolCall {
             Self::WebFetch { .. } => "web_fetch",
             Self::InputRich { .. } => "browser_input_rich",
             Self::PauseForHuman { .. } => "browser_pause_for_human",
+            Self::ListPaymentCards => "browser_list_payment_cards",
+            Self::FillPaymentCard { .. } => "browser_fill_payment_card",
+            Self::CheckEmailOtp { .. } => "browser_check_email_otp",
             Self::MapsResearch { .. } => "browser_maps_research",
         }
     }
@@ -410,7 +430,8 @@ impl ToolCall {
             | Self::CloseYours
             | Self::Search { .. }
             | Self::ReadPages { .. }
-            | Self::WebFetch { .. } => None,
+            | Self::WebFetch { .. }
+            | Self::ListPaymentCards => None,
             Self::SwitchTab { tab } => Some(tab),
             Self::CloseTab { tabs } => match tabs.as_slice() {
                 [tab] => Some(tab),
@@ -439,6 +460,8 @@ impl ToolCall {
             | Self::RequestUserAction { tab, .. }
             | Self::InputRich { tab, .. }
             | Self::PauseForHuman { tab, .. }
+            | Self::FillPaymentCard { tab, .. }
+            | Self::CheckEmailOtp { tab, .. }
             | Self::MapsResearch { tab, .. } => tab.as_deref(),
         }
     }

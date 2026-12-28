@@ -508,8 +508,16 @@
       const root = from ? from.closest("form") || from.closest('[role="dialog"], main, section') : null;
       return root && fillCard(inputsIn(root), payload, true) ? "filled" : "rejected_field";
     }
-    // A named field must still be the one the user saw; never guess another.
-    const target = payload.fieldId ? fieldById(payload.fieldId) : document.activeElement;
+    // A named field must still be the one the user saw; never guess another
+    // unless an explicit consent-gated MCP blind-fill requested auto-discovery.
+    let target = payload.fieldId ? fieldById(payload.fieldId) : document.activeElement;
+    if (
+      payload.kind === "payment" &&
+      payload.autoDiscover === true &&
+      (!(target instanceof HTMLInputElement) || !isVisibleInput(target) || !ofCard(cardRole(target)))
+    ) {
+      target = inputsIn(document).find((el) => isVisibleInput(el) && ofCard(cardRole(el))) || null;
+    }
     if (!(target instanceof HTMLInputElement) || !isVisibleInput(target)) return "stale_target";
     const result = fillTarget(target, payload);
     if (result === "filled") {

@@ -295,6 +295,18 @@ impl Args {
                     timeout_secs: self.number("timeout_secs"),
                 }
             }
+            "browser_list_payment_cards" => ToolCall::ListPaymentCards,
+            "browser_fill_payment_card" => ToolCall::FillPaymentCard {
+                tab,
+                card_id: self.needed("card_id")?.trim().to_owned(),
+                card_label: self.text("card_label").map(|l| clean_line(&l, 120)),
+                fill_cvv: self.flag("fill_cvv"),
+            },
+            "browser_check_email_otp" => ToolCall::CheckEmailOtp {
+                tab,
+                sender_filter: self.text("sender_filter").map(|s| clean_line(&s, 100)),
+                max_age_minutes: self.number("max_age_minutes"),
+            },
             "browser_maps_research" => {
                 let action = match self.needed("action")?.as_str() {
                     "get_directions" => MapsAction::GetDirections,
@@ -916,6 +928,30 @@ mod tests {
                 },
             ),
             (
+                "browser_list_payment_cards",
+                json!({}),
+                ToolCall::ListPaymentCards,
+            ),
+            (
+                "browser_fill_payment_card",
+                json!({"card_id": "card_1"}),
+                ToolCall::FillPaymentCard {
+                    tab: None,
+                    card_id: "card_1".into(),
+                    card_label: None,
+                    fill_cvv: false,
+                },
+            ),
+            (
+                "browser_check_email_otp",
+                json!({}),
+                ToolCall::CheckEmailOtp {
+                    tab: None,
+                    sender_filter: None,
+                    max_age_minutes: 10,
+                },
+            ),
+            (
                 "browser_maps_research",
                 json!({"action": "search_places", "query": "kuliner Sudirman"}),
                 ToolCall::MapsResearch {
@@ -929,7 +965,7 @@ mod tests {
                 },
             ),
         ];
-        assert_eq!(cases.len(), 31);
+        assert_eq!(cases.len(), 34);
         for (tool, args, expected) in cases {
             let call = read(tool, args).unwrap();
             assert_eq!(call.name(), tool);

@@ -149,6 +149,8 @@ async fn perform(shared: &Shared, caller: Caller, call: ToolCall) -> Result<Answ
         ToolCall::RequestUserAction { .. }
             | ToolCall::PauseForHuman { .. }
             | ToolCall::UploadFile { .. }
+            | ToolCall::FillPaymentCard { .. }
+            | ToolCall::CheckEmailOtp { .. }
             | ToolCall::Click {
                 confirm_action: true,
                 ..
@@ -217,6 +219,8 @@ fn limit_for(call: &ToolCall) -> Duration {
         ToolCall::PauseForHuman { timeout_secs, .. } => timeout_secs.saturating_mul(1_000),
         ToolCall::ReadPages { .. } | ToolCall::MapsResearch { .. } => return PAGES_LIMIT,
         ToolCall::UploadFile { .. }
+        | ToolCall::FillPaymentCard { .. }
+        | ToolCall::CheckEmailOtp { .. }
         | ToolCall::Click {
             confirm_action: true,
             ..
@@ -246,7 +250,8 @@ fn line_for(call: &ToolCall) -> Option<&str> {
         | ToolCall::Search { .. }
         | ToolCall::HandleDialog { .. }
         | ToolCall::ReadPages { .. }
-        | ToolCall::WebFetch { .. } => None,
+        | ToolCall::WebFetch { .. }
+        | ToolCall::ListPaymentCards => None,
         ToolCall::CloseTab { tabs } if tabs.len() > 1 => None,
         _ => Some(call.tab().unwrap_or(ACTIVE_TAB)),
     }

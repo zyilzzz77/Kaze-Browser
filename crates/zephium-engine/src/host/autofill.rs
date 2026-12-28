@@ -1130,6 +1130,117 @@ impl EngineHost {
         }
     }
 
+    /// Consent-gated MCP blind-fill of a payment card onto an HTTPS page (and
+    /// strictly HTTPS payment iframes only). Runs exclusively on the UI thread.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn perform_blind_payment_fill(
+        &mut self,
+        tab_id: ItemId,
+        expected_storage_profile: ProfileId,
+        expected_origin: String,
+        card: CardDetails,
+        done: FillSlot,
+    ) {
+        let fail = |outcome| complete_fill(&done, outcome);
+        let Some(partition) = self.partitions.get(&tab_id).copied() else {
+            return fail(AutofillFillOutcome::StaleTarget);
+        };
+        if matches!(partition, Partition::Ephemeral(_))
+            || partition.profile() != expected_storage_profile
+        {
+            return fail(AutofillFillOutcome::PartitionMismatch);
+        }
+        let Some(view) = self.views.get(&tab_id) else {
+            return fail(AutofillFillOutcome::StaleTarget);
+        };
+        let Some(nonce) = view.autofill.nonce.as_deref() else {
+            return fail(AutofillFillOutcome::Unavailable);
+        };
+        let Some((_, committed_url)) = view.navigation.committed_snapshot() else {
+            return fail(AutofillFillOutcome::StaleTarget);
+        };
+        // Enforce strict HTTPS on top-level page matching user-approved origin.
+        let Ok(parsed_url) = url::Url::parse(&committed_url) else {
+            return fail(AutofillFillOutcome::OriginMismatch);
+        };
+        if parsed_url.scheme() != "https" {
+            return fail(AutofillFillOutcome::OriginMismatch);
+        }
+        let Ok(actual_origin) = zephium_core::autofill::NormalizedOrigin::from_url(&committed_url)
+        else {
+            return fail(AutofillFillOutcome::OriginMismatch);
+        };
+        if actual_origin.as_str() != expected_origin {
+            return fail(AutofillFillOutcome::OriginMismatch);
+        }
+
+        // Only fill strictly HTTPS payment iframes (reject any http:// iframe).
+        let https_frames: Vec<_> = view
+            .autofill
+            .frames
+            .known()
+            .into_iter()
+            .filter(|frame| frame.origin.starts_with("https://"))
+            .collect();
+        if !https_frames.is_empty() {
+            let core = wry::WebViewExtWindows::webview(&view.view);
+            let shared = std::rc::Rc::new(SharedFill {
+                done,
+                tab: tab_id,
+                filled: std::cell::Cell::new(false),
+            });
+            fill_payment_frames(
+                core,
+                (nonce, actual_origin.as_str()),
+                https_frames,
+                None,
+                None,
+                card,
+                shared,
+            );
+            return;
+        }
+
+        // Top-level HTTPS payment form with autoDiscover enabled.
+        let payload = Zeroizing::new(
+            serde_json::json!({
+                "kind": "payment",
+                "fieldId": serde_json::Value::Null,
+                "beside": false,
+                "autoDiscover": true,
+                "cardholderName": card.cardholder_name,
+                "pan": card.pan.as_str(),
+                "expMonth": card.exp_month,
+                "expYear": card.exp_year,
+                "code": card.code.as_str(),
+                "postal": card.postal,
+                "country": card.country,
+            })
+            .to_string(),
+        );
+        let call_expr = Zeroizing::new(format!("window[{nonce:?}]?.fill({})", payload.as_str()));
+        let script = only_at(actual_origin.as_str(), call_expr.as_str());
+        let callback_done = done.clone();
+        let started = view
+            .view
+            .evaluate_script_with_callback(script.as_str(), move |raw| {
+                let outcome = parse_fill_result(&raw);
+                let inner = callback_done.clone();
+                let queued = super::try_with(move |host| {
+                    if outcome == AutofillFillOutcome::Filled {
+                        let _ = host.focus_page(tab_id);
+                    }
+                    complete_fill(&inner, outcome);
+                });
+                if !queued {
+                    complete_fill(&callback_done, outcome);
+                }
+            });
+        if started.is_err() {
+            fail(AutofillFillOutcome::ScriptError);
+        }
+    }
+
     #[cfg(target_os = "windows")]
     pub(crate) fn perform_autofill_fill(&mut self, request: AutofillFillRequest, done: FillSlot) {
         let fail = |outcome| complete_fill(&done, outcome);

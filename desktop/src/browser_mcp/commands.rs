@@ -83,6 +83,8 @@ pub(crate) enum BrowserMcpAskKind {
     Upload,
     PauseForHuman,
     ActionConfirm,
+    PaymentFill,
+    EmailOtp,
 }
 
 /// Something an agent needs the person to do, or to allow.
