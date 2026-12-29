@@ -167,12 +167,6 @@
     description=""
     disabled={busy}
   />
-  {#if preferences.enabled("time")}
-    <PreferenceSwitch id="ntp.focus" preference="ui.newtab-focus" description="" disabled={busy} />
-  {/if}
-  {#if preferences.enabled("tasks")}
-    <PreferenceSwitch id="ntp.tasks" preference="ui.newtab-tasks" disabled={busy} />
-  {/if}
 </SettingsGroup>
 
 <SettingsGroup title={m.ntp_reset()}>

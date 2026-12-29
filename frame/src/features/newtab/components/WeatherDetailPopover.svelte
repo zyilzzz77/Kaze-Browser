@@ -1,0 +1,431 @@
+<script lang="ts">
+  import { onDestroy } from "svelte";
+  import { commands, type WeatherLocation, type WeatherSnapshot } from "$shared/ipc/bindings";
+  import { preferences } from "$domain/preferences";
+  import { airspaceCut } from "$session/airspace.svelte";
+  import * as m from "$shared/i18n/messages";
+  import {
+    formatTemp,
+    serializeLocation,
+    weatherGlyph,
+    weatherLabel,
+    type TempUnit,
+  } from "../lib/weather";
+
+  let {
+    snapshot,
+    location,
+    unit,
+    loading,
+    error,
+    onrefresh,
+    onselectlocation,
+    onclose,
+  }: {
+    snapshot: WeatherSnapshot | null;
+    location: WeatherLocation | null;
+    unit: TempUnit;
+    loading: boolean;
+    error: string;
+    onrefresh: () => void;
+    onselectlocation: (loc: WeatherLocation) => void;
+    onclose: () => void;
+  } = $props();
+
+  let search = $state("");
+  let results = $state<WeatherLocation[]>([]);
+  let searching = $state(false);
+  let detecting = $state(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  onDestroy(() => clearTimeout(timer));
+
+  function handleSearchInput(value: string) {
+    search = value;
+    clearTimeout(timer);
+    const trimmed = value.trim();
+    if (trimmed.length < 2) {
+      results = [];
+      searching = false;
+      return;
+    }
+    searching = true;
+    timer = setTimeout(async () => {
+      try {
+        const lang = (preferences.value("ui.language") || "en").slice(0, 2);
+        const found = await commands.weatherSearchCities(trimmed, lang === "sy" ? "en" : lang);
+        results = found ?? [];
+      } catch {
+        results = [];
+      } finally {
+        searching = false;
+      }
+    }, 280);
+  }
+
+  async function pickCity(city: WeatherLocation) {
+    results = [];
+    search = "";
+    await preferences.set("ui.newtab-weather-auto", "false");
+    await preferences.set("ui.newtab-weather-location", serializeLocation(city));
+    onselectlocation(city);
+  }
+
+  async function detectAreaOptIn() {
+    if (detecting) return;
+    detecting = true;
+    try {
+      const detected = await commands.weatherDetectCityOptIn();
+      if (detected) {
+        await preferences.set("ui.newtab-weather-auto", "true");
+        await preferences.set("ui.newtab-weather-location", serializeLocation(detected));
+        onselectlocation(detected);
+      }
+    } finally {
+      detecting = false;
+    }
+  }
+
+  function toggleUnit(next: TempUnit) {
+    void preferences.set("ui.newtab-weather-unit", next);
+  }
+</script>
+
+<div
+  class="weather-popover"
+  role="dialog"
+  aria-label={m.ntp_weather_title()}
+  use:airspaceCut={{ key: "newtab-weather", active: true, radius: 22 }}
+>
+  <header class="head">
+    <div class="title-block">
+      {#if snapshot}
+        <span class="temp-row">
+          <span class="glyph" aria-hidden="true">
+            {weatherGlyph(snapshot.atmosphere, snapshot.isDay)}
+          </span>
+          <span class="temp">{formatTemp(snapshot.temperatureC, unit)}</span>
+        </span>
+        <span class="subtitle">
+          {weatherLabel(snapshot)} · {snapshot.location.name}
+        </span>
+      {:else if location}
+        <span class="subtitle">{location.name}</span>
+      {:else}
+        <span class="subtitle">{m.ntp_weather_choose_city()}</span>
+      {/if}
+    </div>
+    <div class="head-actions">
+      <div class="unit-toggle" role="group" aria-label={m.ntp_weather_unit()}>
+        <button
+          type="button"
+          class="unit-btn"
+          class:active={unit === "c"}
+          onclick={() => toggleUnit("c")}
+        >
+          °C
+        </button>
+        <button
+          type="button"
+          class="unit-btn"
+          class:active={unit === "f"}
+          onclick={() => toggleUnit("f")}
+        >
+          °F
+        </button>
+      </div>
+      <button type="button" class="action-btn" disabled={loading} onclick={onrefresh}>
+        {loading ? "…" : m.ntp_weather_refresh()}
+      </button>
+      <button type="button" class="action-btn" onclick={onclose} aria-label={m.ntp_close()}>
+        ×
+      </button>
+    </div>
+  </header>
+
+  {#if snapshot}
+    <dl class="metrics">
+      <div class="metric">
+        <dt>{m.ntp_weather_feels_like()}</dt>
+        <dd>{formatTemp(snapshot.apparentTemperatureC, unit)}</dd>
+      </div>
+      <div class="metric">
+        <dt>{m.ntp_weather_humidity()}</dt>
+        <dd>{snapshot.humidityPct}%</dd>
+      </div>
+      <div class="metric">
+        <dt>{m.ntp_weather_wind()}</dt>
+        <dd>{Math.round(snapshot.windSpeedKmh ?? 0)} km/h</dd>
+      </div>
+      <div class="metric">
+        <dt>{m.ntp_weather_clouds()}</dt>
+        <dd>{snapshot.cloudCoverPct}%</dd>
+      </div>
+    </dl>
+  {/if}
+
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+
+  <div class="city-picker">
+    <input
+      type="search"
+      class="city-input"
+      value={search}
+      placeholder={m.ntp_weather_search_placeholder()}
+      aria-label={m.ntp_weather_search_placeholder()}
+      oninput={(e) => handleSearchInput((e.currentTarget as HTMLInputElement).value)}
+    />
+    <button
+      type="button"
+      class="detect-btn"
+      disabled={detecting}
+      onclick={() => void detectAreaOptIn()}
+    >
+      {detecting ? "…" : m.ntp_weather_detect_area()}
+    </button>
+  </div>
+
+  {#if searching}
+    <p class="hint">{m.ntp_weather_searching()}</p>
+  {:else if results.length > 0}
+    <ul class="city-list">
+      {#each results as city (`${city.name}-${city.latitude}-${city.longitude}`)}
+        <li>
+          <button type="button" class="city-row" onclick={() => void pickCity(city)}>
+            <span class="city-name">{city.name}</span>
+            <span class="city-meta">
+              {[city.admin1, city.country].filter(Boolean).join(", ")}
+            </span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <footer class="foot">
+    <span>{snapshot?.attribution ?? "Open-Meteo (CC-BY-4.0)"}</span>
+  </footer>
+</div>
+
+<style>
+  .weather-popover {
+    position: absolute;
+    z-index: 20;
+    inset-inline: 0;
+    margin-inline: auto;
+    inline-size: min(360px, calc(100% - 32px));
+    padding: 14px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-panel);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-popover);
+    color: var(--color-text);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .title-block {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+
+  .temp-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .glyph {
+    font-size: var(--text-title);
+  }
+
+  .temp {
+    font-size: var(--text-title);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .subtitle {
+    color: var(--color-muted);
+    font-size: var(--text-label);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+
+  .unit-toggle {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: var(--radius-control-compact);
+    background: var(--color-fill);
+  }
+
+  .unit-btn,
+  .action-btn,
+  .detect-btn {
+    block-size: var(--control-height);
+    padding-inline: 8px;
+    border: 0;
+    border-radius: var(--radius-control-compact);
+    background: var(--color-control);
+    color: var(--color-text);
+    font: inherit;
+    font-size: var(--text-caption);
+    font-weight: 500;
+    cursor: default;
+  }
+
+  .unit-btn {
+    background: transparent;
+    color: var(--color-muted);
+  }
+
+  .unit-btn.active {
+    background: var(--color-lit);
+    color: var(--color-on-lit);
+  }
+
+  .detect-btn {
+    block-size: var(--control-regular);
+    white-space: nowrap;
+  }
+
+  .action-btn:hover,
+  .detect-btn:hover {
+    background: var(--color-control-hover);
+  }
+
+  .metrics {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .metric {
+    padding: 8px 10px;
+    border-radius: var(--radius-row);
+    background: var(--color-fill);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .metric dt {
+    color: var(--color-faint);
+    font-size: var(--text-caption);
+  }
+
+  .metric dd {
+    margin: 0;
+    font-size: var(--text-body);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .city-picker {
+    display: flex;
+    gap: 6px;
+  }
+
+  .city-input {
+    flex: 1;
+    min-inline-size: 0;
+    block-size: var(--control-regular);
+    padding-inline: 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control-compact);
+    background: var(--color-field);
+    color: var(--color-text);
+    font: inherit;
+    font-size: var(--text-label);
+  }
+
+  .city-input:focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 1px;
+  }
+
+  .city-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-block-size: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .city-row {
+    inline-size: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: var(--radius-row);
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    text-align: start;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: default;
+  }
+
+  .city-row:hover {
+    background: var(--color-fill-hover);
+  }
+
+  .city-name {
+    font-size: var(--text-label);
+    font-weight: 500;
+  }
+
+  .city-meta {
+    color: var(--color-faint);
+    font-size: var(--text-caption);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hint,
+  .error {
+    margin: 0;
+    font-size: var(--text-caption);
+  }
+
+  .hint {
+    color: var(--color-muted);
+  }
+
+  .error {
+    color: var(--color-danger);
+  }
+
+  .foot {
+    color: var(--color-faint);
+    font-size: var(--text-caption);
+    display: flex;
+    justify-content: space-between;
+  }
+</style>

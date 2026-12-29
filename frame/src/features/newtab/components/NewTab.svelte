@@ -1,25 +1,22 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from "svelte";
   import { accountFoot, accountSession } from "$domain/account";
-  import {
-    CheckListIcon,
-    Clock01Icon,
-    Settings01Icon,
-    Shield01Icon,
-  } from "@hugeicons/core-free-icons";
+  import { Settings01Icon, Shield01Icon } from "@hugeicons/core-free-icons";
   import * as m from "$shared/i18n/messages";
-  import { commands } from "$shared/ipc/bindings";
-  import { events } from "$shared/ipc/native-events";
+  import {
+    commands,
+    type StartPageThemeView,
+    type WeatherLocation,
+    type WeatherSnapshot,
+  } from "$shared/ipc/bindings";
   import { preferences } from "$domain/preferences";
   import { newTabImage, imageFailed } from "$session/newtab-background.svelte";
-  import { taskCounts } from "$domain/resources";
   import { tabs } from "$domain/tabs";
   import Icon from "$shared/ui/Icon";
   import IconButton from "$shared/ui/IconButton";
   import { greetingFor } from "../lib/greeting";
-  import { clockFace, clockFormat, dayKey, focusSpan, untilNextMinute } from "../lib/clock";
+  import { clockFace, clockFormat, untilNextMinute } from "../lib/clock";
   import { readSystemClock, systemHour24 } from "../lib/system-clock.svelte";
-  import { focus, localDay } from "$domain/time";
   import { groundPath, notchShape, notchWidth } from "../lib/ground";
   import { layout, type Box } from "../lib/layout";
   import { WORDMARK } from "$shared/lib/wordmark";
@@ -36,6 +33,13 @@
   } from "$shared/sky";
   import { IS_WINDOWS } from "$shared/platform";
   import NewTabAccount from "./NewTabAccount.svelte";
+  import {
+    formatTemp,
+    parseStoredLocation,
+    weatherGlyph,
+    weatherLabel,
+    type TempUnit,
+  } from "../lib/weather";
 
   let {
     search,
@@ -59,9 +63,20 @@
   let width = $state(0);
   let height = $state(0);
   let now = $state(new Date());
-  let due = $state({ today: 0, overdue: 0 });
   let blocked = $state<number | null>(null);
-  let focusedBefore = $state(0);
+  let customizeOpen = $state(false);
+  let weatherPopoverOpen = $state(false);
+  let activeTheme = $state<StartPageThemeView | null>(null);
+  let weatherSnapshot = $state<WeatherSnapshot | null>(null);
+  let weatherLoading = $state(false);
+  let weatherError = $state("");
+  let bgFailedKey = $state("");
+
+  // Retained for caller compatibility after Work mode removal.
+  $effect(() => {
+    void ontasks;
+    void ontime;
+  });
 
   let incognito = $derived(tabs.profile()?.kind === "incognito");
   const account = accountFoot({ private: () => incognito });
@@ -74,27 +89,118 @@
   let named = $derived(width >= 1100);
   let profile = $derived(tabs.profile()?.id ?? null);
   let picture = $derived(newTabImage());
-  let useSky = $derived(picture === null);
+  let bgId = $derived(
+    preferences.value("ui.newtab-background") === "media"
+      ? preferences.value("ui.newtab-bg-id")
+      : "",
+  );
+  let bgIsGif = $derived(preferences.value("ui.newtab-bg-kind") === "gif");
+  let themeId = $derived(preferences.value("ui.newtab-theme") || "midnight-clouds");
+  let dimPct = $derived(Number(preferences.value("ui.newtab-dim-pct")) || 0);
+  let blurPx = $derived(Number(preferences.value("ui.newtab-blur-px")) || 0);
+  let vignettePct = $derived(Number(preferences.value("ui.newtab-vignette-pct")) || 0);
+
+  let addonMedia = $derived(
+    activeTheme?.backgroundKind === "addon_media" &&
+      activeTheme.addonPackId &&
+      activeTheme.addonAssetFile
+      ? {
+          packId: activeTheme.addonPackId,
+          assetFile: activeTheme.addonAssetFile,
+          isGif: activeTheme.addonAssetIsGif,
+        }
+      : null,
+  );
+  let hasStartpageMedia = $derived(
+    (bgId.length > 0 && bgFailedKey !== bgId) ||
+      (addonMedia !== null && bgFailedKey !== addonMedia.packId),
+  );
+  let useGradientTheme = $derived(
+    !picture &&
+      !hasStartpageMedia &&
+      activeTheme !== null &&
+      activeTheme.backgroundKind === "gradient" &&
+      activeTheme.gradientStops.length >= 2,
+  );
+  let useSky = $derived(!picture && !hasStartpageMedia && !useGradientTheme);
+  let showWeatherAtmosphere = $derived(
+    preferences.value("ui.newtab-weather-atmosphere") === "true" ||
+      themeId === "dynamic-weather-sky" ||
+      activeTheme?.weatherAtmosphere === true,
+  );
   let background = $derived.by(() => {
-    const selected = picture;
-    return selected
-      ? import("./CustomBackground.svelte").catch(() => {
-          imageFailed(selected.key);
-          return null;
-        })
-      : null;
+    if (hasStartpageMedia || picture) {
+      return import("./CustomBackground.svelte").catch(() => {
+        if (picture) imageFailed(picture.key);
+        if (bgId) bgFailedKey = bgId;
+        return null;
+      });
+    }
+    return null;
   });
+  let atmosphereModule = $derived.by(() =>
+    showWeatherAtmosphere ? import("./WeatherAtmosphere.svelte").catch(() => null) : null,
+  );
+  let customizeModule = $derived.by(() =>
+    customizeOpen ? import("./StartPageCustomizeDrawer.svelte").catch(() => null) : null,
+  );
+  let weatherPopoverModule = $derived.by(() =>
+    weatherPopoverOpen ? import("./WeatherDetailPopover.svelte").catch(() => null) : null,
+  );
+
   let showWordmark = $derived(preferences.value("ui.newtab-wordmark") !== "false");
   let showTrackers = $derived(preferences.value("ui.newtab-trackers") !== "false");
   let showGreeting = $derived(preferences.value("ui.newtab-greeting") === "true");
   let showClock = $derived(preferences.value("ui.newtab-clock") === "true");
-  let showDue = $derived(
-    !incognito && preferences.enabled("tasks") && preferences.value("ui.newtab-tasks") === "true",
+  let showWeather = $derived(
+    !incognito && preferences.value("ui.newtab-weather-enabled") !== "false",
   );
-  let showFocus = $derived(
-    preferences.enabled("time") && preferences.value("ui.newtab-focus") !== "false",
+  let weatherUnit = $derived(
+    (preferences.value("ui.newtab-weather-unit") === "f" ? "f" : "c") as TempUnit,
   );
-  let today = $derived(dayKey(now));
+  let weatherLocation = $derived(
+    parseStoredLocation(preferences.value("ui.newtab-weather-location")),
+  );
+
+  // Resolve non-default themes lazily once when selected.
+  $effect(() => {
+    const id = themeId;
+    if (id === "midnight-clouds") {
+      activeTheme = null;
+      return;
+    }
+    let live = true;
+    void commands
+      .startpageResolveTheme(id)
+      .then((resolved) => {
+        if (live) activeTheme = resolved;
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  });
+
+  // Fetch local weather strictly on-demand when Start Page is visible (30-min Rust cache).
+  async function refreshWeather(loc: WeatherLocation, force: boolean) {
+    weatherLoading = true;
+    weatherError = "";
+    try {
+      const res = await commands.weatherGetCurrent(loc, force);
+      if (res?.snapshot) weatherSnapshot = res.snapshot;
+      if (res?.error) weatherError = res.error;
+    } catch {
+      weatherError = "Weather unavailable";
+    } finally {
+      weatherLoading = false;
+    }
+  }
+
+  $effect(() => {
+    const loc = weatherLocation;
+    if (!showWeather || !loc || document.visibilityState !== "visible") return;
+    void refreshWeather(loc, false);
+  });
 
   let firstName = $derived((tabs.profile()?.name ?? "").trim().split(/\s+/u)[0] ?? "");
   let greeting = $derived.by(() => {
@@ -119,26 +225,9 @@
     ),
   );
   const number = new Intl.NumberFormat();
-  let running = $derived(focus.session());
-  let focusMinutes = $derived(
-    (focusedBefore + (running === null ? 0 : focus.focusedSeconds(running, now.getTime()))) / 60,
-  );
-  let focusGoalMinutes = $derived(Number(preferences.value("focus.goal")) || 120);
-  let focusShare = $derived(
-    focusGoalMinutes > 0 ? Math.min(1, Math.max(0, focusMinutes / focusGoalMinutes)) : 0,
-  );
 
-  // Private windows show no figures. Each requested figure closes up beside
-  // its neighbours; hidden figures do not read their counters.
-  let figures = $derived(
-    incognito
-      ? []
-      : [
-          ...(showTrackers ? ["trackers"] : []),
-          ...(showFocus ? ["focus"] : []),
-          ...(showDue ? ["due"] : []),
-        ],
-  );
+  // Private windows show no figures. Only active browser stats remain (Work pills removed).
+  let figures = $derived(incognito ? [] : [...(showTrackers ? ["trackers"] : [])]);
 
   // Read when the page opens and with the minute's redraw while it shows, so
   // it keeps up with browsing in other tabs without a timer of its own.
@@ -153,26 +242,6 @@
     void commands.blockerStats(owner).then(
       (result) => {
         if (live) blocked = result.status === "ok" ? result.data.today : null;
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  });
-  // Focus finished earlier today; a running session adds to it live.
-  $effect(() => {
-    const owner = profile;
-    const day = localDay(now);
-    void running?.rounds;
-    if (!owner || incognito || !showFocus) {
-      focusedBefore = 0;
-      return;
-    }
-    let live = true;
-    void commands.timeCall(owner, { kind: "focus_days", from_day: day, days: 1 }).then(
-      (result) => {
-        if (live && result.kind === "focus_days") focusedBefore = result.days[0]?.seconds ?? 0;
       },
       () => {},
     );
@@ -273,37 +342,6 @@
   // stillness: driven by the document, nothing left running once it passes.
   const glint = arriving && !reducedMotion();
 
-  // What is due today, overdue included, kept current while the page shows it:
-  // read once, then again whenever a task in this profile changes.
-  $effect(() => {
-    const owner = profile;
-    const day = today;
-    if (!owner || !showDue) {
-      due = { today: 0, overdue: 0 };
-      return;
-    }
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () =>
-      void taskCounts(owner, day).then(
-        (counts) => {
-          if (live && counts) due = { today: counts.today, overdue: counts.overdue };
-        },
-        () => {},
-      );
-    read();
-    const listening = events.resourceChanged.listen(({ payload }) => {
-      if (payload.profile !== owner || payload.kind !== "task") return;
-      clearTimeout(timer);
-      timer = setTimeout(read, 250);
-    });
-    return () => {
-      live = false;
-      clearTimeout(timer);
-      void listening.then((stop) => stop());
-    };
-  });
-
   onMount(() => {
     void accountSession.retain();
     return () => accountSession.release();
@@ -355,19 +393,34 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
 >
-  {#if ground}<div class="page" aria-hidden="true" style:clip-path={`path(evenodd, "${ground}")`}>
-      {#if picture && width > 0 && height > 0}
-        {#key picture.key}
-          {@const selected = picture}
+  {#if ground}<div
+      class="page"
+      aria-hidden="true"
+      style:clip-path={`path(evenodd, "${ground}")`}
+      style:background={useGradientTheme && activeTheme
+        ? `linear-gradient(${activeTheme.gradientAngleDeg}deg, ${activeTheme.gradientStops.join(", ")})`
+        : undefined}
+    >
+      {#if (hasStartpageMedia || picture) && width > 0 && height > 0}
+        {#key bgId || addonMedia?.packId || picture?.key}
           {#await background then loaded}
             {#if loaded}<loaded.default
-                profile={picture.profile}
-                digest={picture.digest}
+                profile={picture?.profile ?? ""}
+                digest={picture?.digest ?? ""}
+                {bgId}
+                addonPackId={addonMedia?.packId ?? ""}
+                addonAssetFile={addonMedia?.assetFile ?? ""}
+                isGif={addonMedia ? addonMedia.isGif : bgIsGif}
                 {width}
                 {height}
                 dim={preferences.value("ui.newtab-dim") === "true"}
+                {dimPct}
+                {blurPx}
+                {vignettePct}
                 onfailure={() => {
-                  imageFailed(selected.key);
+                  if (picture) imageFailed(picture.key);
+                  if (bgId) bgFailedKey = bgId;
+                  if (addonMedia) bgFailedKey = addonMedia.packId;
                 }}
               />{/if}
           {/await}
@@ -384,6 +437,16 @@
             onready={(printed) => (shown = printed)}
           />
         </div>{/if}
+      {#if showWeatherAtmosphere && atmosphereModule}
+        {#await atmosphereModule then loaded}
+          {#if loaded}
+            <loaded.default
+              atmosphere={weatherSnapshot?.atmosphere ?? "cloudy"}
+              isDay={weatherSnapshot?.isDay ?? scene === "day"}
+            />
+          {/if}
+        {/await}
+      {/if}
     </div>{/if}
 
   <!-- Light caught along the edge where the page meets the window, fading
@@ -458,7 +521,7 @@
   {/if}
 
   {#if page.when !== null}
-    <p class="when" style:top={`${page.when}px`}>
+    <div class="when" style:top={`${page.when}px`}>
       <time class="time" datetime={now.toISOString()}>
         {#if face.period !== null && face.periodLeading}<span class="period">
             {`${face.period} `}
@@ -467,8 +530,44 @@
           >
             {` ${face.period}`}
           </span>{/if}
-      </time><span class="date">{date}</span>
-    </p>
+      </time><span class="date">{date}</span>{#if showWeather}<button
+          type="button"
+          class="weather-pill"
+          onclick={() => (weatherPopoverOpen = !weatherPopoverOpen)}
+        >
+          {#if weatherSnapshot}
+            <span aria-hidden="true">
+              {weatherGlyph(weatherSnapshot.atmosphere, weatherSnapshot.isDay)}
+            </span>
+            <span>{formatTemp(weatherSnapshot.temperatureC, weatherUnit)}</span>
+            <span>{weatherLabel(weatherSnapshot)}</span>
+            <span class="weather-city">{weatherSnapshot.location.name}</span>
+          {:else}
+            <span>{weatherLocation?.name ?? m.ntp_weather_choose_city()}</span>
+          {/if}
+        </button>{/if}
+    </div>
+  {/if}
+
+  {#if weatherPopoverOpen && weatherPopoverModule}
+    <div class="weather-anchor" style:top={`${(page.when ?? page.horizon) + 28}px`}>
+      {#await weatherPopoverModule then loaded}
+        {#if loaded}
+          <loaded.default
+            snapshot={weatherSnapshot}
+            location={weatherLocation}
+            unit={weatherUnit}
+            loading={weatherLoading}
+            error={weatherError}
+            onrefresh={() => {
+              if (weatherLocation) void refreshWeather(weatherLocation, true);
+            }}
+            onselectlocation={(loc) => void refreshWeather(loc, true)}
+            onclose={() => (weatherPopoverOpen = false)}
+          />
+        {/if}
+      {/await}
+    </div>
   {/if}
 
   <!-- In a narrow pane the controls sit above the field. -->
@@ -495,17 +594,34 @@
         shape="circle"
         size={16}
         buttonSize={32}
-        onclick={oncustomize}
+        onclick={() => (customizeOpen = !customizeOpen)}
       />
     </div>
+  {/if}
+
+  {#if customizeOpen && customizeModule}
+    {#await customizeModule then loaded}
+      {#if loaded}
+        <loaded.default
+          onclose={() => (customizeOpen = false)}
+          onthemechange={(theme) => (activeTheme = theme)}
+          onweatherlocation={(loc) => void refreshWeather(loc, true)}
+          onopensettings={oncustomize
+            ? () => {
+                customizeOpen = false;
+                oncustomize?.();
+              }
+            : undefined}
+        />
+      {/if}
+    {/await}
   {/if}
 
   <!-- A private window has no figures; what it promises stands in their place. -->
   {#if incognito}
     <p class="note">{m.ntp_private()}</p>
   {:else if figures.length}
-    <!-- The day in figures, along the foot of the page; they step aside
-         while a search is open. -->
+    <!-- Active browser figures along the foot of the page (Work mode pills removed). -->
     <div class="figures">
       {#each figures as figure (figure)}
         {#if figure === "trackers"}
@@ -514,34 +630,6 @@
               {m.ntp_trackers_blocked()}
             </span><span class="value">{number.format(blocked ?? 0)}</span>
           </div>
-        {:else if figure === "focus"}
-          <button type="button" class="figure" onclick={ontime}>
-            <Icon icon={Clock01Icon} size={14} /><span class="name">{m.ntp_focused()}</span><span
-              class="value"
-            >
-              {focusSpan(focusMinutes)}
-            </span><span
-              class="meter"
-              role="meter"
-              aria-label={m.ntp_focus_goal({ goal: focusSpan(focusGoalMinutes) })}
-              aria-valuemin={0}
-              aria-valuemax={focusGoalMinutes}
-              aria-valuenow={Math.min(focusMinutes, focusGoalMinutes)}
-            >
-              <span class="fill" style:transform={`scaleX(${focusShare})`}></span>
-            </span>
-          </button>
-        {:else}
-          <button type="button" class="figure" onclick={ontasks}>
-            <Icon icon={CheckListIcon} size={14} /><span class="name">
-              {m.ntp_due_today()}
-            </span><span class="value">{due.today}</span><span
-              class="foot"
-              class:late={due.overdue > 0}
-            >
-              {due.overdue > 0 ? m.ntp_overdue({ count: due.overdue }) : m.ntp_nothing_overdue()}
-            </span>
-          </button>
         {/if}
       {/each}
     </div>
@@ -760,6 +848,44 @@
     opacity: 0.6;
   }
 
+  .weather-pill {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-inline-start: 4px;
+    padding: 2px 10px;
+    border: 0;
+    border-radius: var(--radius-capsule);
+    background: var(--disc-fill);
+    box-shadow: inset 0 0 0 0.5px var(--disc-rim);
+    color: inherit;
+    font: inherit;
+    font-size: var(--text-body);
+    font-weight: 500;
+    cursor: default;
+    transition: background-color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .weather-pill:hover {
+    background: var(--color-fill-hover);
+  }
+
+  .weather-pill:focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  .weather-city {
+    opacity: 0.78;
+  }
+
+  .weather-anchor {
+    position: absolute;
+    z-index: 20;
+    inset-inline: 0;
+  }
+
   /* A disc of light on the sky: the sky behind it is still, so it needs no
      blur of its own. */
   .control {
@@ -855,60 +981,10 @@
     color: var(--color-faint);
   }
 
-  button.figure {
-    cursor: default;
-    outline: none;
-    transition:
-      background-color var(--motion-instant) var(--ease-smooth),
-      scale var(--motion-slow) var(--ease-smooth);
-  }
-
-  button.figure:hover {
-    background: color-mix(in srgb, var(--color-text) 9%, transparent);
-  }
-
-  button.figure:active {
-    scale: 0.97;
-    transition-duration: var(--motion-fast);
-  }
-
-  button.figure:focus-visible {
-    outline: 2px solid var(--color-ring);
-    outline-offset: 2px;
-  }
-
   .value {
     color: var(--color-text);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-  }
-
-  .foot {
-    color: var(--color-faint);
-  }
-
-  .foot.late {
-    color: var(--color-danger);
-  }
-
-  /* The day's progress toward the aim. */
-  .meter {
-    position: relative;
-    flex: none;
-    inline-size: 28px;
-    block-size: 3px;
-    margin-inline-start: 2px;
-    overflow: hidden;
-    border-radius: var(--radius-capsule);
-    background: var(--color-fill-strong);
-  }
-
-  .fill {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: var(--color-text);
-    transform-origin: left center;
   }
 
   .custom .control {
@@ -920,28 +996,15 @@
     color: var(--color-label-secondary);
   }
 
-  .custom .figure .foot:not(.late) {
-    color: var(--color-label-secondary);
-  }
-
   /* A wash, not a live blur: it keeps arbitrary wallpaper legible at no GPU cost. */
   :global(:root:not([data-material="none"])[data-material]) .newtab.custom {
     --figure-surface: color-mix(in srgb, var(--color-surface) 92%, transparent);
   }
 
-  .custom button.figure:hover {
-    background: color-mix(
-      in srgb,
-      var(--color-text) 9%,
-      var(--figure-surface, var(--color-surface))
-    );
-  }
-
   /* A narrow pane keeps each figure to its icon and value on one row; the
      rest is still read out. */
   @container newtab (inline-size < 720px) {
-    .figure .name,
-    .figure .foot {
+    .figure .name {
       position: absolute;
       inline-size: 1px;
       block-size: 1px;
@@ -1033,8 +1096,7 @@
       display: none;
     }
 
-    .custom .figure,
-    .custom button.figure:hover {
+    .custom .figure {
       background: Canvas;
       color: CanvasText;
     }
