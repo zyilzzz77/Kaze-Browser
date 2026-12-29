@@ -5,12 +5,15 @@ use std::pin::Pin;
 
 use serde_json::Value;
 
+use crate::resources::LiveResource;
 use crate::Grant;
 
 mod args;
 mod schema;
 
 pub(crate) use args::parse;
+#[cfg(test)]
+pub(crate) use schema::all_names;
 pub(crate) use schema::{find, listing, Allowed, Tool, EVALUATE, NETWORK, READ_PAGES};
 
 /// An element, by the ref a snapshot gave it or by CSS selector.
@@ -523,6 +526,7 @@ pub struct Answer {
 }
 
 pub type ToolFuture = Pin<Box<dyn Future<Output = Result<Answer, ToolFailure>> + Send>>;
+pub type ResourceFuture = Pin<Box<dyn Future<Output = Result<String, ToolFailure>> + Send>>;
 
 /// The browser behind the tools.
 pub trait BrowserTools: Send + Sync + 'static {
@@ -536,6 +540,14 @@ pub trait BrowserTools: Send + Sync + 'static {
     }
     /// Runs one call. Dropping the future cancels it.
     fn call(&self, caller: Caller, call: ToolCall) -> ToolFuture;
+    /// Reads one of the live `zephium://` MCP resources (non-private tabs or
+    /// recent completed downloads).
+    fn read_resource(&self, caller: Caller, resource: LiveResource) -> ResourceFuture {
+        let _ = (caller, resource);
+        Box::pin(std::future::ready(Err(ToolFailure(
+            "This resource is not available.".into(),
+        ))))
+    }
     /// The connected agents, the recent actions or the pairing changed.
     fn activity(&self);
     /// Keeps the grant of an app that signed in by address. `true` only when

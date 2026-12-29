@@ -106,7 +106,7 @@ async fn unknown_methods_and_broken_messages_get_their_codes() {
     let session = running.session().await;
     for (body, status, code) in [
         (
-            json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "logging/setLevel"}),
             200,
             -32601,
         ),
@@ -142,6 +142,90 @@ async fn a_client_that_probes_for_a_newer_protocol_can_fall_back() {
     assert_eq!(response.status, 400);
     assert_eq!(response.json()["id"], 3);
     assert_eq!(response.json()["error"]["code"], -32601);
+}
+
+#[tokio::test]
+async fn prompts_and_resources_are_served_over_http() {
+    let running = start().await;
+    let session = running.session().await;
+
+    let prompts = running
+        .post(
+            Some(&session),
+            &json!({"jsonrpc": "2.0", "id": 10, "method": "prompts/list", "params": {}}),
+        )
+        .await;
+    assert_eq!(prompts.status, 200);
+    assert_eq!(
+        prompts.json()["result"]["prompts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        zephium_browser_mcp::PROMPT_COUNT
+    );
+
+    let prompt = running
+        .post(
+            Some(&session),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "prompts/get",
+                "params": {"name": "fast-web-research", "arguments": {"topic": "tauri"}}
+            }),
+        )
+        .await;
+    assert_eq!(prompt.status, 200);
+    assert!(prompt.json()["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("web_fetch"));
+
+    let resources = running
+        .post(
+            Some(&session),
+            &json!({"jsonrpc": "2.0", "id": 12, "method": "resources/list", "params": {}}),
+        )
+        .await;
+    assert_eq!(resources.status, 200);
+    assert_eq!(
+        resources.json()["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    let guide = running
+        .post(
+            Some(&session),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "resources/read",
+                "params": {"uri": zephium_browser_mcp::URI_SKILLS_GUIDE}
+            }),
+        )
+        .await;
+    assert_eq!(guide.status, 200);
+    assert!(guide.json()["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("zephium-browser"));
+
+    let missing = running
+        .post(
+            Some(&session),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 14,
+                "method": "resources/read",
+                "params": {"uri": "zephium://does-not-exist"}
+            }),
+        )
+        .await;
+    assert_eq!(missing.status, 200);
+    assert_eq!(missing.json()["error"]["code"], -32002);
 }
 
 #[tokio::test]

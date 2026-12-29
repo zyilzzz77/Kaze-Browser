@@ -14,9 +14,9 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 use zephium_app::{AgentTab, AgentTabAct, AgentTabRefusal, AgentTabReply, AgentTabState};
 use zephium_browser_mcp::{
-    Answer, BrowserTools, Caller, Grant, HistoryAction, MediaAction, MouseButton, OptionChoice,
-    PageTarget, PauseReason, ReadFrom, ScrollDirection, ToolCall, ToolFailure, ToolFuture,
-    ToolOutput, WaitFor,
+    sanitize_resource_url, Answer, BrowserTools, Caller, Grant, HistoryAction, LiveResource,
+    MediaAction, MouseButton, OptionChoice, PageTarget, PauseReason, ReadFrom, ResourceFuture,
+    ScrollDirection, ToolCall, ToolFailure, ToolFuture, ToolOutput, WaitFor,
 };
 use zephium_core::ids::ItemId;
 use zephium_engine::{
@@ -86,6 +86,11 @@ impl BrowserTools for Tools {
     fn call(&self, caller: Caller, call: ToolCall) -> ToolFuture {
         let tools = self.clone();
         Box::pin(async move { tools.run(caller, call).await })
+    }
+
+    fn read_resource(&self, caller: Caller, resource: LiveResource) -> ResourceFuture {
+        let tools = self.clone();
+        Box::pin(async move { tools.read_live_resource(caller, resource).await })
     }
 
     fn activity(&self) {
@@ -587,6 +592,89 @@ impl Tools {
             }),
             None,
         ))
+    }
+
+    /// Reads one of the live read-only `zephium://` MCP resources.
+    pub(super) async fn read_live_resource(
+        &self,
+        caller: Caller,
+        resource: LiveResource,
+    ) -> Result<String> {
+        self.wait_for_the_session().await;
+        match resource {
+            LiveResource::TabsOpen => {
+                let tabs = match self.shell(AgentTabAct::List).await {
+                    Ok(AgentTabReply::Tabs(tabs)) => tabs,
+                    // Private/unavailable Space exposes zero tabs rather than leaking.
+                    Ok(_) | Err(AgentTabRefusal::PrivateShown | AgentTabRefusal::NoSpace) => {
+                        return Ok(json!({ "tabs": [] }).to_string());
+                    }
+                    Err(refusal) => return Err(refused(refusal)),
+                };
+                let yours = self.opened.by(&caller.session);
+                let items: Vec<Value> = tabs
+                    .tabs
+                    .iter()
+                    .filter_map(|tab| {
+                        let url = tab.url.as_deref().and_then(sanitize_resource_url)?;
+                        Some(json!({
+                            "tab_id": tab.id.to_string(),
+                            "title": plain(&tab.title, 200),
+                            "url": url,
+                            "active": tab.active,
+                            "loading": tab.loading,
+                            "yours": yours.contains(&tab.id),
+                            "space": plain(&tabs.space_name, 100),
+                        }))
+                    })
+                    .collect();
+                Ok(json!({ "tabs": items }).to_string())
+            }
+            LiveResource::TabActive => {
+                let tabs = match self.shell(AgentTabAct::List).await {
+                    Ok(AgentTabReply::Tabs(tabs)) => tabs,
+                    // Active Space is Private/Incognito: return null with zero leak.
+                    Ok(_) | Err(AgentTabRefusal::PrivateShown | AgentTabRefusal::NoSpace) => {
+                        return Ok(json!({ "active": Value::Null }).to_string());
+                    }
+                    Err(refusal) => return Err(refused(refusal)),
+                };
+                let active = tabs.tabs.iter().find(|tab| tab.active).and_then(|tab| {
+                    let url = tab.url.as_deref().and_then(sanitize_resource_url)?;
+                    let domain = site(Some(&url)).unwrap_or_default();
+                    Some(json!({
+                        "tab_id": tab.id.to_string(),
+                        "title": plain(&tab.title, 200),
+                        "url": url,
+                        "domain": domain,
+                        "loading": tab.loading,
+                    }))
+                });
+                Ok(json!({ "active": active }).to_string())
+            }
+            LiveResource::DownloadsRecent => {
+                let tabs = match self.shell(AgentTabAct::List).await {
+                    Ok(AgentTabReply::Tabs(tabs)) => tabs,
+                    Ok(_) | Err(AgentTabRefusal::PrivateShown | AgentTabRefusal::NoSpace) => {
+                        return Ok(json!({ "downloads": [] }).to_string());
+                    }
+                    Err(refusal) => return Err(refused(refusal)),
+                };
+                let downloads = self.browser.recent_downloads(tabs.space, 20).await;
+                let items: Vec<Value> = downloads
+                    .into_iter()
+                    .map(|item| {
+                        json!({
+                            "filename": plain(&item.filename, 200),
+                            "size_bytes": item.size_bytes,
+                            "mime": item.mime,
+                            "completed_at": item.completed_at,
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "downloads": items }).to_string())
+            }
+        }
     }
 
     /// The tab a call is for. One the agent may not reach is refused by the

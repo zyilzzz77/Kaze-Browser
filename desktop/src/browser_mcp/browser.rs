@@ -8,9 +8,10 @@ use std::sync::{Arc, Weak};
 
 use tauri::{AppHandle, Manager as _};
 use zephium_app::{AgentSpace, AgentTabAct, AgentTabAnswer, AgentTabRefusal, Handle};
-use zephium_core::ids::{ItemId, ProfileId};
+use zephium_core::ids::{ItemId, ProfileId, SpaceId};
 use zephium_engine::{PageAgentFailure, PageAgentOp, PageAgentReply, WebviewEngine};
 
+use crate::prism_downloads::RecentCompletedDownload;
 use crate::{shutdown_started, MAIN_LABEL};
 
 pub(super) type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -23,6 +24,12 @@ pub(super) trait Browser: Send + Sync + 'static {
     fn page(&self, tab: ItemId, storage: ProfileId, op: PageAgentOp) -> Pending<PageAnswer>;
     /// Where the downloads of that Space go, unless that cannot be told.
     fn download_folder(&self, storage: ProfileId) -> Pending<Option<PathBuf>>;
+    /// Recent completed downloads of a non-private Space (safe metadata only).
+    fn recent_downloads(
+        &self,
+        space: SpaceId,
+        limit: usize,
+    ) -> Pending<Vec<RecentCompletedDownload>>;
     fn closing(&self) -> bool;
     /// The person is asked for something and may be looking elsewhere.
     fn call_attention(&self);
@@ -69,6 +76,21 @@ impl Browser for LiveBrowser {
 
     fn download_folder(&self, storage: ProfileId) -> Pending<Option<PathBuf>> {
         Box::pin(crate::prism_downloads::destination_of(storage))
+    }
+
+    fn recent_downloads(
+        &self,
+        space: SpaceId,
+        limit: usize,
+    ) -> Pending<Vec<RecentCompletedDownload>> {
+        if self.closing() {
+            return Box::pin(std::future::ready(Vec::new()));
+        }
+        Box::pin(crate::prism_downloads::recent_completed_for_space(
+            self.shell.clone(),
+            space,
+            limit,
+        ))
     }
 
     fn closing(&self) -> bool {

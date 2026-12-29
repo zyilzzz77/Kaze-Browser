@@ -20,6 +20,7 @@ use super::handoff::Asks;
 use super::service::{Supervisor, Task};
 use super::tools::{Tools, Turns};
 use super::{Choices, Settings};
+use crate::prism_downloads::RecentCompletedDownload;
 
 type Page = Box<dyn FnMut(&PageAgentOp) -> PageAnswer + Send>;
 type Refuse = Box<dyn Fn(&AgentTabAct) -> Option<AgentTabRefusal> + Send>;
@@ -39,6 +40,7 @@ pub(super) struct World {
     pub(super) attention: u32,
     pub(super) closing: bool,
     pub(super) folder: Option<PathBuf>,
+    pub(super) downloads: Vec<RecentCompletedDownload>,
 }
 
 #[derive(Clone)]
@@ -90,6 +92,7 @@ impl Fake {
             attention: 0,
             closing: false,
             folder: Some("downloads".into()),
+            downloads: Vec::new(),
         })))
     }
 
@@ -270,6 +273,15 @@ impl Browser for Fake {
 
     fn download_folder(&self, _: ProfileId) -> Pending<Option<PathBuf>> {
         Box::pin(std::future::ready(self.world().folder.clone()))
+    }
+
+    fn recent_downloads(
+        &self,
+        _space: SpaceId,
+        limit: usize,
+    ) -> Pending<Vec<RecentCompletedDownload>> {
+        let items = self.world().downloads.iter().take(limit).cloned().collect();
+        Box::pin(std::future::ready(items))
     }
 
     fn closing(&self) -> bool {

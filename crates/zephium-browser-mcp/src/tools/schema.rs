@@ -916,6 +916,11 @@ pub(crate) fn find(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|tool| tool.name == name)
 }
 
+#[cfg(test)]
+pub(crate) fn all_names() -> Vec<&'static str> {
+    TOOLS.iter().map(|tool| tool.name).collect()
+}
+
 /// The tools an agent is told about.
 pub(crate) fn listing(allowed: Allowed) -> Vec<Value> {
     TOOLS

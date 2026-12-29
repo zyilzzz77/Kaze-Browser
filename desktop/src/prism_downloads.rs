@@ -417,6 +417,96 @@ pub(crate) async fn destination_of(profile: ProfileId) -> Option<PathBuf> {
         .flatten()
 }
 
+/// Safe read-only metadata for MCP `zephium://downloads/recent` (never exposes
+/// local directory paths or download source URLs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RecentCompletedDownload {
+    pub filename: String,
+    pub size_bytes: u64,
+    pub mime: String,
+    pub completed_at: u64,
+}
+
+fn mime_for_filename(name: &str) -> &'static str {
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("zip") => "application/zip",
+        Some("gz" | "tgz") => "application/gzip",
+        Some("json") => "application/json",
+        Some("csv") => "text/csv",
+        Some("txt" | "log") => "text/plain",
+        Some("md") => "text/markdown",
+        Some("html" | "htm") => "text/html",
+        Some("exe" | "msi") => "application/vnd.microsoft.portable-executable",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Returns up to `limit` recent completed downloads for a non-private Space.
+pub(crate) async fn recent_completed_for_space(
+    shell: Handle,
+    space: SpaceId,
+    limit: usize,
+) -> Vec<RecentCompletedDownload> {
+    let Some(manager) = manager() else {
+        return Vec::new();
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(info) = shell
+            .resolve_space_storage(Some(space))
+            .recv_timeout(RESOLVE_SPACE_TIMEOUT)
+            .ok()
+            .flatten()
+            .filter(|info| !info.is_private)
+        else {
+            return Vec::new();
+        };
+        let mut jobs: Vec<_> = manager
+            .list(info.storage_profile)
+            .into_iter()
+            .filter(|job| job.status == zephium_prism::PrismStatus::Completed)
+            .collect();
+        jobs.sort_by(|a, b| {
+            b.created_at
+                .partial_cmp(&a.created_at)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        jobs.into_iter()
+            .take(limit)
+            .map(|job| {
+                let size = job
+                    .total_bytes
+                    .unwrap_or(job.bytes_done)
+                    .max(0.0)
+                    .min(u64::MAX as f64) as u64;
+                let completed_at = job.created_at.max(0.0).min(u64::MAX as f64) as u64;
+                let mime = mime_for_filename(&job.file_name).to_owned();
+                RecentCompletedDownload {
+                    filename: job.file_name,
+                    size_bytes: size,
+                    mime,
+                    completed_at,
+                }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Builds the manager, registers the browser handoff and the media pill.
 pub(crate) fn init(app: AppHandle, data_dir: &std::path::Path) {
     let Some(store) = APP_STORE.get().cloned() else {

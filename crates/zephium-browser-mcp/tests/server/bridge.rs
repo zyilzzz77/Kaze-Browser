@@ -124,7 +124,7 @@ async fn it_passes_messages_on_and_ends_the_session() {
     assert_eq!(broken["error"]["code"], -32700);
     assert_eq!(broken["id"], Value::Null);
     let odd = agent
-        .ask(&json!({"jsonrpc": "2.0", "id": 2, "method": "resources/list"}))
+        .ask(&json!({"jsonrpc": "2.0", "id": 2, "method": "logging/setLevel"}))
         .await;
     assert_eq!(odd["error"]["code"], -32601);
 

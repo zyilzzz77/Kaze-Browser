@@ -1495,3 +1495,95 @@ async fn pause_for_human_handles_resume_cancel_timeout_and_tab_closed() {
     assert_eq!(json(&ans)["status"], "tab_closed");
     assert!(asks.views().is_empty());
 }
+
+#[tokio::test]
+async fn live_mcp_resources_sanitize_urls_exclude_private_and_omit_download_paths() {
+    use zephium_browser_mcp::{BrowserTools as _, LiveResource};
+
+    let fake = Fake::new();
+    let storage = fake.world().storage;
+    fake.world().tabs = vec![
+        crate::browser_mcp::fake::tab(
+            Some("https://example.com/inbox?q=rust&token=secret123#frag"),
+            true,
+            true,
+            storage,
+        ),
+        crate::browser_mcp::fake::tab(Some("zephium://settings"), false, true, storage),
+    ];
+    fake.world().downloads = vec![crate::prism_downloads::RecentCompletedDownload {
+        filename: "report.pdf".into(),
+        size_bytes: 12_345,
+        mime: "application/pdf".into(),
+        completed_at: 1_700_000_000,
+    }];
+
+    let tools = fake.tools();
+    // 1. zephium://tabs/open excludes internal zephium:// and strips secret query/fragment
+    let raw_open = tools
+        .read_resource(caller(), LiveResource::TabsOpen)
+        .await
+        .unwrap();
+    let parsed_open: Value = serde_json::from_str(&raw_open).unwrap();
+    let tabs = parsed_open["tabs"].as_array().unwrap();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0]["url"], "https://example.com/inbox?q=rust");
+    assert!(!raw_open.contains("secret123"));
+    assert!(!raw_open.contains("zephium://settings"));
+
+    // 2. zephium://tab/active returns sanitized active tab
+    let raw_active = tools
+        .read_resource(caller(), LiveResource::TabActive)
+        .await
+        .unwrap();
+    let parsed_active: Value = serde_json::from_str(&raw_active).unwrap();
+    assert_eq!(
+        parsed_active["active"]["url"],
+        "https://example.com/inbox?q=rust"
+    );
+    assert_eq!(parsed_active["active"]["domain"], "example.com");
+
+    // 3. zephium://tab/active on internal zephium:// page returns active: null
+    fake.world().tabs = vec![crate::browser_mcp::fake::tab(
+        Some("zephium://settings"),
+        true,
+        true,
+        storage,
+    )];
+    let raw_internal = tools
+        .read_resource(caller(), LiveResource::TabActive)
+        .await
+        .unwrap();
+    let parsed_internal: Value = serde_json::from_str(&raw_internal).unwrap();
+    assert!(parsed_internal["active"].is_null());
+
+    // 4. Private Space returns empty tabs / active: null / empty downloads
+    fake.world().refuse = Box::new(|_| Some(AgentTabRefusal::PrivateShown));
+    let raw_priv = tools
+        .read_resource(caller(), LiveResource::TabActive)
+        .await
+        .unwrap();
+    let parsed_priv: Value = serde_json::from_str(&raw_priv).unwrap();
+    assert!(parsed_priv["active"].is_null());
+    let raw_priv_dl = tools
+        .read_resource(caller(), LiveResource::DownloadsRecent)
+        .await
+        .unwrap();
+    let parsed_priv_dl: Value = serde_json::from_str(&raw_priv_dl).unwrap();
+    assert!(parsed_priv_dl["downloads"].as_array().unwrap().is_empty());
+
+    // 5. zephium://downloads/recent returns only safe fields
+    fake.world().refuse = Box::new(|_| None);
+    let raw_dl = tools
+        .read_resource(caller(), LiveResource::DownloadsRecent)
+        .await
+        .unwrap();
+    let parsed_dl: Value = serde_json::from_str(&raw_dl).unwrap();
+    let dls = parsed_dl["downloads"].as_array().unwrap();
+    assert_eq!(dls.len(), 1);
+    assert_eq!(dls[0]["filename"], "report.pdf");
+    assert_eq!(dls[0]["size_bytes"], 12_345);
+    assert_eq!(dls[0]["mime"], "application/pdf");
+    assert!(dls[0].get("dir").is_none());
+    assert!(dls[0].get("url").is_none());
+}

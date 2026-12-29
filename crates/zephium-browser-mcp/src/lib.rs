@@ -30,7 +30,9 @@ mod hello;
 mod http;
 mod listener;
 mod peer;
+mod prompts;
 mod protocol;
+mod resources;
 mod server;
 mod session;
 mod signin;
@@ -40,14 +42,19 @@ mod tools;
 
 pub use audit::{ActionOutcome, ActionView};
 pub use grants::{Grant, MANUAL};
+pub use prompts::{PROMPT_COUNT, SKILL_MARKDOWN};
+pub use resources::{
+    sanitize_resource_url, LiveResource, URI_DOWNLOADS_RECENT, URI_SKILLS_GUIDE, URI_TABS_OPEN,
+    URI_TAB_ACTIVE,
+};
 pub use server::{Server, StartError};
 pub use session::ClientView;
 pub use signin::{Pairing, PairingEnd, PairingStep};
 pub use token::{Token, TokenHash};
 pub use tools::{
     Answer, BrowserTools, Caller, FetchMode, HistoryAction, HttpMethod, MapsAction, MediaAction,
-    MouseButton, NetworkAction, OptionChoice, PageTarget, PauseReason, ReadFrom, ScrollDirection,
-    Since, ToolCall, ToolFailure, ToolFuture, ToolOutput, TravelMode, WaitFor,
+    MouseButton, NetworkAction, OptionChoice, PageTarget, PauseReason, ReadFrom, ResourceFuture,
+    ScrollDirection, Since, ToolCall, ToolFailure, ToolFuture, ToolOutput, TravelMode, WaitFor,
 };
 
 /// The port the server uses unless the person picked another one.
