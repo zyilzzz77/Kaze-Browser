@@ -3959,7 +3959,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prism-engine"
-version = "1.4.2"
+version = "1.4.5"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3997,7 +3997,7 @@ dependencies = [
 
 [[package]]
 name = "prism-video"
-version = "1.4.2"
+version = "1.4.5"
 dependencies = [
  "bytes",
  "futures-util",

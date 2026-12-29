@@ -1,12 +1,12 @@
 schema = 1
 fork = "Zephium Prism download engine"
-reviewed_on = "2026-12-22"
+reviewed_on = "2026-12-29"
 production_status = "pre-production; native WebView2 handoff and media-tool qualification remain required"
 
 [upstream]
 repository = "https://github.com/FortoGraphy/prism-download-manager"
-version = "1.4.2"
-commit = "5722e9b81cfe6e6a95b52c90c0933b3165a6544e"
+version = "1.4.5"
+commit = "d455e6612a45eaf945989523c73853b86b912231"
 license = "MIT"
 
 [reproducibility]
