@@ -386,6 +386,83 @@ export const commands = {
 	newtabSearch: (query: string, context: SearchContext) => __TAURI_INVOKE<boolean>("newtab_search", { query, context }),
 	newtabRun: (action: SearchAction, context: SearchContext) => __TAURI_INVOKE<OperationAdmission>("newtab_run", { action, context }),
 	newtabCancel: (context: SearchContext) => __TAURI_INVOKE<boolean>("newtab_cancel", { context }),
+	/**
+	 *  Fetch current weather for `location` using the 30-minute atomic cache.
+	 *  When `force_refresh` is false and a fresh entry exists, zero network or disk writes occur.
+	 */
+	weatherGetCurrent: (location: WeatherLocation, forceRefresh: boolean) => __TAURI_INVOKE<{
+	snapshot: WeatherSnapshot | null,
+	error: string | null,
+} | null>("weather_get_current", { location, forceRefresh }),
+	/**  Search cities via Open-Meteo Geocoding API (manual privacy-first location selection). */
+	weatherSearchCities: (query: string, language: string) => __TAURI_INVOKE<WeatherLocation[] | null>("weather_search_cities", { query, language }),
+	/**  Opt-in approximate city-level auto-detection (never called unless user opts in). */
+	weatherDetectCityOptIn: () => __TAURI_INVOKE<{
+	name: string,
+	admin1: string | null,
+	country: string | null,
+	countryCode: string | null,
+	latitude: number | null,
+	longitude: number | null,
+	timezone: string | null,
+} | null>("weather_detect_city_opt_in"),
+	/**  Return the 5 built-in Start Page themes plus any installed user Theme Add-ons. */
+	startpageListThemes: () => __TAURI_INVOKE<StartPageThemeView[] | null>("startpage_list_themes"),
+	/**
+	 *  Resolve any Start Page theme ID (`midnight-clouds`, `catalog:<id>`, `addon:<pack_id>`).
+	 *  Falls back gracefully to `midnight-clouds` if a synced addon is not installed on this device.
+	 */
+	startpageResolveTheme: (themeId: string) => __TAURI_INVOKE<{
+	/**  Stable ID: built-in (`midnight-clouds`), catalog (`catalog:<id>`), or addon (`addon:<pack_id>`). */
+	id: string,
+	name: string,
+	source: string,
+	author: string | null,
+	description: string | null,
+	/**  `"auto"`, `"day"`, or `"night"`. */
+	scene: string,
+	/**  `"sky"`, `"weather_sky"`, `"gradient"`, or `"addon_media"`. */
+	backgroundKind: string,
+	/**  Hex color stops for `"gradient"` themes (2..=3 validated `#rrggbb` values). */
+	gradientStops: string[],
+	gradientAngleDeg: number,
+	/**  Accent color (`#rrggbb`) for preview swatch / subtle tint. */
+	accentHex: string,
+	fgHex: string,
+	/**  Optional relative addon asset file served via `zephium-media://localhost/startpage/addon/<pack_id>/<asset>`. */
+	addonPackId: string | null,
+	addonAssetFile: string | null,
+	addonAssetIsGif: boolean,
+	scrim: StartPageScrim,
+	weatherAtmosphere: boolean,
+	removable: boolean,
+} | null>("startpage_resolve_theme", { themeId }),
+	/**  Lazy search, filter, and paginate across the 844 MIT color themes. */
+	startpageCatalogQuery: (filter: CatalogThemeQuery) => __TAURI_INVOKE<{
+	items: CatalogThemeItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+} | null>("startpage_catalog_query", { filter }),
+	/**  Open native file picker to import a local static image (`PNG`/`JPG`/`WebP`/`AVIF`) or animated `GIF`. */
+	startpagePickBackground: () => __TAURI_INVOKE<{
+	ok: boolean,
+	cancelled: boolean,
+	bgId: string | null,
+	isGif: boolean,
+	error: string | null,
+} | null>("startpage_pick_background"),
+	/**  Delete all orphaned/active custom Start Page background files from `%APPDATA%\app.zephium\startpage\backgrounds\`. */
+	startpageClearBackground: () => __TAURI_INVOKE<boolean>("startpage_clear_background"),
+	/**  Open native file picker to import a `.ztheme.json`, Chrome/Edge/Brave `.crx`/`.zip`, or Firefox `.xpi` theme pack. */
+	startpageImportAddon: () => __TAURI_INVOKE<{
+	ok: boolean,
+	cancelled: boolean,
+	theme: StartPageThemeView | null,
+	error: string | null,
+} | null>("startpage_import_addon"),
+	/**  Remove an installed Theme Add-on pack and all of its local files. */
+	startpageRemoveAddon: (packId: string) => __TAURI_INVOKE<boolean>("startpage_remove_addon", { packId }),
 	launcherSearch: (query: string, requestId: string) => __TAURI_INVOKE<boolean>("launcher_search", { query, requestId }),
 	launcherRun: (action: SearchAction, context: SearchContext, background: boolean) => __TAURI_INVOKE<OperationAdmission>("launcher_run", { action, context, background }),
 	sidebarSetWidth: (width: number | null, animate: boolean, revision: number | null) => __TAURI_INVOKE<void>("sidebar_set_width", { width, animate, revision }),
@@ -2005,6 +2082,36 @@ export type CardKindView = "virtual" | "credit" | "debit";
 export type CardSecretsView = {
 	number: string,
 	code: string | null,
+};
+
+export type CatalogThemeItem = {
+	id: string,
+	name: string,
+	/**  `"catppuccin"`, `"tinted"`, or `"iterm2"`. */
+	source: string,
+	/**  `"dark"` or `"light"` (computed via WCAG 2.1 luminance). */
+	scene: string,
+	bgHex: string,
+	fgHex: string,
+	accentHex: string,
+	gradientStops: string[],
+};
+
+export type CatalogThemePage = {
+	items: CatalogThemeItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+};
+
+export type CatalogThemeQuery = {
+	query: string,
+	source: string,
+	scene: string,
+	favoritesOnly: boolean,
+	favoriteIds: string[],
+	page: number,
+	pageSize: number,
 };
 
 /**
@@ -4467,6 +4574,53 @@ export type StagedInstallerView = {
 	bytes: number | null,
 };
 
+export type StartPageAddonImportResult = {
+	ok: boolean,
+	cancelled: boolean,
+	theme: StartPageThemeView | null,
+	error: string | null,
+};
+
+export type StartPageBackgroundResult = {
+	ok: boolean,
+	cancelled: boolean,
+	bgId: string | null,
+	isGif: boolean,
+	error: string | null,
+};
+
+export type StartPageScrim = {
+	dimPct: number,
+	blurPx: number,
+	vignettePct: number,
+};
+
+export type StartPageThemeView = {
+	/**  Stable ID: built-in (`midnight-clouds`), catalog (`catalog:<id>`), or addon (`addon:<pack_id>`). */
+	id: string,
+	name: string,
+	source: string,
+	author: string | null,
+	description: string | null,
+	/**  `"auto"`, `"day"`, or `"night"`. */
+	scene: string,
+	/**  `"sky"`, `"weather_sky"`, `"gradient"`, or `"addon_media"`. */
+	backgroundKind: string,
+	/**  Hex color stops for `"gradient"` themes (2..=3 validated `#rrggbb` values). */
+	gradientStops: string[],
+	gradientAngleDeg: number,
+	/**  Accent color (`#rrggbb`) for preview swatch / subtle tint. */
+	accentHex: string,
+	fgHex: string,
+	/**  Optional relative addon asset file served via `zephium-media://localhost/startpage/addon/<pack_id>/<asset>`. */
+	addonPackId: string | null,
+	addonAssetFile: string | null,
+	addonAssetIsGif: boolean,
+	scrim: StartPageScrim,
+	weatherAtmosphere: boolean,
+	removable: boolean,
+};
+
 export type SwipePhase =
 /**  Fingers landed: a new gesture, even in the middle of the last one's momentum. */
 "began" | "changed" |
@@ -4937,6 +5091,43 @@ export type UpstreamStatus = {
 
 /**  A quality preset for one-click and picker media downloads. */
 export type VideoPreset = "best_mp4_2160p" | "best_mp4_1080p" | "mp4_720p" | "mp4_480p" | "mp3_320k" | "mp3_192k" | "m4a";
+
+/**  Visual atmosphere category used by Zephium's Dynamic Weather Sky. */
+export type WeatherAtmosphere = "clear" | "partly_cloudy" | "cloudy" | "fog" | "drizzle" | "rain" | "snow" | "thunderstorm";
+
+/**  Location resolved either by manual city search or opt-in city-level auto-detect. */
+export type WeatherLocation = {
+	name: string,
+	admin1: string | null,
+	country: string | null,
+	countryCode: string | null,
+	latitude: number | null,
+	longitude: number | null,
+	timezone: string | null,
+};
+
+export type WeatherResultView = {
+	snapshot: WeatherSnapshot | null,
+	error: string | null,
+};
+
+/**  Current weather snapshot projected to the Start Page UI. */
+export type WeatherSnapshot = {
+	location: WeatherLocation,
+	temperatureC: number | null,
+	apparentTemperatureC: number | null,
+	weatherCode: number,
+	atmosphere: WeatherAtmosphere,
+	labelEn: string,
+	labelId: string,
+	cloudCoverPct: number,
+	humidityPct: number,
+	windSpeedKmh: number | null,
+	isDay: boolean,
+	fetchedAtUnix: number | null,
+	stale: boolean,
+	attribution: string,
+};
 
 /**  An extension's run-time request for access, awaiting the user's answer. */
 export type WebExtensionAccessRequestView = {

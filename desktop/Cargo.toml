@@ -52,6 +52,8 @@ zephium-import.workspace = true
 zephium-browser-mcp.workspace = true
 zephium-public-fetch.workspace = true
 zephium-translate.workspace = true
+zephium-weather.workspace = true
+zip = { version = "=9.7.3", default-features = false, features = ["deflate-flate2"] }
 zephium-blocker-service = { workspace = true, features = ["official-https"] }
 tauri-plugin-single-instance.workspace = true
 window-vibrancy = "=0.8.1"

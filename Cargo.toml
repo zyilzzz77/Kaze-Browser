@@ -40,6 +40,7 @@ zephium-cloud-sync = { path = "crates/zephium-cloud-sync", version = "=0.1.0" }
 zephium-localsend = { path = "crates/zephium-localsend", version = "=0.1.0" }
 zephium-updater = { path = "crates/zephium-updater", version = "=0.1.0" }
 zephium-translate = { path = "crates/zephium-translate", version = "=0.1.0" }
+zephium-weather = { path = "crates/zephium-weather", version = "=0.1.0" }
 
 tauri = { version = "=2.11.3", features = ["macos-private-api"] }
 tauri-build = "2"

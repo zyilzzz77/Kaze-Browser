@@ -7843,8 +7843,10 @@ dependencies = [
  "zephium-store",
  "zephium-translate",
  "zephium-updater",
+ "zephium-weather",
  "zephium-webext",
  "zephium-webext-macos",
+ "zip",
 ]
 
 [[package]]
@@ -8087,6 +8089,20 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "zephium-weather"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

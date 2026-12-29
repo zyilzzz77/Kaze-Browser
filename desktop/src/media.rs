@@ -391,6 +391,28 @@ fn resolve(
         );
         return reply;
     }
+    if let Some(rest) = path.strip_prefix("startpage/") {
+        let still = query.is_some_and(|q| q.split('&').any(|pair| pair == "still=1"));
+        if let Some(file) = rest.strip_prefix("bg/") {
+            let Some((bytes, mime)) = super::startpage_theme::serve_background(app, file, still)
+            else {
+                return respond(404, Vec::new(), "text/plain");
+            };
+            return respond(200, bytes, mime);
+        }
+        if let Some(addon_rest) = rest.strip_prefix("addon/") {
+            let Some((pack_id, file)) = addon_rest.split_once('/') else {
+                return respond(404, Vec::new(), "text/plain");
+            };
+            let Some((bytes, mime)) =
+                super::startpage_theme::serve_addon_asset(app, pack_id, file, still)
+            else {
+                return respond(404, Vec::new(), "text/plain");
+            };
+            return respond(200, bytes, mime);
+        }
+        return respond(404, Vec::new(), "text/plain");
+    }
     let width = thumb::width(query);
     let Some((profile_text, digest)) = path.split_once('/') else {
         return respond(404, Vec::new(), "text/plain");

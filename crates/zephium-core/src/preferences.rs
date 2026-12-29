@@ -22,6 +22,20 @@ pub const KEYS: &[&str] = &[
     "ui.newtab-background",
     "ui.newtab-image",
     "ui.newtab-dim",
+    "ui.newtab-theme",
+    "ui.newtab-bg-id",
+    "ui.newtab-bg-kind",
+    "ui.newtab-addon-id",
+    "ui.newtab-dim-pct",
+    "ui.newtab-blur-px",
+    "ui.newtab-vignette-pct",
+    "ui.newtab-theme-favorites",
+    "ui.newtab-bing-daily",
+    "ui.newtab-weather-enabled",
+    "ui.newtab-weather-atmosphere",
+    "ui.newtab-weather-unit",
+    "ui.newtab-weather-auto",
+    "ui.newtab-weather-location",
     "ui.newtab-wordmark",
     "ui.newtab-trackers",
     "ui.newtab-focus",
@@ -325,7 +339,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
             value,
             "auto" | "liquid_glass" | "vibrancy" | "acrylic" | "mica" | "mica_alt" | "none"
         ),
-        "ui.newtab-background" => matches!(value, "sky" | "image"),
+        "ui.newtab-background" => matches!(value, "sky" | "image" | "theme" | "media"),
         // An admitted local blob, never a URL or a filesystem path. The media
         // protocol resolves it only inside the current profile's store.
         "ui.newtab-image" => {
@@ -334,6 +348,55 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
                     && value
                         .bytes()
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        }
+        "ui.newtab-theme" => {
+            !value.is_empty()
+                && value.len() <= 56
+                && value.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b':')
+                })
+        }
+        "ui.newtab-bg-id" => {
+            value.is_empty()
+                || (value.len() <= 80
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
+        }
+        "ui.newtab-bg-kind" => matches!(value, "none" | "image" | "gif"),
+        "ui.newtab-addon-id" => {
+            value.is_empty()
+                || (value.len() <= 48
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+        }
+        "ui.newtab-dim-pct" => value
+            .parse::<u8>()
+            .is_ok_and(|v| v <= 85 && value == v.to_string()),
+        "ui.newtab-blur-px" => value
+            .parse::<u8>()
+            .is_ok_and(|v| v <= 24 && value == v.to_string()),
+        "ui.newtab-vignette-pct" => value
+            .parse::<u8>()
+            .is_ok_and(|v| v <= 80 && value == v.to_string()),
+        "ui.newtab-theme-favorites" => {
+            value.len() <= 2048
+                && value.split(',').filter(|s| !s.is_empty()).all(|id| {
+                    id.len() <= 56
+                        && id.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b':')
+                        })
+                })
+        }
+        "ui.newtab-bing-daily"
+        | "ui.newtab-weather-enabled"
+        | "ui.newtab-weather-atmosphere"
+        | "ui.newtab-weather-auto" => matches!(value, "true" | "false"),
+        "ui.newtab-weather-unit" => matches!(value, "c" | "f"),
+        "ui.newtab-weather-location" => {
+            value.is_empty()
+                || (value.len() <= 512 && value.starts_with('{') && value.ends_with('}'))
         }
         "ui.newtab-clock-format" => matches!(value, "system" | "12h" | "24h"),
         "ui.tab-layout" => matches!(value, "vertical" | "horizontal"),

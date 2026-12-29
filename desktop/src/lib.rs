@@ -95,6 +95,7 @@ mod screenshot;
 mod search_providers;
 mod smooth_scroll;
 mod spaces;
+mod startpage_theme;
 mod startup_alert;
 mod startup_recovery;
 mod swipe;
@@ -104,6 +105,7 @@ mod tab_previews;
 mod tab_switcher;
 mod translate;
 mod updates;
+mod weather;
 mod webext;
 #[cfg(any(
     all(target_os = "windows", feature = "webext-qa"),
@@ -2052,6 +2054,16 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             newtab_search,
             newtab_run,
             newtab_cancel,
+            weather::weather_get_current,
+            weather::weather_search_cities,
+            weather::weather_detect_city_opt_in,
+            startpage_theme::startpage_list_themes,
+            startpage_theme::startpage_resolve_theme,
+            startpage_theme::startpage_catalog_query,
+            startpage_theme::startpage_pick_background,
+            startpage_theme::startpage_clear_background,
+            startpage_theme::startpage_import_addon,
+            startpage_theme::startpage_remove_addon,
             launcher_search,
             launcher_run,
             sidebar_set_width,
