@@ -865,6 +865,14 @@ export const commands = {
 	browserMcpAnswer: (id: string, done: boolean) => __TAURI_INVOKE<boolean>("browser_mcp_answer", { id, done }),
 	/**  Brings the target tab of an open ask/handoff card to the front. */
 	browserMcpFocusAskTab: (id: string) => __TAURI_INVOKE<boolean>("browser_mcp_focus_ask_tab", { id }),
+	/**  Inspects locally installed AI skill harnesses and their `SKILL.md` status. */
+	browserMcpSkillsStatus: () => __TAURI_INVOKE<BrowserMcpSkillsStatus>("browser_mcp_skills_status"),
+	/**  Atomically installs or updates Zephium's `SKILL.md` into one local harness. */
+	browserMcpInstallSkill: (targetId: string) => __TAURI_INVOKE<BrowserMcpSkillActionResult>("browser_mcp_install_skill", { targetId }),
+	/**  Safely removes Zephium's `SKILL.md` from one local harness. */
+	browserMcpUninstallSkill: (targetId: string) => __TAURI_INVOKE<BrowserMcpSkillActionResult>("browser_mcp_uninstall_skill", { targetId }),
+	/**  Returns the embedded master `SKILL.md` content for 1-click Copy in Settings. */
+	browserMcpSkillMarkdown: () => __TAURI_INVOKE<string | null>("browser_mcp_skill_markdown"),
 	/**
 	 *  The apps this computer may have, whether they are here, and whether they
 	 *  are connected. Reads their settings, starts none of them.
@@ -1901,6 +1909,29 @@ export type BrowserMcpSetup = {
 	url: string,
 	/**  The full path of this program, which `--mcp-stdio` turns into a bridge. */
 	program: string,
+};
+
+export type BrowserMcpSkillActionResult = {
+	done: boolean,
+	changed: boolean,
+	backup: string | null,
+	error: string | null,
+};
+
+export type BrowserMcpSkillState = "not_installed" | "up_to_date" | "update_available" | "unreadable";
+
+export type BrowserMcpSkillTarget = {
+	id: string,
+	name: string,
+	detected: boolean,
+	state: BrowserMcpSkillState,
+	file: string,
+};
+
+export type BrowserMcpSkillsStatus = {
+	prompt_count: number,
+	tool_count: number,
+	targets: BrowserMcpSkillTarget[],
 };
 
 export type BrowserMcpState = "off" | "starting" | "listening" | "failed";

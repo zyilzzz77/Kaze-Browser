@@ -13,6 +13,8 @@ import {
   type BrowserMcpGrant,
   type BrowserMcpPairing,
   type BrowserMcpSetup,
+  type BrowserMcpSkillActionResult,
+  type BrowserMcpSkillsStatus,
   type BrowserMcpStatus,
 } from "$shared/ipc/bindings";
 import { events } from "$shared/ipc/native-events";
@@ -283,3 +285,46 @@ export async function setup(): Promise<BrowserMcpSetup | null> {
 
 /** On the clipboard, but in no clipboard history: it may hold the token. */
 export const copy = (text: string): Promise<boolean> => asked(() => commands.browserMcpCopy(text));
+
+const skillFailed: BrowserMcpSkillActionResult = {
+  done: false,
+  changed: false,
+  backup: null,
+  error: "Skill operation failed.",
+};
+
+/** Inspects built-in MCP Prompts and locally detected AI skill harnesses. */
+export async function skillsStatus(): Promise<BrowserMcpSkillsStatus | null> {
+  try {
+    return await commands.browserMcpSkillsStatus();
+  } catch {
+    return null;
+  }
+}
+
+/** Atomically installs or updates Zephium's `SKILL.md` for one local harness. */
+export async function installSkill(targetId: string): Promise<BrowserMcpSkillActionResult> {
+  try {
+    return await commands.browserMcpInstallSkill(targetId);
+  } catch {
+    return skillFailed;
+  }
+}
+
+/** Safely removes Zephium's `SKILL.md` from one local harness. */
+export async function uninstallSkill(targetId: string): Promise<BrowserMcpSkillActionResult> {
+  try {
+    return await commands.browserMcpUninstallSkill(targetId);
+  } catch {
+    return skillFailed;
+  }
+}
+
+/** Reads the embedded master `SKILL.md` text for 1-click Copy. */
+export async function skillMarkdown(): Promise<string | null> {
+  try {
+    return await commands.browserMcpSkillMarkdown();
+  } catch {
+    return null;
+  }
+}

@@ -55,10 +55,27 @@ keep the others. There are three ways to get one.
   token. The stdio form, `--mcp-stdio` alone, holds none; the HTTP form has
   `Authorization: Bearer <token>` in the app's configuration.
 
-The process behind `--mcp-stdio`, the bridge, opens no window and writes no file. It
+The process behind `--mcp-stdio` (also accepted as `--mcp-stdio-bridge`), the bridge, opens no window and writes no file. It
 reads the port and its app's token from the connection file and passes messages on to
 the running Zephium. `ZEPHIUM_MCP_URL` and `ZEPHIUM_MCP_TOKEN` replace what it reads.
 Only plain HTTP to this computer is accepted as an address.
+
+## Built-in MCP Prompts, Resources & Skills Pack
+
+- **8 Native MCP Prompts (`prompts/list`, `prompts/get`):** `zephium-master-guide`,
+  `fast-web-research`, `research-maps-transit`, `social-publish-or-comment`,
+  `login-and-otp-flow`, `safe-checkout-payment`, `account-signup-assisted`, and
+  `page-debug-and-capture`. Served from compile-time static templates (available even
+  while Zephium is closed via the stdio bridge).
+- **4 Native MCP Resources (`resources/list`, `resources/read`):**
+  `zephium://skills/guide` (embedded master `SKILL.md`, available offline),
+  `zephium://tabs/open`, `zephium://tab/active`, and `zephium://downloads/recent`.
+  Live resources strictly exclude Private Spaces, internal `zephium://` pages, local
+  download directories, and sensitive URL query/fragment parameters.
+- **Skills Pack (`desktop/src/browser_mcp/skills_pack.rs`):** Settings > Connections >
+  Browser MCP server lets the person copy `SKILL.md` or install/update/remove it
+  atomically for detected local agent harnesses (with full symlink/reparse-point chain
+  guards and `.zephium-backup` on update).
 
 ### While Zephium is closed
 

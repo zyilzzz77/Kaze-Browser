@@ -13,6 +13,7 @@
   import BrowserMcpPort from "./BrowserMcpPort.svelte";
   import BrowserMcpSetup from "./BrowserMcpSetup.svelte";
   import BrowserMcpSites from "./BrowserMcpSites.svelte";
+  import BrowserMcpSkills from "./BrowserMcpSkills.svelte";
   import BrowserMcpSpace from "./BrowserMcpSpace.svelte";
   import BrowserMcpToken from "./BrowserMcpToken.svelte";
 
@@ -100,6 +101,7 @@
   </SettingsRow>
 </SettingsGroup>
 <BrowserMcpApps {enabled} {now} />
+<BrowserMcpSkills />
 <BrowserMcpAddress {enabled} url={setup?.url ?? null} {now} />
 <SettingsGroup title={m.mcp_server_group()}>
   <PreferenceSwitch id="mcp.auto-start" preference="mcp.auto-start" />
