@@ -95,6 +95,7 @@ mod screenshot;
 mod search_providers;
 mod smooth_scroll;
 mod spaces;
+mod startpage_gallery;
 mod startpage_theme;
 mod startup_alert;
 mod startup_recovery;
@@ -2064,6 +2065,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             startpage_theme::startpage_clear_background,
             startpage_theme::startpage_import_addon,
             startpage_theme::startpage_remove_addon,
+            startpage_gallery::startpage_gallery_bing,
+            startpage_gallery::startpage_gallery_wallhaven,
+            startpage_gallery::startpage_gallery_curated,
+            startpage_gallery::startpage_gallery_cache_thumb,
+            startpage_gallery::startpage_gallery_apply,
             launcher_search,
             launcher_run,
             sidebar_set_width,

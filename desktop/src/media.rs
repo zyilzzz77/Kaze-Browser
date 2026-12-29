@@ -411,6 +411,12 @@ fn resolve(
             };
             return respond(200, bytes, mime);
         }
+        if let Some(key) = rest.strip_prefix("thumb/") {
+            let Some((bytes, mime)) = super::startpage_gallery::serve_thumb(app, key) else {
+                return respond(404, Vec::new(), "text/plain");
+            };
+            return respond(200, bytes, mime);
+        }
         return respond(404, Vec::new(), "text/plain");
     }
     let width = thumb::width(query);

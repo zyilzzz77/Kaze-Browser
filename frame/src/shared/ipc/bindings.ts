@@ -463,6 +463,52 @@ export const commands = {
 } | null>("startpage_import_addon"),
 	/**  Remove an installed Theme Add-on pack and all of its local files. */
 	startpageRemoveAddon: (packId: string) => __TAURI_INVOKE<boolean>("startpage_remove_addon", { packId }),
+	/**  Fetch the last 8 days of Bing Daily UHD wallpapers (6-hour atomic local cache). */
+	startpageGalleryBing: (forceRefresh: boolean) => __TAURI_INVOKE<{
+	items: GalleryMediaItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+	error: string | null,
+} | null>("startpage_gallery_bing", { forceRefresh }),
+	/**  Query Wallhaven Public API strictly locked to SFW (`purity=100`). */
+	startpageGalleryWallhaven: (query: WallhavenQuery) => __TAURI_INVOKE<{
+	items: GalleryMediaItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+	error: string | null,
+} | null>("startpage_gallery_wallhaven", { query }),
+	/**  Paginate curated GitHub WebP wallpapers or Animated GIFs from the static zero-API-rate-limit index. */
+	startpageGalleryCurated: (query: CuratedQuery) => __TAURI_INVOKE<{
+	items: GalleryMediaItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+	error: string | null,
+} | null>("startpage_gallery_curated", { query }),
+	/**
+	 *  Download and cache a gallery thumbnail (`<= 2 MiB`) into `%APPDATA%\app.zephium\startpage\thumb-cache\`.
+	 *  If the thumbnail is a GIF, extracts ONLY frame-0 PNG under `image::Limits` so grid cards use 0% animation CPU.
+	 */
+	startpageGalleryCacheThumb: (thumbUrl: string) => __TAURI_INVOKE<{
+	ok: boolean,
+	/**  Relative key served via `zephium-media://localhost/startpage/thumb/<thumb_key>`. */
+	thumbKey: string | null,
+	tooLarge: boolean,
+} | null>("startpage_gallery_cache_thumb", { thumbUrl }),
+	/**
+	 *  Download a full-resolution wallpaper (`<= 15 MiB`) or animated GIF (`<= 25 MiB`) from an allowlisted
+	 *  gallery host, verify magic bytes + `image::Limits`, extract `?still=1` poster if GIF, store in
+	 *  `%APPDATA%\app.zephium\startpage\backgrounds\`, and clean up orphaned backgrounds.
+	 */
+	startpageGalleryApply: (fullUrl: string, expectGif: boolean) => __TAURI_INVOKE<{
+	ok: boolean,
+	cancelled: boolean,
+	bgId: string | null,
+	isGif: boolean,
+	error: string | null,
+} | null>("startpage_gallery_apply", { fullUrl, expectGif }),
 	launcherSearch: (query: string, requestId: string) => __TAURI_INVOKE<boolean>("launcher_search", { query, requestId }),
 	launcherRun: (action: SearchAction, context: SearchContext, background: boolean) => __TAURI_INVOKE<OperationAdmission>("launcher_run", { action, context, background }),
 	sidebarSetWidth: (width: number | null, animate: boolean, revision: number | null) => __TAURI_INVOKE<void>("sidebar_set_width", { width, animate, revision }),
@@ -2284,6 +2330,15 @@ export type CollectionType = "album" | "playlist";
  */
 export type CompletionKind = "url" | "search";
 
+export type CuratedQuery = {
+	/**  `"webp"` or `"gif"`. */
+	kind: string,
+	collection: string,
+	query: string,
+	page: number,
+	pageSize: number,
+};
+
 export type DefaultBrowserStatus = {
 	is_default: boolean,
 	/**
@@ -2709,6 +2764,36 @@ export type FocusView = {
 	focused: number,
 	/**  Sites let through for a moment. */
 	allowed: string[],
+};
+
+export type GalleryMediaItem = {
+	id: string,
+	title: string,
+	collection: string,
+	source: string,
+	sourceUrl: string,
+	license: string,
+	thumbUrl: string,
+	fullUrl: string,
+	resolution: string | null,
+	isGif: boolean,
+	sizeBytes: number | null,
+	copyright: string | null,
+};
+
+export type GalleryPageView = {
+	items: GalleryMediaItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+	error: string | null,
+};
+
+export type GalleryThumbResult = {
+	ok: boolean,
+	/**  Relative key served via `zephium-media://localhost/startpage/thumb/<thumb_key>`. */
+	thumbKey: string | null,
+	tooLarge: boolean,
 };
 
 export type GithubReleaseView = {
@@ -5091,6 +5176,13 @@ export type UpstreamStatus = {
 
 /**  A quality preset for one-click and picker media downloads. */
 export type VideoPreset = "best_mp4_2160p" | "best_mp4_1080p" | "mp4_720p" | "mp4_480p" | "mp3_320k" | "mp3_192k" | "m4a";
+
+export type WallhavenQuery = {
+	query: string,
+	category: string,
+	sorting: string,
+	page: number,
+};
 
 /**  Visual atmosphere category used by Zephium's Dynamic Weather Sky. */
 export type WeatherAtmosphere = "clear" | "partly_cloudy" | "cloudy" | "fog" | "drizzle" | "rain" | "snow" | "thunderstorm";
