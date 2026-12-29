@@ -54,7 +54,7 @@ impl Places {
     }
 
     /// The first of `names` in a folder of the path, folder by folder.
-    pub(super) fn program(&self, names: &[&str]) -> Option<PathBuf> {
+    pub(crate) fn program(&self, names: &[&str]) -> Option<PathBuf> {
         self.path
             .iter()
             .flat_map(|folder| names.iter().map(|name| folder.join(name)))
@@ -62,7 +62,7 @@ impl Places {
     }
 
     /// A program installed for this account alone.
-    pub(super) fn has_program(&self, below: &str) -> bool {
+    pub(crate) fn has_program(&self, below: &str) -> bool {
         self.local.join("Programs").join(below).is_file()
     }
 

@@ -45,6 +45,7 @@ mod roster;
 mod say;
 mod search;
 mod service;
+mod skills_pack;
 mod stdio;
 mod tools;
 mod upload;
@@ -59,7 +60,7 @@ pub(crate) use stdio::run as run_stdio;
 use commands::{
     BrowserMcpAction, BrowserMcpApp, BrowserMcpAppDone, BrowserMcpAppProblem, BrowserMcpClient,
     BrowserMcpGrant, BrowserMcpOutcome, BrowserMcpPairing, BrowserMcpPairingStep, BrowserMcpSetup,
-    BrowserMcpStatus,
+    BrowserMcpSkillActionResult, BrowserMcpSkillsStatus, BrowserMcpStatus,
 };
 use roster::{failed, seconds, Desk};
 use service::{Supervisor, Wish};
@@ -453,6 +454,63 @@ impl Service {
             .tabs(space, zephium_app::AgentTabAct::Focus(tab))
             .await
             .is_ok()
+    }
+
+    async fn skills_status(&self) -> BrowserMcpSkillsStatus {
+        let Some(desk) = Desk::live().await else {
+            return BrowserMcpSkillsStatus {
+                prompt_count: zephium_browser_mcp::PROMPT_COUNT as u32,
+                tool_count: 34,
+                targets: Vec::new(),
+            };
+        };
+        tokio::task::spawn_blocking(move || skills_pack::status(&desk.places))
+            .await
+            .unwrap_or(BrowserMcpSkillsStatus {
+                prompt_count: zephium_browser_mcp::PROMPT_COUNT as u32,
+                tool_count: 34,
+                targets: Vec::new(),
+            })
+    }
+
+    async fn install_skill(&self, target_id: &str) -> BrowserMcpSkillActionResult {
+        let Some(desk) = Desk::live().await else {
+            return BrowserMcpSkillActionResult {
+                done: false,
+                changed: false,
+                backup: None,
+                error: Some("Skill installation is unavailable on this platform.".into()),
+            };
+        };
+        let id = target_id.to_owned();
+        tokio::task::spawn_blocking(move || skills_pack::install(&desk.places, &id))
+            .await
+            .unwrap_or_else(|_| BrowserMcpSkillActionResult {
+                done: false,
+                changed: false,
+                backup: None,
+                error: Some("Skill installation failed.".into()),
+            })
+    }
+
+    async fn uninstall_skill(&self, target_id: &str) -> BrowserMcpSkillActionResult {
+        let Some(desk) = Desk::live().await else {
+            return BrowserMcpSkillActionResult {
+                done: false,
+                changed: false,
+                backup: None,
+                error: Some("Skill removal is unavailable on this platform.".into()),
+            };
+        };
+        let id = target_id.to_owned();
+        tokio::task::spawn_blocking(move || skills_pack::uninstall(&desk.places, &id))
+            .await
+            .unwrap_or_else(|_| BrowserMcpSkillActionResult {
+                done: false,
+                changed: false,
+                backup: None,
+                error: Some("Skill removal failed.".into()),
+            })
     }
 }
 

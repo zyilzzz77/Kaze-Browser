@@ -259,6 +259,39 @@ pub(crate) struct BrowserMcpSetup {
     pub program: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BrowserMcpSkillState {
+    NotInstalled,
+    UpToDate,
+    UpdateAvailable,
+    Unreadable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+pub(crate) struct BrowserMcpSkillTarget {
+    pub id: String,
+    pub name: String,
+    pub detected: bool,
+    pub state: BrowserMcpSkillState,
+    pub file: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+pub(crate) struct BrowserMcpSkillsStatus {
+    pub prompt_count: u32,
+    pub tool_count: u32,
+    pub targets: Vec<BrowserMcpSkillTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+pub(crate) struct BrowserMcpSkillActionResult {
+    pub done: bool,
+    pub changed: bool,
+    pub backup: Option<String>,
+    pub error: Option<String>,
+}
+
 /// The server, its agents or their requests changed; whoever shows them asks
 /// again.
 #[derive(Clone, Debug, Serialize, specta::Type, Event)]
@@ -404,6 +437,68 @@ pub(crate) async fn browser_mcp_pair(caller: WebviewWindow, open: bool) -> bool 
     }
 }
 
+/// Inspects locally installed AI skill harnesses and their `SKILL.md` status.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn browser_mcp_skills_status(caller: WebviewWindow) -> BrowserMcpSkillsStatus {
+    match admitted(&caller, "browser_mcp_skills_status") {
+        Some(service) => service.skills_status().await,
+        None => BrowserMcpSkillsStatus {
+            prompt_count: zephium_browser_mcp::PROMPT_COUNT as u32,
+            tool_count: 34,
+            targets: Vec::new(),
+        },
+    }
+}
+
+/// Atomically installs or updates Zephium's `SKILL.md` into one local harness.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn browser_mcp_install_skill(
+    caller: WebviewWindow,
+    target_id: String,
+) -> BrowserMcpSkillActionResult {
+    match admitted(&caller, "browser_mcp_install_skill") {
+        Some(service) if target_id.len() <= MAX_APP_ID_BYTES => {
+            service.install_skill(&target_id).await
+        }
+        _ => BrowserMcpSkillActionResult {
+            done: false,
+            changed: false,
+            backup: None,
+            error: Some("Skill installation is unavailable.".into()),
+        },
+    }
+}
+
+/// Safely removes Zephium's `SKILL.md` from one local harness.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn browser_mcp_uninstall_skill(
+    caller: WebviewWindow,
+    target_id: String,
+) -> BrowserMcpSkillActionResult {
+    match admitted(&caller, "browser_mcp_uninstall_skill") {
+        Some(service) if target_id.len() <= MAX_APP_ID_BYTES => {
+            service.uninstall_skill(&target_id).await
+        }
+        _ => BrowserMcpSkillActionResult {
+            done: false,
+            changed: false,
+            backup: None,
+            error: Some("Skill removal is unavailable.".into()),
+        },
+    }
+}
+
+/// Returns the embedded master `SKILL.md` content for 1-click Copy in Settings.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn browser_mcp_skill_markdown(caller: WebviewWindow) -> Option<String> {
+    admitted(&caller, "browser_mcp_skill_markdown")?;
+    Some(zephium_browser_mcp::SKILL_MARKDOWN.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,7 +536,7 @@ mod tests {
         let source = include_str!("commands.rs");
         let production = source.split("#[cfg(test)]").next().unwrap();
         let commands: Vec<&str> = production.split("#[tauri::command]").skip(1).collect();
-        assert_eq!(commands.len(), 12);
+        assert_eq!(commands.len(), 16);
         for command in commands {
             let name = command
                 .split("async fn ")

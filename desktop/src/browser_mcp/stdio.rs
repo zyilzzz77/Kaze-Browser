@@ -23,6 +23,7 @@ use super::service::now;
 use super::wake::{wake, Launcher};
 
 const FLAG: &str = "--mcp-stdio";
+const BRIDGE_ALIAS: &str = "--mcp-stdio-bridge";
 const URL: &str = "ZEPHIUM_MCP_URL";
 const TOKEN: &str = "ZEPHIUM_MCP_TOKEN";
 
@@ -36,9 +37,10 @@ struct Asked {
 fn asked(arguments: impl IntoIterator<Item = OsString>) -> Option<Asked> {
     // One more than there may be, so that too many are noticed.
     let arguments: Vec<OsString> = arguments.into_iter().take(3).collect();
+    let is_bridge_flag = |flag: &OsString| flag == FLAG || flag == BRIDGE_ALIAS;
     match arguments.as_slice() {
-        [flag] if flag == FLAG => Some(Asked { app: None }),
-        [flag, app] if flag == FLAG => {
+        [flag] if is_bridge_flag(flag) => Some(Asked { app: None }),
+        [flag, app] if is_bridge_flag(flag) => {
             let app = app.to_str().filter(|app| is_app_id(app))?;
             Some(Asked {
                 app: Some(app.to_owned()),
@@ -136,8 +138,13 @@ mod tests {
         let asked =
             |arguments: &[&str]| asked(arguments.iter().map(OsString::from)).map(|asked| asked.app);
         assert_eq!(asked(&["--mcp-stdio"]), Some(None));
+        assert_eq!(asked(&["--mcp-stdio-bridge"]), Some(None));
         for app in ["claude-code", "a", "vs2", &"x".repeat(32)] {
             assert_eq!(asked(&["--mcp-stdio", app]), Some(Some(app.to_owned())));
+            assert_eq!(
+                asked(&["--mcp-stdio-bridge", app]),
+                Some(Some(app.to_owned()))
+            );
         }
         for arguments in [
             &[][..],
