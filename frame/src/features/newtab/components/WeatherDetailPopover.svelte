@@ -18,6 +18,7 @@
     unit,
     loading,
     error,
+    closing = false,
     onrefresh,
     onselectlocation,
     onclose,
@@ -27,6 +28,7 @@
     unit: TempUnit;
     loading: boolean;
     error: string;
+    closing?: boolean;
     onrefresh: () => void;
     onselectlocation: (loc: WeatherLocation) => void;
     onclose: () => void;
@@ -93,6 +95,7 @@
 
 <div
   class="weather-popover"
+  data-closing={closing || undefined}
   role="dialog"
   aria-label={m.ntp_weather_title()}
   use:airspaceCut={{ key: "newtab-weather", active: true, radius: 22 }}
@@ -225,6 +228,32 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    transform-origin: top center;
+    animation: weather-pop-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .weather-popover[data-closing="true"] {
+    pointer-events: none;
+    animation: weather-pop-out var(--motion-fast) var(--ease-exit) forwards;
+  }
+
+  .weather-popover[data-closing="true"] > :global(*) {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
+  }
+
+  @keyframes weather-pop-in {
+    from {
+      scale: 0.96;
+      translate: 0 -6px;
+    }
+  }
+
+  @keyframes weather-pop-out {
+    to {
+      scale: 0.96;
+      translate: 0 -4px;
+    }
   }
 
   .head {
@@ -292,6 +321,14 @@
     font-size: var(--text-caption);
     font-weight: 500;
     cursor: default;
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
+  }
+
+  :is(.unit-btn, .action-btn, .detect-btn):active:not(:disabled) {
+    scale: 0.96;
+    transition-duration: var(--motion-instant);
   }
 
   .unit-btn {

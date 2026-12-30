@@ -176,7 +176,15 @@
     background: var(--color-float);
     overflow-y: auto;
     outline: none;
-    animation: none;
+    transform-origin: top right;
+    animation: translate-pop-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  @keyframes translate-pop-in {
+    from {
+      scale: 0.97;
+      translate: 0 -6px;
+    }
   }
 
   p {
@@ -207,10 +215,18 @@
     text-align: start;
     overflow-wrap: anywhere;
     cursor: default;
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .choices button:hover {
     background: var(--row-hover);
+  }
+
+  .choices button:active {
+    scale: 0.98;
+    transition-duration: var(--motion-instant);
   }
 
   .choices button:focus-visible {

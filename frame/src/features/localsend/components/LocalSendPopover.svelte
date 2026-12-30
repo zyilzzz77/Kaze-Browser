@@ -14,6 +14,7 @@
   } from "@hugeicons/core-free-icons";
   import { commands } from "$shared/ipc/bindings";
   import { airspaceCut } from "$session/airspace.svelte";
+  import { createPresence } from "$shared/lib/presence.svelte";
   import Button from "$shared/ui/Button";
   import Icon from "$shared/ui/Icon";
   import IconButton from "$shared/ui/IconButton";
@@ -25,6 +26,7 @@
   const WIDTH = 356;
   let showManualIp = $state(false);
   let showTextComposer = $state(false);
+  const presence = createPresence(() => localSendChrome.open);
   let viewportWidth = $state(typeof window !== "undefined" ? window.innerWidth : 1280);
   let viewportHeight = $state(typeof window !== "undefined" ? window.innerHeight : 800);
 
@@ -100,9 +102,10 @@
 
 <svelte:window onkeydowncapture={onKeydown} onpointerdowncapture={onPointerDown} />
 
-{#if localSendChrome.open}
+{#if presence.rendered}
   <div
     class="ui-menu localsend-popover"
+    data-closing={presence.closing || undefined}
     role="dialog"
     aria-label="LocalSend"
     data-airspace-key="localsend-popover"
@@ -111,7 +114,7 @@
     style:top={position.top}
     style:width={position.width}
     style:max-height={position.maxHeight}
-    use:airspaceCut={{ key: "localsend-popover", active: localSendChrome.open, radius: 22 }}
+    use:airspaceCut={{ key: "localsend-popover", active: presence.rendered, radius: 22 }}
   >
     <div class="ls-scroll">
       <header class="ls-header">
@@ -410,7 +413,13 @@
     min-width: 0;
     max-width: calc(100vw - 16px);
     padding: 12px;
-    animation: none;
+    transform-origin: top right;
+    animation: ls-pop-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .localsend-popover[data-closing="true"] {
+    pointer-events: none;
+    animation: ls-pop-out var(--motion-fast) var(--ease-exit) forwards;
   }
 
   .ls-scroll {
@@ -419,6 +428,33 @@
     gap: 12px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    animation: ls-content-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .localsend-popover[data-closing="true"] .ls-scroll {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
+  }
+
+  @keyframes ls-pop-in {
+    from {
+      scale: 0.97;
+      translate: 0 -6px;
+    }
+  }
+
+  @keyframes ls-pop-out {
+    to {
+      scale: 0.97;
+      translate: 0 -4px;
+    }
+  }
+
+  @keyframes ls-content-in {
+    from {
+      opacity: 0;
+      translate: 0 5px;
+    }
   }
 
   .ls-header {
@@ -709,9 +745,17 @@
     font: inherit;
     font-size: 11px;
     cursor: pointer;
+    transition:
+      color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .ls-link-btn:hover {
     color: var(--color-text);
+  }
+
+  .ls-link-btn:active {
+    scale: 0.96;
+    transition-duration: var(--motion-instant);
   }
 </style>

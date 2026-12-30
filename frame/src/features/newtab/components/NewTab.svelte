@@ -22,6 +22,7 @@
   import { WORDMARK } from "$shared/lib/wordmark";
   import { reducedMotion } from "$shared/lib/motion";
   import { liquidGlassLens, type LensIntensity } from "$shared/lib/liquid-glass-lens";
+  import { createPresence } from "$shared/lib/presence.svelte";
   import {
     PICTURE,
     placeSky,
@@ -72,6 +73,8 @@
   let blocked = $state<number | null>(null);
   let customizeOpen = $state(false);
   let weatherPopoverOpen = $state(false);
+  const customizePresence = createPresence(() => customizeOpen);
+  const weatherPresence = createPresence(() => weatherPopoverOpen);
   let activeTheme = $state<StartPageThemeView | null>(null);
   let previewState = $state<StartPagePreview>(null);
   let weatherSnapshot = $state<WeatherSnapshot | null>(null);
@@ -174,10 +177,12 @@
     showWeatherAtmosphere ? import("./WeatherAtmosphere.svelte").catch(() => null) : null,
   );
   let customizeModule = $derived.by(() =>
-    customizeOpen ? import("./StartPageCustomizeDrawer.svelte").catch(() => null) : null,
+    customizePresence.rendered
+      ? import("./StartPageCustomizeDrawer.svelte").catch(() => null)
+      : null,
   );
   let weatherPopoverModule = $derived.by(() =>
-    weatherPopoverOpen ? import("./WeatherDetailPopover.svelte").catch(() => null) : null,
+    weatherPresence.rendered ? import("./WeatherDetailPopover.svelte").catch(() => null) : null,
   );
 
   // Hero & Weather Layout Preferences (Pure-Rust persisted & cloud synced)
@@ -570,8 +575,13 @@
       {/if}
     </div>{/if}
 
-  {#if customizeOpen}
-    <button type="button" class="drawer-scrim" aria-label={m.ntp_close()} onclick={closeCustomize}
+  {#if customizePresence.rendered}
+    <button
+      type="button"
+      class="drawer-scrim"
+      data-closing={customizePresence.closing || undefined}
+      aria-label={m.ntp_close()}
+      onclick={closeCustomize}
     ></button>
   {/if}
 
@@ -702,7 +712,7 @@
     </div>
   {/if}
 
-  {#if weatherPopoverOpen && weatherPopoverModule}
+  {#if weatherPresence.rendered && weatherPopoverModule}
     <div class="weather-anchor" style:top={`${(page.when ?? page.horizon) + 38}px`}>
       {#await weatherPopoverModule then loaded}
         {#if loaded}
@@ -712,6 +722,7 @@
             unit={weatherUnit}
             loading={weatherLoading}
             error={weatherError}
+            closing={weatherPresence.closing}
             onrefresh={() => {
               if (weatherLocation) void refreshWeather(weatherLocation, true);
             }}
@@ -754,11 +765,12 @@
     </div>
   {/if}
 
-  {#if customizeOpen && customizeModule}
+  {#if customizePresence.rendered && customizeModule}
     {#await customizeModule then loaded}
       {#if loaded}
         <loaded.default
           preview={previewState}
+          closing={customizePresence.closing}
           onpreview={(next) => (previewState = next)}
           onclose={closeCustomize}
           onthemechange={(theme) => (activeTheme = theme)}
@@ -1085,11 +1097,18 @@
     font-weight: 500;
     line-height: 1.25;
     cursor: default;
-    transition: background-color var(--motion-instant) var(--ease-smooth);
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .weather-pill:hover {
     background: var(--weather-glass-fill-hover);
+  }
+
+  .weather-pill:active {
+    scale: 0.97;
+    transition-duration: var(--motion-instant);
   }
 
   .weather-pill:focus-visible {

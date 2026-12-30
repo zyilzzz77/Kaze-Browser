@@ -155,7 +155,8 @@
     outline: none;
     transition:
       background-color var(--motion-fast) var(--ease-out),
-      color var(--motion-fast) var(--ease-out);
+      color var(--motion-fast) var(--ease-out),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .space-chip:hover,
@@ -163,6 +164,11 @@
   .space-chip[data-state="open"] {
     background: var(--row-hover);
     color: var(--color-text);
+  }
+
+  .space-chip:active {
+    scale: 0.96;
+    transition-duration: var(--motion-instant);
   }
 
   .space-chip:focus-visible {

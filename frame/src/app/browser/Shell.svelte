@@ -1544,10 +1544,15 @@
     background: transparent;
     color: var(--color-label-secondary);
     cursor: default;
-    transition-duration: var(--motion-fast);
-    transition-property: background-color, box-shadow;
-    transition-timing-function: var(--ease-out);
+    transition-duration: var(--motion-fast), var(--motion-fast), var(--motion-base);
+    transition-property: background-color, box-shadow, scale;
+    transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-spring);
     place-items: center;
+  }
+
+  .top-pin:active {
+    scale: 0.93;
+    transition-duration: var(--motion-instant);
   }
 
   .top-pin:hover {
@@ -1635,11 +1640,20 @@
     color: var(--color-label-secondary);
     cursor: default;
     place-items: center;
+    transition:
+      background-color var(--motion-fast) var(--ease-out),
+      color var(--motion-fast) var(--ease-out),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .top-new-tab:hover {
     background: var(--row-hover);
     color: var(--color-text);
+  }
+
+  .top-new-tab:active {
+    scale: 0.93;
+    transition-duration: var(--motion-instant);
   }
 
   .top-new-tab:focus-visible {

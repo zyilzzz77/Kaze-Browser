@@ -21,6 +21,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { handleNativeSection } from "$features/settings";
   import { airspaceCut } from "$session/airspace.svelte";
+  import { createPresence } from "$shared/lib/presence.svelte";
   import {
     bookmarksChrome,
     folderItems,
@@ -181,13 +182,15 @@
   function indexOf(item: BookmarkView) {
     return flat.indexOf(item);
   }
+  const bookmarksPresence = createPresence(() => bookmarksMenu.open);
 </script>
 
 <svelte:window onkeydowncapture={onKeydown} onpointerdowncapture={onPointerDown} />
 
-{#if bookmarksMenu.open}
+{#if bookmarksPresence.rendered}
   <div
     class="ui-menu bookmarks-menu-panel"
+    data-closing={bookmarksPresence.closing || undefined}
     role="dialog"
     aria-label={m.bookmarks_menu_label()}
     data-airspace-key="bookmarks-menu"
@@ -196,7 +199,7 @@
     style:top={position.top}
     style:width={position.width}
     style:max-height={position.maxHeight}
-    use:airspaceCut={{ key: "bookmarks-menu", active: bookmarksMenu.open, radius: 22 }}
+    use:airspaceCut={{ key: "bookmarks-menu", active: bookmarksPresence.rendered, radius: 22 }}
   >
     <div class="menu-content">
       <label class="menu-search">
@@ -334,7 +337,13 @@
     min-width: 0;
     max-width: calc(100vw - 16px);
     padding: 10px;
-    animation: none;
+    transform-origin: top right;
+    animation: bm-pop-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .bookmarks-menu-panel[data-closing="true"] {
+    pointer-events: none;
+    animation: bm-pop-out var(--motion-fast) var(--ease-exit) forwards;
   }
 
   .menu-content {
@@ -343,6 +352,25 @@
     gap: 8px;
     min-height: 0;
     animation: menu-content-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .bookmarks-menu-panel[data-closing="true"] .menu-content {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
+  }
+
+  @keyframes bm-pop-in {
+    from {
+      scale: 0.97;
+      translate: 0 -6px;
+    }
+  }
+
+  @keyframes bm-pop-out {
+    to {
+      scale: 0.97;
+      translate: 0 -4px;
+    }
   }
 
   @keyframes menu-content-in {
@@ -401,11 +429,20 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: default;
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .folder-pill:hover {
     background: var(--row-hover);
     color: var(--color-text);
+  }
+
+  .folder-pill:active {
+    scale: 0.95;
+    transition-duration: var(--motion-instant);
   }
 
   .folder-pill.active {

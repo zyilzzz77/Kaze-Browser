@@ -206,6 +206,14 @@
   .chevron {
     flex: none;
     color: var(--color-muted);
+    transition:
+      color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
+  }
+
+  :global(.ui-select[data-state="open"]) .chevron {
+    color: var(--color-text);
+    scale: 1.08;
   }
 
   /* It opens over its own trigger: at least as wide, so the label under it

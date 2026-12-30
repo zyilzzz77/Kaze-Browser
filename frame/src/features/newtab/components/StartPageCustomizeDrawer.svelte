@@ -11,6 +11,7 @@
   } from "$shared/ipc/bindings";
   import { preferences } from "$domain/preferences";
   import { airspaceCut } from "$session/airspace.svelte";
+  import { createPresence } from "$shared/lib/presence.svelte";
   import SegmentedControl from "$shared/ui/SegmentedControl";
   import Switch from "$shared/ui/Switch";
   import * as m from "$shared/i18n/messages";
@@ -28,6 +29,7 @@
 
   let {
     preview = null,
+    closing = false,
     onpreview,
     onclose,
     onthemechange,
@@ -35,6 +37,7 @@
     onopensettings,
   }: {
     preview?: StartPagePreview;
+    closing?: boolean;
     onpreview: (next: StartPagePreview) => void;
     onclose: () => void;
     onthemechange: (theme: StartPageThemeView) => void;
@@ -709,10 +712,12 @@
   let activeGallerySourceLabel = $derived(
     gallerySources.find((src) => src.id === gallerySource)?.label() ?? m.ntp_gallery_all(),
   );
+  const galleryCatPresence = createPresence(() => galleryCategoryOpen);
 </script>
 
 <aside
   class="drawer"
+  data-closing={closing || undefined}
   aria-label={m.settings_customize_newtab()}
   use:airspaceCut={{ key: "newtab-customize", active: true, radius: 22 }}
 >
@@ -954,16 +959,17 @@
           </svg>
         </button>
 
-        {#if galleryCategoryOpen}
+        {#if galleryCatPresence.rendered}
           <div
             bind:this={galleryCatMenu}
             use:portalToBody
             use:airspaceCut={{
               key: "newtab-gallery-category",
-              active: galleryCategoryOpen,
+              active: galleryCatPresence.rendered,
               radius: 14,
             }}
             class="gallery-cat-menu"
+            data-closing={galleryCatPresence.closing || undefined}
             role="listbox"
             tabindex="-1"
             aria-label={m.ntp_source_label()}
@@ -1491,6 +1497,29 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    animation: drawer-slide-in var(--motion-slow) var(--ease-emphasized);
+  }
+
+  .drawer[data-closing="true"] {
+    pointer-events: none;
+    animation: drawer-slide-out var(--motion-fast) var(--ease-exit) forwards;
+  }
+
+  .drawer[data-closing="true"] > :global(*) {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
+  }
+
+  @keyframes drawer-slide-in {
+    from {
+      translate: 20px 0;
+    }
+  }
+
+  @keyframes drawer-slide-out {
+    to {
+      translate: 18px 0;
+    }
   }
 
   .drawer-head {
@@ -1539,11 +1568,17 @@
     cursor: default;
     transition:
       background-color var(--motion-instant) var(--ease-smooth),
-      color var(--motion-instant) var(--ease-smooth);
+      color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .tab:hover {
     color: var(--color-text);
+  }
+
+  .tab:active {
+    scale: 0.96;
+    transition-duration: var(--motion-instant);
   }
 
   .tab.active {
@@ -1568,6 +1603,14 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+    animation: drawer-section-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  @keyframes drawer-section-in {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
   }
 
   .sub-block {
@@ -1602,7 +1645,19 @@
     border-radius: var(--radius-row);
     background: var(--color-fill);
     overflow: hidden;
-    transition: border-color var(--motion-instant) var(--ease-smooth);
+    transition:
+      border-color var(--motion-instant) var(--ease-smooth),
+      translate var(--motion-fast) var(--ease-out),
+      scale var(--motion-base) var(--ease-spring);
+  }
+
+  .theme-card:hover {
+    translate: 0 -1px;
+  }
+
+  .theme-card:active {
+    scale: 0.98;
+    transition-duration: var(--motion-instant);
   }
 
   .theme-card.selected,
@@ -1647,12 +1702,18 @@
     cursor: default;
     transition:
       background-color var(--motion-instant) var(--ease-smooth),
-      color var(--motion-instant) var(--ease-smooth);
+      color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .import-card:hover {
     background: var(--color-fill-hover);
     color: var(--color-text);
+  }
+
+  .import-card:active {
+    scale: 0.98;
+    transition-duration: var(--motion-instant);
   }
 
   .import-plus {
@@ -1789,11 +1850,18 @@
     align-items: center;
     gap: 4px;
     cursor: default;
-    transition: background-color var(--motion-instant) var(--ease-smooth);
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .gallery-cat-trigger:hover {
     background: var(--color-control-hover);
+  }
+
+  .gallery-cat-trigger:active {
+    scale: 0.96;
+    transition-duration: var(--motion-instant);
   }
 
   .gallery-cat-label {
@@ -1806,6 +1874,11 @@
   .gallery-cat-chevron {
     flex: none;
     color: var(--color-muted);
+    transition: rotate var(--motion-base) var(--ease-out);
+  }
+
+  .gallery-cat-trigger[aria-expanded="true"] .gallery-cat-chevron {
+    rotate: 180deg;
   }
 
   .gallery-cat-menu {
@@ -1820,12 +1893,39 @@
     box-shadow: var(--shadow-float);
     color: var(--color-text);
     overflow: hidden;
+    transform-origin: top right;
+    animation: gallery-cat-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .gallery-cat-menu[data-closing="true"] {
+    pointer-events: none;
+    animation: gallery-cat-out var(--motion-fast) var(--ease-exit) forwards;
   }
 
   .gallery-cat-viewport {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    animation: drawer-section-in var(--motion-fast) var(--ease-emphasized);
+  }
+
+  .gallery-cat-menu[data-closing="true"] .gallery-cat-viewport {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
+  }
+
+  @keyframes gallery-cat-in {
+    from {
+      scale: 0.96;
+      translate: 0 -6px;
+    }
+  }
+
+  @keyframes gallery-cat-out {
+    to {
+      scale: 0.96;
+      translate: 0 -4px;
+    }
   }
 
   .gallery-cat-item {
@@ -1906,7 +2006,16 @@
     font-weight: 500;
     white-space: nowrap;
     cursor: default;
-    transition: background-color var(--motion-instant) var(--ease-smooth);
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
+  }
+
+  :is(.chip, .fav-toggle, .ghost-btn, .primary-btn, .load-more, .alert-btn, .mini-reset):active:not(
+      :disabled
+    ) {
+    scale: 0.96;
+    transition-duration: var(--motion-instant);
   }
 
   .chip.subtle {
@@ -1969,11 +2078,20 @@
     display: flex;
     flex-direction: column;
     cursor: default;
-    transition: border-color var(--motion-instant) var(--ease-smooth);
+    transition:
+      border-color var(--motion-instant) var(--ease-smooth),
+      translate var(--motion-fast) var(--ease-out),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .media-card:hover {
     border-color: var(--color-border-strong);
+    translate: 0 -1px;
+  }
+
+  .media-card:active {
+    scale: 0.98;
+    transition-duration: var(--motion-instant);
   }
 
   .media-card.selected,
@@ -1994,6 +2112,11 @@
     block-size: 100%;
     object-fit: cover;
     display: block;
+    transition: scale var(--motion-slow) var(--ease-out);
+  }
+
+  .media-card:hover .media-preview img {
+    scale: 1.03;
   }
 
   .media-fallback {

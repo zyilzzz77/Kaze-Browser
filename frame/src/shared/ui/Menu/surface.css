@@ -90,9 +90,9 @@
   translate: 0 0;
   visibility: visible;
   transition:
-    opacity var(--motion-fast) var(--ease-out),
-    scale var(--motion-base) var(--ease-out),
-    translate var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-emphasized),
+    scale var(--motion-base) var(--ease-emphasized),
+    translate var(--motion-base) var(--ease-emphasized),
     visibility 0s;
 }
 

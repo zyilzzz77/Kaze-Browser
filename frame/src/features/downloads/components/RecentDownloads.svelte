@@ -25,6 +25,7 @@
   import { tabs } from "$domain/tabs";
   import * as attention from "$session/attention.svelte";
   import { airspaceCut } from "$session/airspace.svelte";
+  import { createPresence } from "$shared/lib/presence.svelte";
   import { copyFile, fileDrag } from "$session/file-handoff";
   import { formatLocale } from "$shared/lib/format-locale";
   import { smoothScroll } from "$shared/lib/smooth-scroll";
@@ -441,6 +442,7 @@
     forget();
     downloadsMenu.report(null);
   });
+  const downloadsPresence = createPresence(() => downloadsMenu.open && !!anchorRect);
 </script>
 
 <svelte:window
@@ -450,10 +452,11 @@
   onresize={() => downloadsMenu.open && place()}
 />
 
-{#if downloadsMenu.open && anchorRect}
+{#if downloadsPresence.rendered}
   <div
     bind:this={panel}
     class="ui-menu recent-downloads"
+    data-closing={downloadsPresence.closing || undefined}
     role="dialog"
     tabindex="-1"
     aria-label={m.download_recent_title()}
@@ -463,7 +466,7 @@
     style:top={position.top}
     style:width={position.width}
     style:max-height={position.height}
-    use:airspaceCut={{ key: "recent-downloads", active: downloadsMenu.open, radius: 22 }}
+    use:airspaceCut={{ key: "recent-downloads", active: downloadsPresence.rendered, radius: 22 }}
   >
     <div class="content">
       <header>
@@ -644,7 +647,13 @@
     border-radius: var(--radius-menu);
     background: var(--color-float);
     outline: none;
-    animation: none;
+    transform-origin: top right;
+    animation: recent-pop-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .recent-downloads[data-closing="true"] {
+    pointer-events: none;
+    animation: recent-pop-out var(--motion-fast) var(--ease-exit) forwards;
   }
 
   .content {
@@ -653,6 +662,25 @@
     gap: 6px;
     min-height: 0;
     animation: recent-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  .recent-downloads[data-closing="true"] .content {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
+  }
+
+  @keyframes recent-pop-in {
+    from {
+      scale: 0.97;
+      translate: 0 -6px;
+    }
+  }
+
+  @keyframes recent-pop-out {
+    to {
+      scale: 0.97;
+      translate: 0 -4px;
+    }
   }
 
   @keyframes recent-in {

@@ -148,6 +148,7 @@
 
   function opened() {
     naturalWidth = 0;
+    layoutPanel();
     void tick().then(() => {
       layoutPanel();
       startWatching();

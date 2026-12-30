@@ -199,7 +199,7 @@
       background-color var(--motion-fast) var(--ease-out),
       box-shadow var(--motion-fast) var(--ease-out),
       color var(--motion-base) var(--ease-out),
-      scale var(--motion-fast) var(--ease-smooth);
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .browse-tab-grouped {
@@ -337,12 +337,18 @@
     transition:
       opacity var(--motion-fast) var(--ease-out),
       background-color var(--motion-fast) var(--ease-out),
-      color var(--motion-fast) var(--ease-out);
+      color var(--motion-fast) var(--ease-out),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   .tab-close:hover {
     background: var(--row-pressed);
     color: var(--color-text);
+  }
+
+  .tab-close:active {
+    scale: 0.88;
+    transition-duration: var(--motion-instant);
   }
 
   :global([data-close-buttons="always"]) .tab-close,
