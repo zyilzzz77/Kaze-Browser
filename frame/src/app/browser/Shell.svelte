@@ -1640,10 +1640,9 @@
     color: var(--color-label-secondary);
     cursor: default;
     place-items: center;
-    transition:
-      background-color var(--motion-fast) var(--ease-out),
-      color var(--motion-fast) var(--ease-out),
-      scale var(--motion-base) var(--ease-spring);
+    transition-duration: var(--motion-fast), var(--motion-fast), var(--motion-base);
+    transition-property: background-color, color, scale;
+    transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-spring);
   }
 
   .top-new-tab:hover {

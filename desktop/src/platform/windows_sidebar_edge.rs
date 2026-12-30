@@ -96,7 +96,10 @@ fn moved(_: HWND) {
                     edge.last = Some(x);
                     let card = WIDTHS
                         .with(|widths| widths.borrow().get(edge.window.label()).copied())
-                        .map_or_else(|| hidden_card_end(DEFAULT_CARD_COLUMN_WIDTH), hidden_card_end);
+                        .map_or_else(
+                            || hidden_card_end(DEFAULT_CARD_COLUMN_WIDTH),
+                            hidden_card_end,
+                        );
                     (at_edge(x, step, edge.near), x <= card)
                 }
                 None => {
