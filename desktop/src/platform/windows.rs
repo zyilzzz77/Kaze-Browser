@@ -762,8 +762,9 @@ pub fn apply_material(window: &WebviewWindow, dark: bool) -> bool {
     // Use the fallible native adapter directly; the Tauri effect dispatcher
     // discards the underlying DWM error and can falsely report acrylic.
     let preference = crate::material::preference();
-    let chosen = crate::material::windows_material(
+    let chosen = crate::material::windows_material_for_surface(
         preference,
+        crate::material::surface_is_liquid_glass(),
         menus::high_contrast(),
         launcher,
         windows_version::OsVersion::current().build,

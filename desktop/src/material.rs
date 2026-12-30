@@ -42,15 +42,30 @@ impl Preference {
     }
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 pub fn windows_material(
     preference: Preference,
     high_contrast: bool,
     launcher: bool,
     build: u32,
 ) -> Material {
+    windows_material_for_surface(preference, false, high_contrast, launcher, build)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub fn windows_material_for_surface(
+    preference: Preference,
+    liquid_glass_surface: bool,
+    high_contrast: bool,
+    launcher: bool,
+    build: u32,
+) -> Material {
     if high_contrast || preference == Preference::None {
         Material::None
+    } else if liquid_glass_surface && preference == Preference::Auto && build >= 22621 {
+        // Windows 11 22H2+ DWM Acrylic (DWMSBT_TRANSIENTWINDOW) gives outer
+        // browser chrome real frosted translucency without screen-capture APIs.
+        Material::Acrylic
     } else if !launcher && preference == Preference::Auto && build == 22000 {
         // Acrylic uses the slow legacy composition API on Windows 11 21H2.
         Material::Mica
@@ -64,10 +79,23 @@ pub fn windows_material(
 }
 
 static CHOSEN: std::sync::Mutex<Option<Preference>> = std::sync::Mutex::new(None);
+static SURFACE_STYLE: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
 
 /// A change arrives as a projection, possibly ahead of the store's write.
 pub fn choose(value: &str) {
     *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Preference::parse(value));
+}
+
+pub fn choose_surface_style(value: &str) {
+    *SURFACE_STYLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(value == "liquid_glass");
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn surface_is_liquid_glass() -> bool {
+    if let Some(chosen) = *SURFACE_STYLE.lock().unwrap_or_else(|e| e.into_inner()) {
+        return chosen;
+    }
+    crate::app_setting("ui.surface-style").as_deref() == Some("liquid_glass")
 }
 
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
@@ -530,6 +558,30 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn windows_liquid_glass_surface_uses_acrylic_while_respecting_none_and_high_contrast() {
+        assert_eq!(
+            windows_material_for_surface(Preference::Auto, true, false, false, 22621),
+            Material::Acrylic
+        );
+        assert_eq!(
+            windows_material_for_surface(Preference::Auto, true, false, false, 26100),
+            Material::Acrylic
+        );
+        assert_eq!(
+            windows_material_for_surface(Preference::None, true, false, false, 26100),
+            Material::None
+        );
+        assert_eq!(
+            windows_material_for_surface(Preference::Auto, true, true, false, 26100),
+            Material::None
+        );
+        assert_eq!(
+            windows_material_for_surface(Preference::Mica, true, false, false, 26100),
+            Material::Mica
+        );
     }
 
     #[test]

@@ -7926,6 +7926,10 @@ fn finish_browser_setup(
             if let Some(value) = id.strip_prefix("preference.ui.material=") {
                 apply_native_material(&emit_handle, value);
             }
+            if let Some(value) = id.strip_prefix("preference.ui.surface-style=") {
+                material::choose_surface_style(value);
+                reinstall_native_materials(&emit_handle);
+            }
             if let Some((key, value)) = id
                 .strip_prefix("preference.")
                 .and_then(|rest| rest.split_once('='))

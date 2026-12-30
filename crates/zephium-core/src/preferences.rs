@@ -10,6 +10,9 @@ pub const KEYS: &[&str] = &[
     "sidebar.width",
     "ui.accent",
     "ui.material",
+    "ui.surface-style",
+    "ui.glass-intensity",
+    "ui.glass-refraction",
     "ui.reduce-motion",
     "ui.smooth-scroll",
     "ui.smooth-scroll-intensity",
@@ -395,6 +398,9 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
             value,
             "auto" | "liquid_glass" | "vibrancy" | "acrylic" | "mica" | "mica_alt" | "none"
         ),
+        "ui.surface-style" => matches!(value, "default" | "liquid_glass"),
+        "ui.glass-intensity" => matches!(value, "subtle" | "balanced" | "deep"),
+        "ui.glass-refraction" => matches!(value, "true" | "false"),
         "ui.newtab-background" => matches!(value, "sky" | "image" | "theme" | "media"),
         // An admitted local blob, never a URL or a filesystem path. The media
         // protocol resolves it only inside the current profile's store.
@@ -1425,5 +1431,18 @@ mod tests {
             assert!(value_allowed("ui.newtab-weather-glass", glass));
         }
         assert!(!value_allowed("ui.newtab-weather-glass", "acrylic"));
+
+        for style in ["default", "liquid_glass"] {
+            assert!(value_allowed("ui.surface-style", style));
+        }
+        assert!(!value_allowed("ui.surface-style", "glass"));
+        for intensity in ["subtle", "balanced", "deep"] {
+            assert!(value_allowed("ui.glass-intensity", intensity));
+        }
+        assert!(!value_allowed("ui.glass-intensity", "extreme"));
+        for refract in ["true", "false"] {
+            assert!(value_allowed("ui.glass-refraction", refract));
+        }
+        assert!(!value_allowed("ui.glass-refraction", "yes"));
     }
 }
