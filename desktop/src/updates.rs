@@ -659,11 +659,11 @@ pub(crate) fn finish_after_exit(clean: bool) {
 #[cfg(target_os = "windows")]
 fn explain_deferred_update() {
     rfd::MessageDialog::new()
-        .set_title(menu_text::label("Zephium update postponed"))
+        .set_title(menu_text::label("Kaze update postponed"))
         .set_level(rfd::MessageLevel::Warning)
         .set_description(menu_text::message(
             "native_update_postponed_message",
-            "Zephium could not finish the update safely. The downloaded update has been kept. Open Zephium again to retry from Settings → About.",
+            "Kaze could not finish the update safely. The downloaded update has been kept. Open Kaze again to retry from Settings → About.",
         ))
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
@@ -772,7 +772,7 @@ mod tests {
             .split("/// Opens the system")
             .next()
             .unwrap();
-        assert!(dialog.contains(".set_title(menu_text::label(\"Zephium update postponed\"))"));
+        assert!(dialog.contains(".set_title(menu_text::label(\"Kaze update postponed\"))"));
         assert!(dialog.contains(".set_description(menu_text::message("));
         assert!(dialog.contains("\"native_update_postponed_message\""));
     }

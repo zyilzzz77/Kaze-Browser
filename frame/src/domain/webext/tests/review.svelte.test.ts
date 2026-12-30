@@ -89,11 +89,7 @@ beforeEach(() => {
 });
 
 function storeLabel(state: WebExtensionStoreButtonState): string {
-  return state === "remove"
-    ? "Remove from Kaze"
-    : state === "adding"
-      ? "Adding…"
-      : "Add to Kaze";
+  return state === "remove" ? "Remove from Kaze" : state === "adding" ? "Adding…" : "Add to Kaze";
 }
 
 function shownStoreButton() {

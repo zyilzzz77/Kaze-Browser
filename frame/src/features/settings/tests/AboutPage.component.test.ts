@@ -40,6 +40,7 @@ vi.mock("$shared/ipc/bindings", async () => {
     diagnosticsReport: native.report,
     diagnosticsShowLogs: native.logs,
     keymapReset: native.resetKeys,
+    updaterGetInfo: async () => null,
   });
 });
 
@@ -205,16 +206,14 @@ test.each(["macOS 26.1.0", "Windows 11", null])(
   },
 );
 
-test("the links open Zephium's own pages in a tab", async () => {
+test("the links open Kaze's own pages in a tab", async () => {
   native.status = { state: "upToDate" };
   const screen = await render(AboutPage);
-  const links = screen.getByRole("navigation", { name: "Zephium on the web" });
+  const links = screen.getByRole("navigation", { name: "Kaze on the web" });
   for (const [name, url] of [
-    ["Website", "https://zephium.app"],
-    [IS_MAC ? "Docs" : "Help", "https://zephium.app/docs"],
-    ["GitHub", "https://github.com/zephium-browser/Zephium"],
-    ["Discord", "https://discord.gg/tyveTUyEp7"],
-    ["YouTube", "https://www.youtube.com/@crynta"],
+    ["Website", "https://github.com/zyilzzz77/Kaze-Browser"],
+    [IS_MAC ? "Docs" : "Help", "https://github.com/zyilzzz77/Kaze-Browser#readme"],
+    ["GitHub", "https://github.com/zyilzzz77/Kaze-Browser"],
   ] as const) {
     await links.getByRole("link", { name }).click();
     expect(native.openUrl).toHaveBeenLastCalledWith(url, true);

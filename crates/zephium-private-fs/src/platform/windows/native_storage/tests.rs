@@ -149,7 +149,11 @@ mod validation {
         ));
         assert!(security::snapshot(&directory).unwrap() == before);
         assert_eq!(std::fs::read(payload).unwrap(), b"exact fixture bytes");
-        assert!(!fixture.path().join(ANCHOR).join("io.kazebrowser.app").exists());
+        assert!(!fixture
+            .path()
+            .join(ANCHOR)
+            .join("io.kazebrowser.app")
+            .exists());
     }
 
     #[test]

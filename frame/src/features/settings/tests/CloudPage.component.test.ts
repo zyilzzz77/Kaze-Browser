@@ -336,7 +336,7 @@ test("a list that cannot be read can be asked for again, and may be empty", asyn
   await expect.element(page.getByRole("dialog").getByRole("alert")).toHaveTextContent("koneksi");
   native.list.mockResolvedValue({ status: "ok", data: [] });
   await button("Coba lagi").click();
-  await expect.element(page.getByText(/Belum ada backup Zephium/)).toBeVisible();
+  await expect.element(page.getByText(/Belum ada backup Kaze/)).toBeVisible();
   await expect.element(button("Import")).toBeDisabled();
 });
 

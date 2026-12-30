@@ -78,7 +78,7 @@ fn legacy_v1_zephium_vault_still_decrypts() {
         .hash_password_into(PHRASE.as_bytes(), &salt, &mut raw_key)
         .unwrap();
     let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &raw_key).unwrap());
-    let mut aad = b"zephium-vault\01\0argon2id\065536\03\01\0aes-256-gcm\0".to_vec();
+    let mut aad = b"zephium-vault\x001\x00argon2id\x0065536\x003\x001\x00aes-256-gcm\x00".to_vec();
     aad.extend_from_slice(&salt);
     let mut sealed = LOGINS.to_vec();
     key.seal_in_place_append_tag(

@@ -157,7 +157,7 @@ test("lazy-loads Gallery, scopes Bing errors to Gallery, previews without saving
 
   // 2. Clicking a theme enters Preview Mode with 0 preference writes
   await screen.getByRole("button", { name: "Deep Space" }).click();
-  expect(currentPreview?.kind).toBe("theme");
+  expect((currentPreview as StartPagePreview)?.kind).toBe("theme");
   expect(native.setCalls).toHaveLength(0);
   await expect.element(screen.getByRole("button", { name: "Apply" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeVisible();

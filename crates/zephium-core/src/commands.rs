@@ -145,7 +145,7 @@ pub const REGISTRY: &[CommandSpec] = &[
     // nothing, so they stay out of the menus.
     command(
         "mini.openInMain",
-        "Open Mini Window in Zephium",
+        "Open Mini Window in Kaze",
         Keys::same("CmdOrCtrl+O"),
         Group::Keys,
     ),

@@ -79,7 +79,9 @@ describe("Start Page weather & GIF pause helpers", () => {
 
   test("builds safe kaze-media routes for Start Page backgrounds, addons, and thumbnails matching CSP", () => {
     const bg = startpageBgUrl("abc123.gif", false);
-    expect(bg).toMatch(/^(kaze-media:\/\/localhost|http:\/\/kaze-media\.localhost)\/startpage\/bg\/abc123\.gif$/u);
+    expect(bg).toMatch(
+      /^(kaze-media:\/\/localhost|http:\/\/kaze-media\.localhost)\/startpage\/bg\/abc123\.gif$/u,
+    );
     expect(startpageBgUrl("abc123.gif", true)).toMatch(
       /^(kaze-media:\/\/localhost|http:\/\/kaze-media\.localhost)\/startpage\/bg\/abc123\.gif\?still=1$/u,
     );

@@ -90,7 +90,11 @@ pub(super) fn is_sensitive_path(path: &Path) -> bool {
     // 1. Kaze & legacy Zephium profile / vault directories
     if let Ok(appdata) = std::env::var("APPDATA") {
         let base = appdata.trim_end_matches('\\');
-        for dir in ["io.kazebrowser.app", "io.kazebrowser.app.dev", "app.zephium"] {
+        for dir in [
+            "io.kazebrowser.app",
+            "io.kazebrowser.app.dev",
+            "app.zephium",
+        ] {
             let roaming = format!("{base}\\{dir}")
                 .replace('/', "\\")
                 .to_ascii_lowercase();
