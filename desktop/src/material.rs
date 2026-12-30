@@ -62,7 +62,7 @@ pub fn windows_material_for_surface(
 ) -> Material {
     if high_contrast || preference == Preference::None {
         Material::None
-    } else if liquid_glass_surface && preference == Preference::Auto && build >= 22621 {
+    } else if liquid_glass_surface && preference != Preference::None && build >= 22621 {
         // Windows 11 22H2+ DWM Acrylic (DWMSBT_TRANSIENTWINDOW) gives outer
         // browser chrome real frosted translucency without screen-capture APIs.
         Material::Acrylic
@@ -580,7 +580,7 @@ mod tests {
         );
         assert_eq!(
             windows_material_for_surface(Preference::Mica, true, false, false, 26100),
-            Material::Mica
+            Material::Acrylic
         );
     }
 

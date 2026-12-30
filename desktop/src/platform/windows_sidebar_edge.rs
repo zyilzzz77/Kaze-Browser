@@ -21,6 +21,9 @@ use super::pointer;
 use crate::edge_reach::at_edge;
 use zephium_core::layout::hidden_card_end;
 
+/// Default sidebar column width used before the first `column_width` report.
+const DEFAULT_CARD_COLUMN_WIDTH: f64 = 240.0;
+
 struct Edge {
     window: WebviewWindow,
     hwnd: HWND,
@@ -93,7 +96,7 @@ fn moved(_: HWND) {
                     edge.last = Some(x);
                     let card = WIDTHS
                         .with(|widths| widths.borrow().get(edge.window.label()).copied())
-                        .map_or(0.0, hidden_card_end);
+                        .map_or_else(|| hidden_card_end(DEFAULT_CARD_COLUMN_WIDTH), hidden_card_end);
                     (at_edge(x, step, edge.near), x <= card)
                 }
                 None => {

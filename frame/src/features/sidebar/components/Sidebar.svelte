@@ -570,6 +570,47 @@
     else if (away) clearTimeout(linger);
   }
   $effect(() => {
+    if (!away || (!peeking && !chromeRaised) || !aside) return;
+    const node = aside;
+    const onDocMove = (event: PointerEvent) => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const outside =
+        event.clientX > rect.right ||
+        event.clientX < rect.left ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom;
+      if (!outside) return;
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        node.contains(target)
+      ) {
+        return;
+      }
+      pointerIn = false;
+      atEdge = false;
+      overCard = false;
+      if (!needed() && !linger) release();
+    };
+    const observer = new MutationObserver(() => {
+      if (away && (peeking || chromeRaised) && !pointerIn && !atEdge && !overCard && !needed()) {
+        release();
+      }
+    });
+    observer.observe(node, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-open"],
+    });
+    document.addEventListener("pointermove", onDocMove, { passive: true });
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("pointermove", onDocMove);
+    };
+  });
+
+  $effect(() => {
     // Leaving the window lets the card go too, wherever it was left from.
     const out = () => {
       pointerIn = false;
@@ -639,8 +680,18 @@
     // keyboard, can come without an enter; the first move inside counts.
     if (!pointerIn) entered();
   }}
-  onpointerleave={() => {
+  onpointerleave={(event: PointerEvent) => {
     pointerIn = false;
+    if (aside) {
+      const rect = aside.getBoundingClientRect();
+      if (
+        rect.width > 0 &&
+        (event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)
+      ) {
+        atEdge = false;
+        overCard = false;
+      }
+    }
     if (away && (peeking || chromeRaised)) release();
   }}
   onfocusout={(event: FocusEvent) => {

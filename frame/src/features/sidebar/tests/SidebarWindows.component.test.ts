@@ -70,3 +70,45 @@ test("the card begins at the page's own edge, with its other insets kept", async
   expect([style.top, style.bottom]).toEqual(["8px", "8px"]);
   expect([style.paddingLeft, style.paddingRight]).toEqual(["8px", "8px"]);
 });
+
+test("leaving past the card right edge closes even if native overCard is stale", async () => {
+  const aside = await cardOut();
+  const rect = aside.getBoundingClientRect();
+  aside.dispatchEvent(
+    new PointerEvent("pointerleave", {
+      clientX: rect.right + 40,
+      clientY: rect.top + 40,
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(aside.dataset.peek).toBeUndefined();
+});
+
+test("moving pointer over the document outside the peeking card closes it", async () => {
+  const aside = await cardOut();
+  const rect = aside.getBoundingClientRect();
+  document.dispatchEvent(
+    new PointerEvent("pointermove", {
+      clientX: rect.right + 120,
+      clientY: rect.top + 80,
+      bubbles: true,
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(aside.dataset.peek).toBeUndefined();
+});
+
+test("closing a disclosure panel after the pointer already left closes the peeking card", async () => {
+  const aside = await cardOut();
+  const panel = document.createElement("div");
+  panel.className = "ui-disclosure-panel";
+  panel.dataset.open = "true";
+  aside.appendChild(panel);
+  native(false, false);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(aside.dataset.peek).toBe("true");
+  panel.dataset.open = "false";
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(aside.dataset.peek).toBeUndefined();
+  panel.remove();
+});
