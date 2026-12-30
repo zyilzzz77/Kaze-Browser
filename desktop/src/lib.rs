@@ -2068,6 +2068,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             startpage_gallery::startpage_gallery_bing,
             startpage_gallery::startpage_gallery_wallhaven,
             startpage_gallery::startpage_gallery_curated,
+            startpage_gallery::startpage_gallery_search_all,
             startpage_gallery::startpage_gallery_cache_thumb,
             startpage_gallery::startpage_gallery_apply,
             launcher_search,

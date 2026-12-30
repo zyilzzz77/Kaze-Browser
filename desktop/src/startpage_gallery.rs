@@ -1,17 +1,22 @@
 //! Pure-Rust On-Demand Start Page Media Gallery:
-//! - Bing Daily UHD Wallpaper (`www.bing.com`, 6-hour atomic metadata cache, strict `urlbase` guard)
-//! - Wallhaven Public SFW Search (`wallhaven.cc`, hardcoded `purity=100` SFW-only)
-//! - Curated GitHub Lightweight WebP & Animated GIF collections (`raw.githubusercontent.com` static index)
-//! - Bounded `<= 50 MiB` LRU thumbnail cache served via `zephium-media://localhost/startpage/thumb/<key>`
-//! - Zero background polling, lazy `OnceLock<reqwest::Client>` (`rustls`, `pool_idle_timeout(30s)`),
-//!   per-hop redirect guard, streaming size caps, and magic-byte + `image::Limits` verification.
+//! - Bing Daily UHD Wallpaper (official Bing HTTPS allowlist, IPv4 fallback with identical
+//!   redirect & anti-SSRF DNS guards, 6-hour atomic metadata cache, strict `urlbase` guard)
+//! - Wallhaven Public SFW Search (`wallhaven.cc`, hardcoded `purity=100` SFW-only, `anime_japan` preset)
+//! - Curated GitHub Anime Japan, Catppuccin WebP, Nordic (MIT), & Animated GIF static index
+//!   (`raw.githubusercontent.com` pinned to audited commit SHAs, zero bundled third-party media)
+//! - Unified Cross-Source Search (`startpage_gallery_search_all`) querying local, curated, Bing,
+//!   and Wallhaven SFW in parallel via `tokio::join!` with per-source error isolation
+//! - Bounded `<= 50 MiB` LRU thumbnail cache (`spawn_blocking` 640px downscale under `image::Limits`)
+//!   served via `zephium-media://localhost/startpage/thumb/<key>`
 
 use std::collections::HashSet;
-use std::net::IpAddr;
+use std::io::Cursor;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use image::{ImageFormat, ImageReader};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -20,8 +25,8 @@ use url::Url;
 
 use crate::startpage_theme::{
     backgrounds_dir, extract_gif_first_frame_png, sniff_startpage_media, startpage_root,
-    store_background_in_dir, valid_plain_filename, validate_image_bytes, StartPageBackgroundResult,
-    MAX_GIF_BYTES, MAX_STATIC_IMAGE_BYTES,
+    store_background_in_dir, strict_image_limits, valid_plain_filename, validate_image_bytes,
+    StartPageBackgroundResult, MAX_GIF_BYTES, MAX_STATIC_IMAGE_BYTES,
 };
 use crate::{authorize, CallerPolicy};
 
@@ -29,19 +34,30 @@ const GALLERY_INDEX_JSON: &str = include_str!("startpage_gallery_index.json");
 
 /// Hard streaming cap for JSON API responses: 1 MiB.
 const MAX_JSON_BYTES: usize = 1024 * 1024;
-/// Hard streaming cap for thumbnails: 2 MiB.
+/// Hard streaming cap when fetching a static image to generate a downscaled thumbnail: 8 MiB.
+const MAX_THUMB_SOURCE_BYTES: usize = 8 * 1024 * 1024;
+/// Hard cap for thumbnails stored on disk in `thumb-cache/`: 2 MiB.
 const MAX_THUMB_BYTES: usize = 2 * 1024 * 1024;
+/// Target max width for generated JPEG thumbnails in `thumb-cache/`.
+const THUMB_MAX_WIDTH: u32 = 640;
 /// Maximum thumbnail LRU cache disk budget: 50 MiB.
 const MAX_THUMB_CACHE_BYTES: u64 = 50 * 1024 * 1024;
 /// Bing Daily metadata cache TTL: 6 hours.
 const BING_CACHE_TTL_SECS: u64 = 6 * 60 * 60;
 /// Maximum HTTP redirects allowed within strict host allowlist.
 const MAX_REDIRECT_HOPS: usize = 3;
-/// Hard HTTP request timeout: 12 seconds.
-const REQUEST_TIMEOUT_SECS: u64 = 12;
+/// Realistic connect timeout (handles Akamai/Bing multi-CNAME DNS resolution): 8 seconds.
+const CONNECT_TIMEOUT_SECS: u64 = 8;
+/// Hard HTTP request timeout: 15 seconds.
+const REQUEST_TIMEOUT_SECS: u64 = 15;
 
 const ALLOWED_FULL_HOSTS: &[&str] = &[
     "www.bing.com",
+    "bing.com",
+    "cn.bing.com",
+    "www2.bing.com",
+    "www4.bing.com",
+    "th.bing.com",
     "wallhaven.cc",
     "th.wallhaven.cc",
     "w.wallhaven.cc",
@@ -50,11 +66,17 @@ const ALLOWED_FULL_HOSTS: &[&str] = &[
 
 const ALLOWED_THUMB_HOSTS: &[&str] = &[
     "www.bing.com",
+    "bing.com",
+    "cn.bing.com",
+    "www2.bing.com",
+    "www4.bing.com",
+    "th.bing.com",
     "th.wallhaven.cc",
     "raw.githubusercontent.com",
 ];
 
 static GALLERY_HTTP: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+static GALLERY_HTTP_IPV4: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 static CURATED_INDEX: OnceLock<CuratedIndex> = OnceLock::new();
 
 // ── Public IPC Types ────────────────────────────────────────────────────
@@ -98,7 +120,7 @@ pub(crate) struct WallhavenQuery {
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CuratedQuery {
-    /// `"webp"` or `"gif"`.
+    /// `"anime_japan"`, `"webp"`, or `"gif"`.
     pub kind: String,
     pub collection: String,
     pub query: String,
@@ -115,13 +137,82 @@ pub(crate) struct GalleryThumbResult {
     pub too_large: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UnifiedGalleryQuery {
+    pub query: String,
+    /// `"all"`, `"anime_japan"`, `"webp"`, `"gif"`, `"wallhaven"`, `"bing"`, or `"local"`.
+    pub source: String,
+    /// Optional Wallhaven category preset (`"all"`, `"anime_japan"`, `"minimal"`, `"dark"`, ...).
+    pub wallhaven_category: String,
+    pub page: u32,
+    pub page_size: u32,
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UnifiedWallpaperItem {
+    pub id: String,
+    pub title: String,
+    /// `"local"`, `"anime_japan"`, `"catppuccin"`, `"nordic"`, `"gif"`, `"bing"`, or `"wallhaven"`.
+    pub source: String,
+    /// `"image"` or `"gif"`.
+    pub media_kind: String,
+    /// Remote thumbnail URL (to hydrate via `startpage_gallery_cache_thumb`) or empty for local items.
+    pub thumb_url: String,
+    /// Local background filename served via `zephium-media://localhost/startpage/bg/<local_bg_id>`.
+    pub local_bg_id: Option<String>,
+    /// Full remote URL for online items, or local `bg_id` for local items.
+    pub apply_ref: String,
+    pub attribution: String,
+    pub source_url: String,
+    pub license: String,
+    pub size_bytes: Option<f64>,
+    pub resolution: Option<String>,
+    pub copyright: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UnifiedSourceCounts {
+    pub all: u32,
+    pub local: u32,
+    pub anime_japan: u32,
+    pub webp: u32,
+    pub gif: u32,
+    pub bing: u32,
+    pub wallhaven: u32,
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GallerySourceWarning {
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UnifiedGalleryPage {
+    pub items: Vec<UnifiedWallpaperItem>,
+    pub total: u32,
+    pub page: u32,
+    pub has_more: bool,
+    pub source_counts: UnifiedSourceCounts,
+    pub source_warnings: Vec<GallerySourceWarning>,
+}
+
 // ── Internal Index & Cache Structs ──────────────────────────────────────
 
 #[derive(Deserialize)]
 struct CuratedIndex {
     #[allow(dead_code)]
     schema_version: u32,
+    #[serde(default)]
+    anime_japan: Vec<CuratedEntry>,
+    #[serde(default)]
     webp: Vec<CuratedEntry>,
+    #[serde(default)]
     gifs: Vec<CuratedEntry>,
 }
 
@@ -137,6 +228,10 @@ struct CuratedEntry {
     full_url: String,
     is_gif: bool,
     size_bytes: Option<u64>,
+    #[serde(default)]
+    resolution: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -146,7 +241,7 @@ struct BingCacheFile {
     items: Vec<GalleryMediaItem>,
 }
 
-// ── Security Guards ─────────────────────────────────────────────────────
+// ── Security Guards & Anti-SSRF DNS Resolver ────────────────────────────
 
 fn is_disallowed_ip(ip: IpAddr) -> bool {
     match ip {
@@ -209,7 +304,48 @@ pub(crate) fn valid_bing_urlbase(urlbase: &str) -> bool {
     })
 }
 
-fn build_http_client(allow_test_loopback: bool) -> Result<reqwest::Client, String> {
+/// DNS resolver shared identically by both primary and IPv4-fallback `reqwest::Client` instances.
+/// Rejects any DNS answer that resolves to loopback, private, link-local, CGNAT, or multicast IPs.
+struct GalleryDnsResolver {
+    ipv4_only: bool,
+}
+
+impl reqwest::dns::Resolve for GalleryDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        let ipv4_only = self.ipv4_only;
+        Box::pin(async move {
+            let addrs = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<SocketAddr>> {
+                let resolved: Vec<SocketAddr> = (host.as_str(), 0)
+                    .to_socket_addrs()?
+                    .filter(|addr| !ipv4_only || addr.is_ipv4())
+                    .collect();
+                if resolved.is_empty() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "no usable DNS address",
+                    ));
+                }
+                if resolved.iter().any(|addr| is_disallowed_ip(addr.ip())) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "DNS resolved to disallowed non-public IP",
+                    ));
+                }
+                Ok(resolved)
+            })
+            .await
+            .map_err(|_| std::io::Error::other("DNS resolver task failed"))??;
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+fn build_http_client(
+    allow_test_loopback: bool,
+    ipv4_only: bool,
+) -> Result<reqwest::Client, String> {
     let policy = Policy::custom(move |attempt| {
         if attempt.previous().len() >= MAX_REDIRECT_HOPS {
             return attempt.error("too many redirects");
@@ -226,28 +362,67 @@ fn build_http_client(allow_test_loopback: bool) -> Result<reqwest::Client, Strin
             attempt.error("redirect host disallowed")
         }
     });
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .user_agent(concat!("Zephium/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(4))
+        .https_only(!allow_test_loopback)
+        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .pool_idle_timeout(Duration::from_secs(30))
-        .redirect(policy)
-        .build()
-        .map_err(|e| e.to_string())
+        .redirect(policy);
+    if !allow_test_loopback {
+        builder = builder.dns_resolver(Arc::new(GalleryDnsResolver { ipv4_only }));
+    }
+    if ipv4_only {
+        builder = builder.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    }
+    builder.build().map_err(|e| e.to_string())
 }
 
 fn shared_http() -> Result<reqwest::Client, String> {
     GALLERY_HTTP
-        .get_or_init(|| build_http_client(false))
+        .get_or_init(|| build_http_client(false, false))
         .clone()
 }
 
-async fn fetch_bounded(
+fn shared_http_ipv4() -> Result<reqwest::Client, String> {
+    GALLERY_HTTP_IPV4
+        .get_or_init(|| build_http_client(false, true))
+        .clone()
+}
+
+fn friendly_network_error(source_tag: &str) -> String {
+    match source_tag {
+        "bing" => {
+            "Couldn't reach Bing Daily right now. Check your connection or try again.".to_owned()
+        }
+        "wallhaven" => {
+            "Couldn't reach Wallhaven right now. Check your connection or try again.".to_owned()
+        }
+        _ => {
+            "Couldn't download wallpaper right now. Check your connection or try again.".to_owned()
+        }
+    }
+}
+
+async fn send_once(
     client: &reqwest::Client,
+    url: &Url,
+    accept_json: bool,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let mut req = client.get(url.clone());
+    if accept_json {
+        req = req.header(reqwest::header::ACCEPT, "application/json");
+    }
+    req.send().await
+}
+
+async fn fetch_bounded(
     url: Url,
     max_bytes: usize,
     allow_test_loopback: bool,
     thumb_only: bool,
+    accept_json: bool,
+    source_tag: &str,
 ) -> Result<Vec<u8>, String> {
     if !allow_test_loopback {
         let ok = if thumb_only {
@@ -256,16 +431,49 @@ async fn fetch_bounded(
             is_allowed_gallery_url(&url)
         };
         if !ok {
-            return Err("gallery URL host refused by security policy".to_owned());
+            return Err("Gallery URL host refused by security policy.".to_owned());
         }
     }
-    let mut resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("network error: {e}"))?;
+    let primary = if allow_test_loopback {
+        build_http_client(true, false)?
+    } else {
+        shared_http().map_err(|_| friendly_network_error(source_tag))?
+    };
+
+    let mut resp = match send_once(&primary, &url, accept_json).await {
+        Ok(r) => r,
+        Err(first_err)
+            if !allow_test_loopback
+                && (first_err.is_connect() || first_err.is_timeout() || first_err.is_request()) =>
+        {
+            crate::write_diagnostic(format_args!(
+                "startpage-gallery source={source_tag} primary_failed={first_err}; retrying_ipv4"
+            ));
+            let ipv4 = shared_http_ipv4().map_err(|_| friendly_network_error(source_tag))?;
+            match send_once(&ipv4, &url, accept_json).await {
+                Ok(r) => r,
+                Err(second_err) => {
+                    crate::write_diagnostic(format_args!(
+                        "startpage-gallery source={source_tag} ipv4_failed={second_err}"
+                    ));
+                    return Err(friendly_network_error(source_tag));
+                }
+            }
+        }
+        Err(err) => {
+            crate::write_diagnostic(format_args!(
+                "startpage-gallery source={source_tag} request_failed={err}"
+            ));
+            return Err(friendly_network_error(source_tag));
+        }
+    };
+
     if !resp.status().is_success() {
-        return Err(format!("server returned HTTP {}", resp.status().as_u16()));
+        let code = resp.status().as_u16();
+        crate::write_diagnostic(format_args!(
+            "startpage-gallery source={source_tag} http_status={code}"
+        ));
+        return Err(friendly_network_error(source_tag));
     }
     if let Some(len) = resp.content_length() {
         if len > max_bytes as u64 {
@@ -273,11 +481,12 @@ async fn fetch_bounded(
         }
     }
     let mut buf = Vec::with_capacity(8192.min(max_bytes));
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("stream error: {e}"))?
-    {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
+        crate::write_diagnostic(format_args!(
+            "startpage-gallery source={source_tag} stream_failed={e}"
+        ));
+        friendly_network_error(source_tag)
+    })? {
         if buf.len().saturating_add(chunk.len()) > max_bytes {
             return Err("RESPONSE_TOO_LARGE".to_owned());
         }
@@ -321,7 +530,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-// ── Thumbnail LRU Cache (<= 50 MiB) ─────────────────────────────────────
+// ── Thumbnail LRU Cache (<= 50 MiB, spawn_blocking 640px downscale) ─────
 
 fn thumb_cache_dir(app: &AppHandle) -> Option<PathBuf> {
     startpage_root(app).map(|d| d.join("thumb-cache"))
@@ -360,6 +569,44 @@ fn prune_thumb_cache(dir: &Path, max_bytes: u64) {
     }
 }
 
+/// Downscale a validated static image to `<= THUMB_MAX_WIDTH`px JPEG under `strict_image_limits()`.
+/// Must only be invoked inside `tokio::task::spawn_blocking`.
+fn prepare_thumb_bytes(bytes: Vec<u8>) -> Option<(Vec<u8>, &'static str)> {
+    let kind = validate_image_bytes(&bytes).ok()?;
+    if kind.is_gif() {
+        let poster = extract_gif_first_frame_png(&bytes).ok()?;
+        return (poster.len() <= MAX_THUMB_BYTES).then_some((poster, "png"));
+    }
+    let fmt = match kind {
+        crate::startpage_theme::StartPageMediaKind::Png => Some(ImageFormat::Png),
+        crate::startpage_theme::StartPageMediaKind::Jpeg => Some(ImageFormat::Jpeg),
+        crate::startpage_theme::StartPageMediaKind::Webp => Some(ImageFormat::WebP),
+        _ => None,
+    };
+    if let Some(fmt) = fmt {
+        let mut dim_reader = ImageReader::with_format(Cursor::new(&bytes), fmt);
+        dim_reader.limits(strict_image_limits());
+        if let Ok((w, h)) = dim_reader.into_dimensions() {
+            if w > THUMB_MAX_WIDTH || bytes.len() > MAX_THUMB_BYTES {
+                let mut dec_reader = ImageReader::with_format(Cursor::new(&bytes), fmt);
+                dec_reader.limits(strict_image_limits());
+                let decoded = dec_reader.decode().ok()?;
+                let target_w = w.min(THUMB_MAX_WIDTH).max(1);
+                let target_h = ((u64::from(h) * u64::from(target_w)).div_ceil(u64::from(w.max(1))))
+                    .clamp(1, u64::from(THUMB_MAX_WIDTH)) as u32;
+                let resized =
+                    decoded.resize_exact(target_w, target_h, image::imageops::FilterType::Triangle);
+                let mut out = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82)
+                    .encode_image(&resized.to_rgb8())
+                    .ok()?;
+                return (out.len() <= MAX_THUMB_BYTES).then_some((out, "jpg"));
+            }
+        }
+    }
+    (bytes.len() <= MAX_THUMB_BYTES).then_some((bytes, kind.ext()))
+}
+
 /// Serve `startpage/thumb/<key>` from `%APPDATA%\app.zephium\startpage\thumb-cache\`.
 pub(crate) fn serve_thumb(app: &AppHandle, key: &str) -> Option<(Vec<u8>, &'static str)> {
     if !valid_plain_filename(key) {
@@ -393,7 +640,7 @@ struct BingApiImage {
 
 fn parse_bing_response(bytes: &[u8]) -> Result<Vec<GalleryMediaItem>, String> {
     let parsed: BingApiResponse =
-        serde_json::from_slice(bytes).map_err(|_| "invalid Bing Daily JSON".to_owned())?;
+        serde_json::from_slice(bytes).map_err(|_| "Couldn't read Bing Daily feed.".to_owned())?;
     let mut items = Vec::new();
     for img in parsed.images.unwrap_or_default() {
         let Some(urlbase) = img.urlbase.as_deref() else {
@@ -441,6 +688,35 @@ fn read_bing_cache(path: &Path, now: u64) -> Option<Vec<GalleryMediaItem>> {
     }
 }
 
+async fn load_bing_items(
+    app: &AppHandle,
+    force_refresh: bool,
+) -> Result<Vec<GalleryMediaItem>, String> {
+    let cache_path = startpage_root(app).map(|d| d.join("bing-cache.json"));
+    let now = now_unix();
+    if !force_refresh {
+        if let Some(path) = cache_path.as_deref() {
+            if let Some(items) = read_bing_cache(path, now) {
+                return Ok(items);
+            }
+        }
+    }
+    let url = Url::parse("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US")
+        .map_err(|_| friendly_network_error("bing"))?;
+    let bytes = fetch_bounded(url, MAX_JSON_BYTES, false, false, true, "bing").await?;
+    let items = parse_bing_response(&bytes)?;
+    if let Some(path) = cache_path.as_deref() {
+        if let Ok(encoded) = serde_json::to_vec(&BingCacheFile {
+            schema_version: 1,
+            fetched_at_unix: now,
+            items: items.clone(),
+        }) {
+            let _ = write_atomic(path, &encoded);
+        }
+    }
+    Ok(items)
+}
+
 // ── Wallhaven SFW-Only Parser ───────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -482,8 +758,13 @@ fn build_wallhaven_url(base: &str, q: &WallhavenQuery) -> Result<Url, String> {
         _ => "toplist",
     };
     let mut search_term = q.query.trim().chars().take(64).collect::<String>();
+    let categories_mask = match q.category.as_str() {
+        "anime_japan" | "anime" => Some("010"),
+        _ => None,
+    };
     if search_term.is_empty() && !q.category.is_empty() && q.category != "all" {
         let preset = match q.category.as_str() {
+            "anime_japan" => "japan scenery",
             "minimal" => "minimalism",
             "dark" => "dark",
             "nature" => "nature landscape",
@@ -500,6 +781,9 @@ fn build_wallhaven_url(base: &str, q: &WallhavenQuery) -> Result<Url, String> {
         let mut pairs = url.query_pairs_mut();
         // Hardcoded SFW-only (`purity=100`): non-overridable from frontend.
         pairs.append_pair("purity", "100");
+        if let Some(mask) = categories_mask {
+            pairs.append_pair("categories", mask);
+        }
         pairs.append_pair("sorting", sorting);
         pairs.append_pair("atleast", "1920x1080");
         pairs.append_pair("ratios", "16x9,16x10,21x9");
@@ -513,7 +797,7 @@ fn build_wallhaven_url(base: &str, q: &WallhavenQuery) -> Result<Url, String> {
 
 fn parse_wallhaven_response(bytes: &[u8], page: u32) -> Result<GalleryPageView, String> {
     let parsed: WallhavenApiResponse =
-        serde_json::from_slice(bytes).map_err(|_| "invalid Wallhaven JSON".to_owned())?;
+        serde_json::from_slice(bytes).map_err(|_| "Couldn't read Wallhaven results.".to_owned())?;
     let mut items = Vec::new();
     for item in parsed.data.unwrap_or_default() {
         // Double-check SFW purity on the response payload as defense in depth.
@@ -536,7 +820,7 @@ fn parse_wallhaven_response(bytes: &[u8], page: u32) -> Result<GalleryPageView, 
         }
         items.push(GalleryMediaItem {
             id: format!("wh-{}", item.id),
-            title: format!("Wallhaven {}", item.id),
+            title: format!("Wallhaven {}", item.id.to_ascii_uppercase()),
             collection: item.category.unwrap_or_else(|| "general".into()),
             source: "Wallhaven SFW".into(),
             source_url: item.url.unwrap_or_else(|| "https://wallhaven.cc".into()),
@@ -568,11 +852,110 @@ fn parse_wallhaven_response(bytes: &[u8], page: u32) -> Result<GalleryPageView, 
 fn curated_index() -> &'static CuratedIndex {
     CURATED_INDEX.get_or_init(|| {
         serde_json::from_str(GALLERY_INDEX_JSON).unwrap_or(CuratedIndex {
-            schema_version: 1,
+            schema_version: 2,
+            anime_japan: Vec::new(),
             webp: Vec::new(),
             gifs: Vec::new(),
         })
     })
+}
+
+fn matches_tokens(tokens: &[String], haystacks: &[&str]) -> bool {
+    if tokens.is_empty() {
+        return true;
+    }
+    tokens.iter().all(|tok| {
+        haystacks
+            .iter()
+            .any(|h| h.to_ascii_lowercase().contains(tok.as_str()))
+    })
+}
+
+fn entry_matches(entry: &CuratedEntry, tokens: &[String]) -> bool {
+    if tokens.is_empty() {
+        return true;
+    }
+    tokens.iter().all(|tok| {
+        entry.title.to_ascii_lowercase().contains(tok.as_str())
+            || entry.source.to_ascii_lowercase().contains(tok.as_str())
+            || entry.collection.to_ascii_lowercase().contains(tok.as_str())
+            || entry
+                .tags
+                .iter()
+                .any(|t| t.to_ascii_lowercase().contains(tok.as_str()))
+    })
+}
+
+fn curated_to_unified(entry: &CuratedEntry, source_key: &str) -> UnifiedWallpaperItem {
+    UnifiedWallpaperItem {
+        id: entry.id.clone(),
+        title: entry.title.clone(),
+        source: source_key.to_owned(),
+        media_kind: if entry.is_gif {
+            "gif".into()
+        } else {
+            "image".into()
+        },
+        thumb_url: entry.thumb_url.clone(),
+        local_bg_id: None,
+        apply_ref: entry.full_url.clone(),
+        attribution: entry.source.clone(),
+        source_url: entry.source_url.clone(),
+        license: entry.license.clone(),
+        size_bytes: entry.size_bytes.map(|s| s as f64),
+        resolution: entry.resolution.clone(),
+        copyright: None,
+    }
+}
+
+fn list_local_backgrounds_in_dir(dir: &Path, tokens: &[String]) -> Vec<UnifiedWallpaperItem> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(SystemTime, UnifiedWallpaperItem)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".still.png") || name.ends_with(".tmp") || !valid_plain_filename(&name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || meta.len() > MAX_GIF_BYTES {
+            continue;
+        }
+        let is_gif = name.to_ascii_lowercase().ends_with(".gif");
+        let title = if is_gif {
+            "Local Animated GIF".to_owned()
+        } else {
+            "Local Wallpaper".to_owned()
+        };
+        if !matches_tokens(
+            tokens,
+            &[&title, &name, "local", if is_gif { "gif" } else { "image" }],
+        ) {
+            continue;
+        }
+        let stamp = meta.modified().unwrap_or(UNIX_EPOCH);
+        found.push((
+            stamp,
+            UnifiedWallpaperItem {
+                id: format!("local-{name}"),
+                title,
+                source: "local".into(),
+                media_kind: if is_gif { "gif".into() } else { "image".into() },
+                thumb_url: String::new(),
+                local_bg_id: Some(name.clone()),
+                apply_ref: name,
+                attribution: "Local Upload".into(),
+                source_url: String::new(),
+                license: "Local".into(),
+                size_bytes: Some(meta.len() as f64),
+                resolution: None,
+                copyright: None,
+            },
+        ));
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, item)| item).collect()
 }
 
 // ── Tauri Specta IPC Commands ───────────────────────────────────────────
@@ -588,68 +971,17 @@ pub(crate) async fn startpage_gallery_bing(
     if !authorize(&caller, CallerPolicy::Main, "startpage_gallery_bing") {
         return None;
     }
-    let cache_path = startpage_root(&app).map(|d| d.join("bing-cache.json"));
-    let now = now_unix();
-    if !force_refresh {
-        if let Some(path) = cache_path.as_deref() {
-            if let Some(items) = read_bing_cache(path, now) {
-                let total = items.len() as u32;
-                return Some(GalleryPageView {
-                    items,
-                    total,
-                    page: 1,
-                    has_more: false,
-                    error: None,
-                });
-            }
-        }
-    }
-    let client = match shared_http() {
-        Ok(c) => c,
-        Err(error) => {
-            return Some(GalleryPageView {
-                items: Vec::new(),
-                total: 0,
+    match load_bing_items(&app, force_refresh).await {
+        Ok(items) => {
+            let total = items.len() as u32;
+            Some(GalleryPageView {
+                items,
+                total,
                 page: 1,
                 has_more: false,
-                error: Some(error),
-            });
+                error: None,
+            })
         }
-    };
-    let Ok(url) =
-        Url::parse("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US")
-    else {
-        return None;
-    };
-    match fetch_bounded(&client, url, MAX_JSON_BYTES, false, false).await {
-        Ok(bytes) => match parse_bing_response(&bytes) {
-            Ok(items) => {
-                if let Some(path) = cache_path.as_deref() {
-                    if let Ok(encoded) = serde_json::to_vec(&BingCacheFile {
-                        schema_version: 1,
-                        fetched_at_unix: now,
-                        items: items.clone(),
-                    }) {
-                        let _ = write_atomic(path, &encoded);
-                    }
-                }
-                let total = items.len() as u32;
-                Some(GalleryPageView {
-                    items,
-                    total,
-                    page: 1,
-                    has_more: false,
-                    error: None,
-                })
-            }
-            Err(error) => Some(GalleryPageView {
-                items: Vec::new(),
-                total: 0,
-                page: 1,
-                has_more: false,
-                error: Some(error),
-            }),
-        },
         Err(error) => Some(GalleryPageView {
             items: Vec::new(),
             total: 0,
@@ -670,18 +1002,6 @@ pub(crate) async fn startpage_gallery_wallhaven(
     if !authorize(&caller, CallerPolicy::Main, "startpage_gallery_wallhaven") {
         return None;
     }
-    let client = match shared_http() {
-        Ok(c) => c,
-        Err(error) => {
-            return Some(GalleryPageView {
-                items: Vec::new(),
-                total: 0,
-                page: query.page.max(1),
-                has_more: false,
-                error: Some(error),
-            });
-        }
-    };
     let url = match build_wallhaven_url("https://wallhaven.cc/api/v1/search", &query) {
         Ok(u) => u,
         Err(error) => {
@@ -694,7 +1014,7 @@ pub(crate) async fn startpage_gallery_wallhaven(
             });
         }
     };
-    match fetch_bounded(&client, url, MAX_JSON_BYTES, false, false).await {
+    match fetch_bounded(url, MAX_JSON_BYTES, false, false, true, "wallhaven").await {
         Ok(bytes) => match parse_wallhaven_response(&bytes, query.page.max(1)) {
             Ok(page) => Some(page),
             Err(error) => Some(GalleryPageView {
@@ -715,7 +1035,7 @@ pub(crate) async fn startpage_gallery_wallhaven(
     }
 }
 
-/// Paginate curated GitHub WebP wallpapers or Animated GIFs from the static zero-API-rate-limit index.
+/// Paginate curated GitHub Anime Japan, WebP wallpapers, or Animated GIFs from the static index.
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn startpage_gallery_curated(
@@ -727,9 +1047,17 @@ pub(crate) fn startpage_gallery_curated(
     }
     let idx = curated_index();
     let is_gif = query.kind == "gif";
-    let list = if is_gif { &idx.gifs } else { &idx.webp };
-    let q = query.query.trim().to_ascii_lowercase();
-    let max_per_page = if is_gif { 8 } else { 24 };
+    let list = match query.kind.as_str() {
+        "anime_japan" => &idx.anime_japan,
+        "gif" => &idx.gifs,
+        _ => &idx.webp,
+    };
+    let tokens: Vec<String> = query
+        .query
+        .split_whitespace()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let max_per_page = if is_gif { 12 } else { 24 };
     let per_page = query.page_size.clamp(4, max_per_page) as usize;
     let page_idx = query.page as usize;
 
@@ -742,10 +1070,7 @@ pub(crate) fn startpage_gallery_curated(
             {
                 return false;
             }
-            if !q.is_empty() && !item.title.to_ascii_lowercase().contains(&q) {
-                return false;
-            }
-            true
+            entry_matches(item, &tokens)
         })
         .map(|e| GalleryMediaItem {
             id: e.id.clone(),
@@ -756,7 +1081,7 @@ pub(crate) fn startpage_gallery_curated(
             license: e.license.clone(),
             thumb_url: e.thumb_url.clone(),
             full_url: e.full_url.clone(),
-            resolution: None,
+            resolution: e.resolution.clone(),
             is_gif: e.is_gif,
             size_bytes: e.size_bytes.map(|s| s as f64),
             copyright: None,
@@ -777,8 +1102,238 @@ pub(crate) fn startpage_gallery_curated(
     })
 }
 
-/// Download and cache a gallery thumbnail (`<= 2 MiB`) into `%APPDATA%\app.zephium\startpage\thumb-cache\`.
-/// If the thumbnail is a GIF, extracts ONLY frame-0 PNG under `image::Limits` so grid cards use 0% animation CPU.
+/// Unified cross-source wallpaper search across Local, Anime Japan, Catppuccin/Nordic WebP,
+/// Animated GIFs, Bing Daily, and Wallhaven SFW (`purity=100`).
+/// A single failing network source records a warning in `source_warnings` without breaking other results.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn startpage_gallery_search_all(
+    caller: WebviewWindow,
+    app: AppHandle,
+    query: UnifiedGalleryQuery,
+) -> Option<UnifiedGalleryPage> {
+    if !authorize(&caller, CallerPolicy::Main, "startpage_gallery_search_all") {
+        return None;
+    }
+    let trimmed = query.query.trim();
+    let tokens: Vec<String> = trimmed
+        .split_whitespace()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let source_filter = query.source.as_str();
+    let per_page = query.page_size.clamp(6, 36) as usize;
+    let page_idx = query.page as usize;
+
+    // 1. Local + Curated static indexes (instant, 0 network)
+    let bg_dir = backgrounds_dir(&app);
+    let local_items = match bg_dir.as_deref() {
+        Some(dir) => list_local_backgrounds_in_dir(dir, &tokens),
+        None => Vec::new(),
+    };
+    let idx = curated_index();
+    let anime_items: Vec<UnifiedWallpaperItem> = idx
+        .anime_japan
+        .iter()
+        .filter(|e| entry_matches(e, &tokens))
+        .map(|e| curated_to_unified(e, "anime_japan"))
+        .collect();
+    let webp_items: Vec<UnifiedWallpaperItem> = idx
+        .webp
+        .iter()
+        .filter(|e| entry_matches(e, &tokens))
+        .map(|e| {
+            let src = if e.collection == "nordic" {
+                "nordic"
+            } else {
+                "catppuccin"
+            };
+            curated_to_unified(e, src)
+        })
+        .collect();
+    let gif_items: Vec<UnifiedWallpaperItem> = idx
+        .gifs
+        .iter()
+        .filter(|e| entry_matches(e, &tokens))
+        .map(|e| curated_to_unified(e, "gif"))
+        .collect();
+
+    // 2. Parallel non-blocking network fetches for Bing Daily & Wallhaven SFW
+    let want_bing = source_filter == "bing" || (source_filter == "all" && !tokens.is_empty());
+    let want_wallhaven =
+        source_filter == "wallhaven" || (source_filter == "all" && trimmed.chars().count() >= 2);
+
+    let bing_fut = async {
+        if !want_bing {
+            // Still read fresh Bing cache for counts/matching without triggering network on non-Bing tabs
+            if let Some(path) = startpage_root(&app).map(|d| d.join("bing-cache.json")) {
+                if let Some(cached) = read_bing_cache(&path, now_unix()) {
+                    return Ok(cached);
+                }
+            }
+            return Ok(Vec::new());
+        }
+        load_bing_items(&app, false).await
+    };
+
+    let wh_fut = async {
+        if !want_wallhaven {
+            return Ok(GalleryPageView {
+                items: Vec::new(),
+                total: 0,
+                page: 1,
+                has_more: false,
+                error: None,
+            });
+        }
+        let wh_query = WallhavenQuery {
+            query: trimmed.to_owned(),
+            category: query.wallhaven_category.clone(),
+            sorting: "toplist".to_owned(),
+            page: if source_filter == "wallhaven" {
+                query.page.saturating_add(1)
+            } else {
+                1
+            },
+        };
+        let url = build_wallhaven_url("https://wallhaven.cc/api/v1/search", &wh_query)?;
+        let bytes = fetch_bounded(url, MAX_JSON_BYTES, false, false, true, "wallhaven").await?;
+        parse_wallhaven_response(&bytes, wh_query.page)
+    };
+
+    let (bing_res, wh_res) = tokio::join!(bing_fut, wh_fut);
+
+    let mut source_warnings = Vec::new();
+    let bing_items: Vec<UnifiedWallpaperItem> = match bing_res {
+        Ok(list) => list
+            .into_iter()
+            .filter(|item| {
+                let copy = item.copyright.as_deref().unwrap_or("");
+                matches_tokens(&tokens, &[&item.title, copy, "bing", "daily"])
+            })
+            .map(|item| UnifiedWallpaperItem {
+                id: item.id,
+                title: item.title,
+                source: "bing".into(),
+                media_kind: "image".into(),
+                thumb_url: item.thumb_url,
+                local_bg_id: None,
+                apply_ref: item.full_url,
+                attribution: item.source,
+                source_url: item.source_url,
+                license: item.license,
+                size_bytes: item.size_bytes,
+                resolution: item.resolution,
+                copyright: item.copyright,
+            })
+            .collect(),
+        Err(message) => {
+            source_warnings.push(GallerySourceWarning {
+                source: "bing".into(),
+                message,
+            });
+            Vec::new()
+        }
+    };
+
+    let (wh_items, wh_has_more, wh_total) = match wh_res {
+        Ok(page) => {
+            let mapped: Vec<UnifiedWallpaperItem> = page
+                .items
+                .into_iter()
+                .map(|item| UnifiedWallpaperItem {
+                    id: item.id,
+                    title: item.title,
+                    source: "wallhaven".into(),
+                    media_kind: "image".into(),
+                    thumb_url: item.thumb_url,
+                    local_bg_id: None,
+                    apply_ref: item.full_url,
+                    attribution: item.source,
+                    source_url: item.source_url,
+                    license: item.license,
+                    size_bytes: item.size_bytes,
+                    resolution: item.resolution,
+                    copyright: None,
+                })
+                .collect();
+            (mapped, page.has_more, page.total)
+        }
+        Err(message) => {
+            source_warnings.push(GallerySourceWarning {
+                source: "wallhaven".into(),
+                message,
+            });
+            (Vec::new(), false, 0)
+        }
+    };
+
+    let source_counts = UnifiedSourceCounts {
+        all: (local_items.len()
+            + anime_items.len()
+            + webp_items.len()
+            + gif_items.len()
+            + bing_items.len()
+            + wh_items.len()) as u32,
+        local: local_items.len() as u32,
+        anime_japan: anime_items.len() as u32,
+        webp: webp_items.len() as u32,
+        gif: gif_items.len() as u32,
+        bing: bing_items.len() as u32,
+        wallhaven: if source_filter == "wallhaven" {
+            wh_total
+        } else {
+            wh_items.len() as u32
+        },
+    };
+
+    if source_filter == "wallhaven" {
+        return Some(UnifiedGalleryPage {
+            items: wh_items,
+            total: wh_total,
+            page: query.page,
+            has_more: wh_has_more,
+            source_counts,
+            source_warnings,
+        });
+    }
+
+    let combined: Vec<UnifiedWallpaperItem> = match source_filter {
+        "local" => local_items,
+        "anime_japan" => anime_items,
+        "webp" => webp_items,
+        "gif" => gif_items,
+        "bing" => bing_items,
+        _ => {
+            let mut merged = Vec::with_capacity(source_counts.all as usize);
+            merged.extend(local_items);
+            merged.extend(anime_items);
+            merged.extend(webp_items);
+            merged.extend(gif_items);
+            merged.extend(bing_items);
+            merged.extend(wh_items);
+            merged
+        }
+    };
+
+    let total = combined.len() as u32;
+    let start = page_idx.saturating_mul(per_page);
+    let items: Vec<UnifiedWallpaperItem> =
+        combined.into_iter().skip(start).take(per_page).collect();
+    let has_more = (start + items.len()) < total as usize;
+
+    Some(UnifiedGalleryPage {
+        items,
+        total,
+        page: query.page,
+        has_more,
+        source_counts,
+        source_warnings,
+    })
+}
+
+/// Download and cache a gallery thumbnail into `%APPDATA%\app.zephium\startpage\thumb-cache\`.
+/// Static images larger than 640px are decoded & downscaled inside `tokio::task::spawn_blocking`
+/// under `image::Limits`; animated GIFs extract ONLY frame-0 PNG so grid cards use 0% animation CPU.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn startpage_gallery_cache_thumb(
@@ -812,7 +1367,7 @@ pub(crate) async fn startpage_gallery_cache_thumb(
     };
     let url_hash = sha256_hex(thumb_url.as_bytes());
     // Fast-path: check if already cached on disk.
-    for ext in ["webp", "jpg", "png", "avif"] {
+    for ext in ["jpg", "webp", "png", "avif"] {
         let candidate = format!("{url_hash}.{ext}");
         if dir.join(&candidate).is_file() {
             return Some(GalleryThumbResult {
@@ -822,14 +1377,13 @@ pub(crate) async fn startpage_gallery_cache_thumb(
             });
         }
     }
-    let Ok(client) = shared_http() else {
-        return Some(GalleryThumbResult {
-            ok: false,
-            thumb_key: None,
-            too_large: false,
-        });
+    let is_gif_url = url.path().to_ascii_lowercase().ends_with(".gif");
+    let fetch_cap = if is_gif_url {
+        MAX_THUMB_BYTES
+    } else {
+        MAX_THUMB_SOURCE_BYTES
     };
-    let bytes = match fetch_bounded(&client, url, MAX_THUMB_BYTES, false, true).await {
+    let bytes = match fetch_bounded(url, fetch_cap, false, true, false, "thumb").await {
         Ok(b) => b,
         Err(err) => {
             return Some(GalleryThumbResult {
@@ -840,13 +1394,7 @@ pub(crate) async fn startpage_gallery_cache_thumb(
         }
     };
     let outcome = tokio::task::spawn_blocking(move || -> Option<String> {
-        let kind = validate_image_bytes(&bytes).ok()?;
-        let (store_bytes, ext) = if kind.is_gif() {
-            let poster = extract_gif_first_frame_png(&bytes).ok()?;
-            (poster, "png")
-        } else {
-            (bytes, kind.ext())
-        };
+        let (store_bytes, ext) = prepare_thumb_bytes(bytes)?;
         let key = format!("{url_hash}.{ext}");
         write_atomic(&dir.join(&key), &store_bytes).ok()?;
         prune_thumb_cache(&dir, MAX_THUMB_CACHE_BYTES);
@@ -883,7 +1431,7 @@ pub(crate) async fn startpage_gallery_apply(
             cancelled: false,
             bg_id: None,
             is_gif: false,
-            error: Some("invalid media URL".to_owned()),
+            error: Some("Invalid wallpaper URL.".to_owned()),
         });
     };
     if !is_allowed_gallery_url(&url) {
@@ -892,7 +1440,7 @@ pub(crate) async fn startpage_gallery_apply(
             cancelled: false,
             bg_id: None,
             is_gif: false,
-            error: Some("media host refused by security policy".to_owned()),
+            error: Some("Wallpaper host refused by security policy.".to_owned()),
         });
     }
     let Some(dir) = backgrounds_dir(&app) else {
@@ -901,34 +1449,22 @@ pub(crate) async fn startpage_gallery_apply(
             cancelled: false,
             bg_id: None,
             is_gif: false,
-            error: Some("app data directory unavailable".to_owned()),
+            error: Some("App data directory unavailable.".to_owned()),
         });
-    };
-    let client = match shared_http() {
-        Ok(c) => c,
-        Err(error) => {
-            return Some(StartPageBackgroundResult {
-                ok: false,
-                cancelled: false,
-                bg_id: None,
-                is_gif: false,
-                error: Some(error),
-            });
-        }
     };
     let cap = if expect_gif {
         MAX_GIF_BYTES as usize
     } else {
         MAX_STATIC_IMAGE_BYTES as usize
     };
-    let bytes = match fetch_bounded(&client, url, cap, false, false).await {
+    let bytes = match fetch_bounded(url, cap, false, false, false, "media").await {
         Ok(b) => b,
         Err(err) => {
             let msg = if err == "RESPONSE_TOO_LARGE" {
                 if expect_gif {
-                    "GIF exceeds 25 MiB limit".to_owned()
+                    "GIF exceeds 25 MiB limit.".to_owned()
                 } else {
-                    "wallpaper exceeds 15 MiB limit".to_owned()
+                    "Wallpaper exceeds 15 MiB limit.".to_owned()
                 }
             } else {
                 err
@@ -979,12 +1515,19 @@ mod tests {
     }
 
     #[test]
-    fn host_allowlist_enforces_https_and_rejects_ssrf() {
-        assert!(is_allowed_gallery_url(
-            &Url::parse("https://www.bing.com/HPImageArchive.aspx").unwrap()
-        ));
-        assert!(is_allowed_gallery_url(
-            &Url::parse("https://w.wallhaven.cc/full/6l/wallhaven-6l7zv6.png").unwrap()
+    fn host_allowlist_enforces_https_bing_redirects_and_rejects_ssrf() {
+        for ok in [
+            "https://www.bing.com/HPImageArchive.aspx",
+            "https://bing.com/HPImageArchive.aspx",
+            "https://cn.bing.com/HPImageArchive.aspx",
+            "https://www4.bing.com/HPImageArchive.aspx",
+            "https://th.bing.com/th?id=OHR.Test_UHD.jpg",
+            "https://w.wallhaven.cc/full/6l/wallhaven-6l7zv6.png",
+        ] {
+            assert!(is_allowed_gallery_url(&Url::parse(ok).unwrap()), "{ok}");
+        }
+        assert!(is_allowed_thumb_url(
+            &Url::parse("https://th.bing.com/th?id=OHR.Test_800x480.jpg").unwrap()
         ));
         assert!(is_allowed_thumb_url(
             &Url::parse("https://th.wallhaven.cc/lg/6l/6l7zv6.jpg").unwrap()
@@ -992,19 +1535,25 @@ mod tests {
         assert!(!is_allowed_thumb_url(
             &Url::parse("https://w.wallhaven.cc/full/6l/wallhaven-6l7zv6.png").unwrap()
         ));
-        assert!(!is_allowed_gallery_url(
-            &Url::parse("http://www.bing.com/th?id=1").unwrap()
-        ));
-        assert!(!is_allowed_gallery_url(
-            &Url::parse("https://127.0.0.1/secret").unwrap()
-        ));
-        assert!(!is_allowed_gallery_url(
-            &Url::parse("https://evil.example.com/a.jpg").unwrap()
-        ));
+        for bad in [
+            "http://www.bing.com/th?id=1",
+            "https://127.0.0.1/secret",
+            "https://10.0.0.1/secret",
+            "https://evil.example.com/a.jpg",
+            "https://user:pass@www.bing.com/th?id=1",
+        ] {
+            assert!(!is_allowed_gallery_url(&Url::parse(bad).unwrap()), "{bad}");
+        }
     }
 
     #[test]
-    fn wallhaven_url_always_hardcodes_purity_100_sfw() {
+    fn ipv4_fallback_client_builds_with_same_security_guards() {
+        assert!(build_http_client(false, false).is_ok());
+        assert!(build_http_client(false, true).is_ok());
+    }
+
+    #[test]
+    fn wallhaven_url_always_hardcodes_purity_100_and_anime_japan_preset() {
         let q = WallhavenQuery {
             query: "cyberpunk".into(),
             category: "dark".into(),
@@ -1016,6 +1565,19 @@ mod tests {
         assert!(s.contains("purity=100"));
         assert!(s.contains("atleast=1920x1080"));
         assert!(s.contains("q=cyberpunk"));
+
+        let aj = WallhavenQuery {
+            query: String::new(),
+            category: "anime_japan".into(),
+            sorting: "toplist".into(),
+            page: 1,
+        };
+        let aj_url = build_wallhaven_url("https://wallhaven.cc/api/v1/search", &aj).unwrap();
+        let aj_s = aj_url.as_str();
+        assert!(aj_s.contains("purity=100"));
+        assert!(aj_s.contains("categories=010"));
+        assert!(aj_s.contains("atleast=1920x1080"));
+        assert!(aj_s.contains("q=japan+scenery"));
     }
 
     #[test]
@@ -1039,14 +1601,33 @@ mod tests {
     }
 
     #[test]
-    fn curated_index_contains_webp_and_lightweight_gifs() {
+    fn curated_index_contains_anime_japan_webp_and_lightweight_gifs() {
         let idx = curated_index();
+        assert!(idx.anime_japan.len() >= 60);
         assert!(idx.webp.len() >= 40);
         assert!(idx.gifs.len() >= 20);
+        assert!(idx.anime_japan.iter().all(|a| {
+            a.full_url.starts_with("https://raw.githubusercontent.com/")
+                && a.size_bytes.unwrap_or(0) <= MAX_STATIC_IMAGE_BYTES
+                && !a.tags.is_empty()
+        }));
         assert!(idx
             .gifs
             .iter()
             .all(|g| g.size_bytes.unwrap_or(0) <= MAX_GIF_BYTES));
+    }
+
+    #[test]
+    fn prepare_thumb_downscales_large_static_images_to_640px_jpeg() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1920, 1080, image::Rgba([24, 36, 68, 255]))
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+        let (thumb, ext) = prepare_thumb_bytes(png).unwrap();
+        assert_eq!(ext, "jpg");
+        let decoded = image::load_from_memory(&thumb).unwrap();
+        assert_eq!(decoded.width(), 640);
+        assert_eq!(decoded.height(), 360);
     }
 
     #[test]
@@ -1058,5 +1639,14 @@ mod tests {
         prune_thumb_cache(dir.path(), 80);
         assert!(!dir.path().join("a.png").exists());
         assert!(dir.path().join("b.png").exists());
+    }
+
+    #[test]
+    fn friendly_errors_never_leak_raw_urls() {
+        for tag in ["bing", "wallhaven", "media"] {
+            let msg = friendly_network_error(tag);
+            assert!(!msg.contains("http://") && !msg.contains("https://"));
+            assert!(!msg.contains("HPImageArchive"));
+        }
     }
 }
