@@ -38,6 +38,33 @@ export function applyUiPreferences(tint: string, reduceMotion: boolean) {
   setReducedMotion(reduceMotion);
 }
 
+export type SurfaceStyle = "default" | "liquid_glass";
+export type GlassIntensity = "subtle" | "balanced" | "deep";
+
+let surfaceStyle: SurfaceStyle = "default";
+let glassIntensity: GlassIntensity = "balanced";
+let glassRefraction = true;
+
+function renderSurface() {
+  const root = document.documentElement;
+  if (surfaceStyle === "liquid_glass") {
+    root.setAttribute("data-surface", "liquid-glass");
+    root.setAttribute("data-glass-intensity", glassIntensity);
+    root.setAttribute("data-glass-refraction", String(glassRefraction));
+  } else {
+    root.removeAttribute("data-surface");
+    root.removeAttribute("data-glass-intensity");
+    root.removeAttribute("data-glass-refraction");
+  }
+}
+
+export function applySurface(style: string, intensity: string, refraction: boolean) {
+  surfaceStyle = style === "liquid_glass" ? "liquid_glass" : "default";
+  glassIntensity = intensity === "subtle" || intensity === "deep" ? intensity : "balanced";
+  glassRefraction = refraction;
+  renderSurface();
+}
+
 export function setReducedMotion(reduceMotion: boolean) {
   document.documentElement.setAttribute("data-reduce-motion", String(reduceMotion));
 }
@@ -130,6 +157,9 @@ async function initialize(generation: number) {
   apply();
   let commandAppearance: Appearance | null = null;
   let commandMaterial: string | null = null;
+  let commandSurfaceStyle = false;
+  let commandGlassIntensity = false;
+  let commandGlassRefraction = false;
   const listener = events.uiCommand.listen((e) => {
     if (generation !== lifecycle) return;
     const id = e.payload;
@@ -139,6 +169,26 @@ async function initialize(generation: number) {
         commandMaterial = material;
         document.documentElement.setAttribute("data-material", material);
       }
+      return;
+    }
+    if (id.startsWith("preference.ui.surface-style=")) {
+      commandSurfaceStyle = true;
+      const val = id.slice("preference.ui.surface-style=".length);
+      surfaceStyle = val === "liquid_glass" ? "liquid_glass" : "default";
+      renderSurface();
+      return;
+    }
+    if (id.startsWith("preference.ui.glass-intensity=")) {
+      commandGlassIntensity = true;
+      const val = id.slice("preference.ui.glass-intensity=".length);
+      glassIntensity = val === "subtle" || val === "deep" ? val : "balanced";
+      renderSurface();
+      return;
+    }
+    if (id.startsWith("preference.ui.glass-refraction=")) {
+      commandGlassRefraction = true;
+      glassRefraction = id.slice("preference.ui.glass-refraction=".length) !== "false";
+      renderSurface();
       return;
     }
     const next = id.slice("theme.".length);
@@ -158,7 +208,12 @@ async function initialize(generation: number) {
     }
     document.documentElement.setAttribute("data-material", commandMaterial ?? info.material);
 
-    const stored = await commands.settingGet("appearance");
+    const [stored, storedSurface, storedIntensity, storedRefraction] = await Promise.all([
+      commands.settingGet("appearance"),
+      commands.settingGet("ui.surface-style"),
+      commands.settingGet("ui.glass-intensity"),
+      commands.settingGet("ui.glass-refraction"),
+    ]);
     if (generation !== lifecycle) {
       (await listener)();
       return;
@@ -169,7 +224,18 @@ async function initialize(generation: number) {
     ) {
       appearance = stored;
     }
+    if (!commandSurfaceStyle && storedSurface !== null) {
+      surfaceStyle = storedSurface === "liquid_glass" ? "liquid_glass" : "default";
+    }
+    if (!commandGlassIntensity && storedIntensity !== null) {
+      glassIntensity =
+        storedIntensity === "subtle" || storedIntensity === "deep" ? storedIntensity : "balanced";
+    }
+    if (!commandGlassRefraction && storedRefraction !== null) {
+      glassRefraction = storedRefraction !== "false";
+    }
     apply();
+    renderSurface();
 
     const stop = await listener;
     if (generation !== lifecycle) {

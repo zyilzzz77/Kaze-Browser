@@ -26,6 +26,14 @@
   });
 
   $effect(() => {
+    theme.applySurface(
+      preferences.value("ui.surface-style"),
+      preferences.value("ui.glass-intensity"),
+      preferences.value("ui.glass-refraction") !== "false",
+    );
+  });
+
+  $effect(() => {
     theme.applyCustomization({
       theme: preferences.value("ui.theme"),
       custom: preferences.value("ui.theme-custom"),

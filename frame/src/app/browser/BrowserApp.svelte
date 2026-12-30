@@ -56,6 +56,14 @@
   });
 
   $effect(() => {
+    theme.applySurface(
+      preferences.value("ui.surface-style"),
+      preferences.value("ui.glass-intensity"),
+      preferences.value("ui.glass-refraction") !== "false",
+    );
+  });
+
+  $effect(() => {
     configureSmoothScroll({
       enabled: preferences.value("ui.smooth-scroll") === "true",
       reduceMotion: preferences.value("ui.reduce-motion") === "true",

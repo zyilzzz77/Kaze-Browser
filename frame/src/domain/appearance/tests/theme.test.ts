@@ -113,24 +113,30 @@ describe("theme startup lifecycle", () => {
   });
 
   it("does not let a stale stored preference overwrite a live theme command", async () => {
-    let resolveStored: ((value: string) => void) | undefined;
+    const resolvers: Array<(value: string) => void> = [];
     harness.settingGet.mockImplementation(
       () =>
         new Promise((resolve) => {
           harness.order.push("settingGet");
-          resolveStored = resolve;
+          resolvers.push(resolve);
         }),
     );
 
     const theme = await import("../theme");
     const ready = theme.init();
-    await vi.waitFor(() => expect(resolveStored).toBeTypeOf("function"));
+    await vi.waitFor(() => expect(resolvers.length).toBeGreaterThanOrEqual(4));
 
     harness.emit("theme.dark");
-    resolveStored?.("light");
+    harness.emit("preference.ui.surface-style=liquid_glass");
+    harness.emit("preference.ui.glass-intensity=deep");
+    harness.emit("preference.ui.glass-refraction=false");
+    for (const resolve of resolvers) resolve("light");
     await ready;
 
     expect(harness.attributes.get("data-theme")).toBe("dark");
+    expect(harness.attributes.get("data-surface")).toBe("liquid-glass");
+    expect(harness.attributes.get("data-glass-intensity")).toBe("deep");
+    expect(harness.attributes.get("data-glass-refraction")).toBe("false");
     theme.dispose();
   });
 
@@ -208,5 +214,18 @@ describe("theme startup lifecycle", () => {
       codeFont: "system",
     });
     expect(harness.attributes.has("data-palette")).toBe(false);
+  });
+
+  it("sets and clears Liquid Glass root attributes across all windows", async () => {
+    const theme = await import("../theme");
+    theme.applySurface("liquid_glass", "subtle", true);
+    expect(harness.attributes.get("data-surface")).toBe("liquid-glass");
+    expect(harness.attributes.get("data-glass-intensity")).toBe("subtle");
+    expect(harness.attributes.get("data-glass-refraction")).toBe("true");
+
+    theme.applySurface("default", "balanced", true);
+    expect(harness.attributes.has("data-surface")).toBe(false);
+    expect(harness.attributes.has("data-glass-intensity")).toBe(false);
+    expect(harness.attributes.has("data-glass-refraction")).toBe(false);
   });
 });

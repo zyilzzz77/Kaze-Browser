@@ -145,6 +145,56 @@
 
 <SettingsGroup title={m.look_window()}>
   <SettingsRow
+    settingId="appearance.surface-style"
+    title={m.settings_surface_style()}
+    description={m.settings_surface_style_desc()}
+  >
+    <SegmentedControl
+      label={m.settings_surface_style()}
+      size="compact"
+      value={preferences.value("ui.surface-style")}
+      disabled={preferences.saving()}
+      options={[
+        { value: "default", label: m.settings_surface_style_default() },
+        { value: "liquid_glass", label: m.settings_surface_style_liquid_glass() },
+      ]}
+      onchange={(v) => void preferences.set("ui.surface-style", v)}
+    />
+  </SettingsRow>
+  {#if preferences.value("ui.surface-style") === "liquid_glass"}
+    <SettingsRow
+      settingId="appearance.glass-intensity"
+      title={m.settings_glass_intensity()}
+      description={m.settings_glass_intensity_desc()}
+    >
+      <SegmentedControl
+        label={m.settings_glass_intensity()}
+        size="compact"
+        value={preferences.value("ui.glass-intensity")}
+        disabled={preferences.saving()}
+        options={[
+          { value: "subtle", label: m.settings_glass_intensity_subtle() },
+          { value: "balanced", label: m.settings_glass_intensity_balanced() },
+          { value: "deep", label: m.settings_glass_intensity_deep() },
+        ]}
+        onchange={(v) => void preferences.set("ui.glass-intensity", v)}
+      />
+    </SettingsRow>
+    <SettingsRow
+      settingId="appearance.glass-refraction"
+      title={m.settings_glass_refraction()}
+      description={m.settings_glass_refraction_desc()}
+    >
+      <Switch
+        label={m.settings_glass_refraction()}
+        labelHidden
+        checked={preferences.value("ui.glass-refraction") !== "false"}
+        disabled={preferences.saving()}
+        onchange={(v) => void preferences.set("ui.glass-refraction", String(v))}
+      />
+    </SettingsRow>
+  {/if}
+  <SettingsRow
     settingId="appearance.material"
     title={m.settings_material()}
     description={fallback
