@@ -327,7 +327,7 @@ pub(super) fn zephium(profile: Option<ProfileId>, front: &Front) -> ClipboardSou
     };
     ClipboardSource {
         kind: Some("zephium".into()),
-        app: Some("Zephium".into()),
+        app: Some("Kaze".into()),
         app_exe: None,
         site_host,
         site_title,
@@ -626,7 +626,7 @@ mod tests {
         };
         let source = zephium(Some(here), &front);
         assert_eq!(source.kind.as_deref(), Some("zephium"));
-        assert_eq!(source.app.as_deref(), Some("Zephium"));
+        assert_eq!(source.app.as_deref(), Some("Kaze"));
         assert_eq!(source.site_host.as_deref(), Some("github.com"));
         assert_eq!(source.site_title.as_deref(), Some("Pull request #12"));
         for source in [zephium(Some(elsewhere), &front), zephium(None, &front)] {

@@ -229,7 +229,7 @@ fn available(format: u32) -> bool {
 
 /// The mark on what the history itself put on the clipboard.
 fn own_mark() -> u32 {
-    registered(w!("Zephium Clipboard History"))
+    registered(w!("Kaze Clipboard History"))
 }
 
 pub(super) fn sequence() -> u32 {

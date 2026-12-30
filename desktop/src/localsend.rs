@@ -142,14 +142,14 @@ fn default_alias() -> String {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "PC".to_owned());
-    format!("Zephium ({host})")
+    format!("Kaze ({host})")
 }
 
 fn default_save_dir(app: &AppHandle) -> PathBuf {
     if let Ok(downloads) = app.path().download_dir() {
         return downloads.join("LocalSend");
     }
-    std::env::temp_dir().join("Zephium-LocalSend")
+    std::env::temp_dir().join("Kaze-LocalSend")
 }
 
 fn default_identity_dir(app: &AppHandle) -> PathBuf {
@@ -259,7 +259,7 @@ fn service(app: &AppHandle) -> Arc<LocalSendService> {
             Arc::new(LocalSendService::new(
                 LocalSendConfig {
                     alias: default_alias(),
-                    device_model: "Zephium Browser".to_owned(),
+                    device_model: "Kaze Browser".to_owned(),
                     save_dir: default_save_dir(app),
                     identity_dir: default_identity_dir(app),
                     pin: None,

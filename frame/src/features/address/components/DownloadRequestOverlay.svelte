@@ -17,9 +17,8 @@
   }> | null>(null);
   let request = $derived(tabs.activeTab()?.page_request ?? null);
   let serial = $derived(tabs.activeTab()?.page_request_serial ?? 0);
-  let download = $derived(request?.kind === "download" ? request : null);
   let topBar = $derived(preferences.value("ui.tab-layout") === "horizontal");
-  let show = $derived(download !== null && (topBar || isHidden() || isCompact()));
+  let show = $derived(request !== null && (topBar || isHidden() || isCompact()));
 
   $effect(() => {
     if (show && RequestCard === null)
@@ -30,10 +29,10 @@
   });
 </script>
 
-{#if show && download && RequestCard}
+{#if show && request && RequestCard}
   <div class="download-request">
-    {#key `${tabs.activeId()}:${serial}:${JSON.stringify(download)}`}
-      <RequestCard tab={tabs.activeId()!} {serial} request={download} />
+    {#key `${tabs.activeId()}:${serial}:${JSON.stringify(request)}`}
+      <RequestCard tab={tabs.activeId()!} {serial} {request} />
     {/key}
   </div>
 {/if}

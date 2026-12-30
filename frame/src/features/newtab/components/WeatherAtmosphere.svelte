@@ -47,9 +47,6 @@
     <div class="cloud cloud-a"></div>
     <div class="cloud cloud-b"></div>
   {/if}
-  {#if atmosphere === "rain" || atmosphere === "drizzle" || atmosphere === "thunderstorm"}
-    <div class="rain-layer"></div>
-  {/if}
   {#if atmosphere === "snow"}
     <div class="snow-layer"></div>
   {/if}
@@ -93,25 +90,6 @@
     opacity: 0.5;
   }
 
-  .rain-layer {
-    position: absolute;
-    inset: -24% 0 0;
-    background-image: repeating-linear-gradient(
-      102deg,
-      transparent 0 28px,
-      var(--sky-day-disc-rim) 28px 29px,
-      transparent 29px 64px
-    );
-    opacity: 0.22;
-    will-change: transform;
-    animation: rainfall 1.4s linear infinite;
-  }
-
-  [data-atmosphere="drizzle"] .rain-layer {
-    opacity: 0.14;
-    animation-duration: 2.2s;
-  }
-
   .snow-layer {
     position: absolute;
     inset: -20% 0 0;
@@ -132,7 +110,6 @@
   }
 
   .paused .cloud,
-  .paused .rain-layer,
   .paused .snow-layer,
   .paused .stars-layer {
     animation-play-state: paused;
@@ -145,16 +122,6 @@
 
     to {
       transform: translate3d(10%, 2%, 0);
-    }
-  }
-
-  @keyframes rainfall {
-    from {
-      transform: translate3d(0, 0, 0);
-    }
-
-    to {
-      transform: translate3d(-14px, 16%, 0);
     }
   }
 
@@ -180,7 +147,6 @@
 
   @media (prefers-reduced-motion: reduce) {
     .cloud,
-    .rain-layer,
     .snow-layer,
     .stars-layer {
       animation: none;

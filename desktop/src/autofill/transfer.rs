@@ -358,7 +358,7 @@ pub(crate) async fn autofill_export(
         let file = app
             .dialog()
             .file()
-            .set_file_name("Zephium passwords.csv")
+            .set_file_name("Kaze passwords.csv")
             .add_filter("CSV", &["csv"]);
         // Asked before anything is decrypted, so nothing waits on the dialog.
         let Some(path) = picked(file.blocking_save_file()) else {

@@ -1417,8 +1417,8 @@ fn offer_startup_recovery(
     #[cfg(target_os = "windows")] environments: Arc<AtomicU8>,
 ) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    app.dialog().message("Zephium did not finish starting on recent attempts. You can open it without restoring tabs. Your saved session will be preserved in a recovery file, and unsent Work drafts will remain available.")
-        .title("Recover Zephium startup")
+    app.dialog().message("Kaze did not finish starting on recent attempts. You can open it without restoring tabs. Your saved session will be preserved in a recovery file.")
+        .title("Recover Kaze startup")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Open without restored tabs".into(), "Close".into()))
         .show(move |accepted| {
@@ -8418,7 +8418,7 @@ fn finish_browser_setup(
                     .map_err(|error| std::io::Error::other(error.to_string()))?,
             ),
         )
-        .title("Zephium")
+        .title("Kaze")
         .incognito(true)
         .devtools(cfg!(debug_assertions))
         .general_autofill_enabled(false)
@@ -8670,7 +8670,7 @@ pub fn run() {
             .config()
             .product_name
             .as_deref()
-            .unwrap_or("Zephium"),
+            .unwrap_or("Kaze Browser"),
     );
     // A launch that stops before setup has nowhere else to say why.
     #[cfg(all(target_os = "windows", not(feature = "webext-qa")))]
@@ -8731,7 +8731,6 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(tab_previews::SCHEME, tab_previews::serve)
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::serve)
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         // Must register first: a second launch (file association, dock, a
         // stale instance holding the global hotkey and the profile dbs)
         // focuses the running window and exits.
@@ -8781,6 +8780,10 @@ pub fn run() {
         .manage(StartupBlocker::default())
         .setup(move |app| {
             let setup_result: SetupResult = (|| {
+                if updates::has_configured_updater(app.handle()) {
+                    app.handle()
+                        .plugin(tauri_plugin_updater::Builder::new().build())?;
+                }
                 let shutdown = app.try_state::<ShutdownCoordinator>().ok_or_else(|| {
                     std::io::Error::other("shutdown coordinator state is unavailable")
                 })?;
@@ -11470,6 +11473,14 @@ mod tests {
         assert!(
             config.pointer("/plugins/updater").is_none(),
             "production tauri.conf.json must not retain upstream Tauri updater endpoints or pubkey"
+        );
+        let lib_source = include_str!("lib.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("desktop production source");
+        assert!(
+            !lib_source.contains(".plugin(tauri_plugin_dialog::init())\n        .plugin(tauri_plugin_updater::Builder::new().build())"),
+            "tauri_plugin_updater must not be unconditionally initialized when plugins.updater is absent"
         );
         assert_eq!(directive("font-src"), "'self' data:");
         // Same-origin workers only: the diagram layout engine runs off the page thread.

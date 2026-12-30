@@ -1178,7 +1178,7 @@
       onsettings={openDownloadSettings}
     >
       {#snippet prompt()}
-        {#if tabs.activeTab()?.page_request?.kind === "download"}
+        {#if tabs.activeTab()?.page_request}
           {#await loadDownloadRequestOverlay() then { default: DownloadRequestOverlay }}
             <DownloadRequestOverlay />
           {/await}

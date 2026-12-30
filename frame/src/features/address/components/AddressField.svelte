@@ -508,11 +508,10 @@
   let pageRequest = $derived(tabs.activeTab()?.page_request ?? null);
   let pageRequestSerial = $derived(tabs.activeTab()?.page_request_serial ?? 0);
   // In the top bar the field sits in a 44px row with the tabs right below:
-  // the download question is asked from a centred card instead (see
-  // DownloadRequestOverlay), never spilled over the tab row.
+  // page requests (download, external app, auth) are asked from a centred card
+  // instead (see DownloadRequestOverlay), never spilled over the tab row.
   let inlineRequest = $derived(
-    pageRequest !== null &&
-      !(pageRequest.kind === "download" && preferences.value("ui.tab-layout") === "horizontal"),
+    pageRequest !== null && preferences.value("ui.tab-layout") !== "horizontal",
   );
 
   // What appears only on demand is fetched the first time it is wanted, not

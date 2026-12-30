@@ -390,7 +390,7 @@ fn build(app: &tauri::AppHandle, opened: MiniOpenedView) -> bool {
     );
     let builder =
         tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(bootstrap))
-            .title("Zephium")
+            .title("Kaze")
             .incognito(true)
             .devtools(cfg!(debug_assertions))
             .general_autofill_enabled(false)

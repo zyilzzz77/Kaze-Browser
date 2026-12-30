@@ -90,7 +90,7 @@ fn supported_identity(native_release: bool, identifier: &str, msix_packaged: boo
     native_release && !msix_packaged && identifier == "io.kazebrowser.app"
 }
 
-fn has_configured_updater(app: &tauri::AppHandle) -> bool {
+pub(crate) fn has_configured_updater(app: &tauri::AppHandle) -> bool {
     let Some(updater) = app.config().plugins.0.get("updater") else {
         return false;
     };
