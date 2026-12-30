@@ -479,7 +479,7 @@ export const commands = {
 	hasMore: boolean,
 	error: string | null,
 } | null>("startpage_gallery_wallhaven", { query }),
-	/**  Paginate curated GitHub WebP wallpapers or Animated GIFs from the static zero-API-rate-limit index. */
+	/**  Paginate curated GitHub Anime Japan, WebP wallpapers, or Animated GIFs from the static index. */
 	startpageGalleryCurated: (query: CuratedQuery) => __TAURI_INVOKE<{
 	items: GalleryMediaItem[],
 	total: number,
@@ -488,8 +488,22 @@ export const commands = {
 	error: string | null,
 } | null>("startpage_gallery_curated", { query }),
 	/**
-	 *  Download and cache a gallery thumbnail (`<= 2 MiB`) into `%APPDATA%\app.zephium\startpage\thumb-cache\`.
-	 *  If the thumbnail is a GIF, extracts ONLY frame-0 PNG under `image::Limits` so grid cards use 0% animation CPU.
+	 *  Unified cross-source wallpaper search across Local, Anime Japan, Catppuccin/Nordic WebP,
+	 *  Animated GIFs, Bing Daily, and Wallhaven SFW (`purity=100`).
+	 *  A single failing network source records a warning in `source_warnings` without breaking other results.
+	 */
+	startpageGallerySearchAll: (query: UnifiedGalleryQuery) => __TAURI_INVOKE<{
+	items: UnifiedWallpaperItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+	sourceCounts: UnifiedSourceCounts,
+	sourceWarnings: GallerySourceWarning[],
+} | null>("startpage_gallery_search_all", { query }),
+	/**
+	 *  Download and cache a gallery thumbnail into `%APPDATA%\app.zephium\startpage\thumb-cache\`.
+	 *  Static images larger than 640px are decoded & downscaled inside `tokio::task::spawn_blocking`
+	 *  under `image::Limits`; animated GIFs extract ONLY frame-0 PNG so grid cards use 0% animation CPU.
 	 */
 	startpageGalleryCacheThumb: (thumbUrl: string) => __TAURI_INVOKE<{
 	ok: boolean,
@@ -2331,7 +2345,7 @@ export type CollectionType = "album" | "playlist";
 export type CompletionKind = "url" | "search";
 
 export type CuratedQuery = {
-	/**  `"webp"` or `"gif"`. */
+	/**  `"anime_japan"`, `"webp"`, or `"gif"`. */
 	kind: string,
 	collection: string,
 	query: string,
@@ -2787,6 +2801,11 @@ export type GalleryPageView = {
 	page: number,
 	hasMore: boolean,
 	error: string | null,
+};
+
+export type GallerySourceWarning = {
+	source: string,
+	message: string,
 };
 
 export type GalleryThumbResult = {
@@ -5143,6 +5162,56 @@ export type UiCommand = string;
 
 export type UiInfo = {
 	material: Material,
+};
+
+export type UnifiedGalleryPage = {
+	items: UnifiedWallpaperItem[],
+	total: number,
+	page: number,
+	hasMore: boolean,
+	sourceCounts: UnifiedSourceCounts,
+	sourceWarnings: GallerySourceWarning[],
+};
+
+export type UnifiedGalleryQuery = {
+	query: string,
+	/**  `"all"`, `"anime_japan"`, `"webp"`, `"gif"`, `"wallhaven"`, `"bing"`, or `"local"`. */
+	source: string,
+	/**  Optional Wallhaven category preset (`"all"`, `"anime_japan"`, `"minimal"`, `"dark"`, ...). */
+	wallhavenCategory: string,
+	page: number,
+	pageSize: number,
+};
+
+export type UnifiedSourceCounts = {
+	all: number,
+	local: number,
+	animeJapan: number,
+	webp: number,
+	gif: number,
+	bing: number,
+	wallhaven: number,
+};
+
+export type UnifiedWallpaperItem = {
+	id: string,
+	title: string,
+	/**  `"local"`, `"anime_japan"`, `"catppuccin"`, `"nordic"`, `"gif"`, `"bing"`, or `"wallhaven"`. */
+	source: string,
+	/**  `"image"` or `"gif"`. */
+	mediaKind: string,
+	/**  Remote thumbnail URL (to hydrate via `startpage_gallery_cache_thumb`) or empty for local items. */
+	thumbUrl: string,
+	/**  Local background filename served via `zephium-media://localhost/startpage/bg/<local_bg_id>`. */
+	localBgId: string | null,
+	/**  Full remote URL for online items, or local `bg_id` for local items. */
+	applyRef: string,
+	attribution: string,
+	sourceUrl: string,
+	license: string,
+	sizeBytes: number | null,
+	resolution: string | null,
+	copyright: string | null,
 };
 
 export type UpdateHighlights = {

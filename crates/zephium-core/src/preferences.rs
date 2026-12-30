@@ -36,7 +36,16 @@ pub const KEYS: &[&str] = &[
     "ui.newtab-weather-unit",
     "ui.newtab-weather-auto",
     "ui.newtab-weather-location",
+    "ui.newtab-weather-size",
+    "ui.newtab-weather-glass",
     "ui.newtab-wordmark",
+    "ui.newtab-hero-mode",
+    "ui.newtab-hero-text",
+    "ui.newtab-hero-font",
+    "ui.newtab-hero-align",
+    "ui.newtab-hero-offset",
+    "ui.newtab-hero-size",
+    "ui.newtab-clock-align",
     "ui.newtab-trackers",
     "ui.newtab-focus",
     "ui.tab-layout",
@@ -319,6 +328,53 @@ pub fn feature_enabled(stored: impl Fn(&str) -> Option<String>, feature: &str) -
     }
 }
 
+/// Maximum character length for custom Start Page hero text.
+pub const MAX_HERO_TEXT_CHARS: usize = 48;
+
+fn is_forbidden_hero_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+/// Sanitize custom Start Page hero text: strips control chars, newlines, and Unicode bidi
+/// overrides/isolates, collapses whitespace, trims edges, and caps at `MAX_HERO_TEXT_CHARS`.
+pub fn sanitize_hero_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(MAX_HERO_TEXT_CHARS));
+    let mut prev_space = true;
+    let mut count = 0usize;
+    for ch in raw.chars() {
+        if is_forbidden_hero_char(ch) {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space && count < MAX_HERO_TEXT_CHARS {
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+            continue;
+        }
+        if count >= MAX_HERO_TEXT_CHARS {
+            break;
+        }
+        out.push(ch);
+        count += 1;
+        prev_space = false;
+    }
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
 pub fn value_allowed(key: &str, value: &str) -> bool {
     match key {
         "search.shortcuts" => crate::search::ShortcutRegistry::from_setting(value).is_some(),
@@ -398,6 +454,26 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
             value.is_empty()
                 || (value.len() <= 512 && value.starts_with('{') && value.ends_with('}'))
         }
+        "ui.newtab-weather-size" => matches!(value, "compact" | "regular" | "large"),
+        "ui.newtab-weather-glass" => matches!(value, "minimal" | "frosted" | "liquid"),
+        "ui.newtab-hero-mode" => matches!(value, "wordmark" | "custom"),
+        "ui.newtab-hero-text" => {
+            value.chars().count() <= MAX_HERO_TEXT_CHARS
+                && value == value.trim()
+                && !value.chars().any(is_forbidden_hero_char)
+        }
+        "ui.newtab-hero-font" => {
+            matches!(
+                value,
+                "zephium" | "sans" | "serif" | "mono" | "rounded" | "pixel"
+            )
+        }
+        "ui.newtab-hero-align" => matches!(value, "left" | "center" | "right"),
+        "ui.newtab-hero-offset" => value
+            .parse::<i8>()
+            .is_ok_and(|v| (-35..=35).contains(&v) && value == v.to_string()),
+        "ui.newtab-hero-size" => matches!(value, "s" | "m" | "l"),
+        "ui.newtab-clock-align" => matches!(value, "follow" | "center"),
         "ui.newtab-clock-format" => matches!(value, "system" | "12h" | "24h"),
         "ui.tab-layout" => matches!(value, "vertical" | "horizontal"),
         "ui.language" => LANGUAGES.contains(&value),
@@ -1280,5 +1356,74 @@ mod tests {
                 "{refused:?}"
             );
         }
+    }
+
+    #[test]
+    fn startpage_hero_layout_and_weather_glass_preferences_are_strictly_validated() {
+        for key in [
+            "ui.newtab-hero-mode",
+            "ui.newtab-hero-text",
+            "ui.newtab-hero-font",
+            "ui.newtab-hero-align",
+            "ui.newtab-hero-offset",
+            "ui.newtab-hero-size",
+            "ui.newtab-clock-align",
+            "ui.newtab-weather-size",
+            "ui.newtab-weather-glass",
+        ] {
+            assert!(KEYS.contains(&key), "missing key {key}");
+        }
+        assert!(value_allowed("ui.newtab-hero-mode", "wordmark"));
+        assert!(value_allowed("ui.newtab-hero-mode", "custom"));
+        assert!(!value_allowed("ui.newtab-hero-mode", "svg"));
+
+        assert!(value_allowed("ui.newtab-hero-text", ""));
+        assert!(value_allowed("ui.newtab-hero-text", "Good Evening, Haqqi"));
+        assert!(value_allowed("ui.newtab-hero-text", &"a".repeat(48)));
+        assert!(!value_allowed("ui.newtab-hero-text", &"a".repeat(49)));
+        assert!(!value_allowed("ui.newtab-hero-text", "line1\nline2"));
+        assert!(!value_allowed("ui.newtab-hero-text", "tab\there"));
+        assert!(!value_allowed("ui.newtab-hero-text", "bidi\u{202E}evil"));
+        assert!(!value_allowed("ui.newtab-hero-text", " leading"));
+        assert_eq!(
+            sanitize_hero_text("  Hello\u{202E}\n  World\t!  "),
+            "Hello World!"
+        );
+
+        for font in ["zephium", "sans", "serif", "mono", "rounded", "pixel"] {
+            assert!(value_allowed("ui.newtab-hero-font", font));
+        }
+        assert!(!value_allowed("ui.newtab-hero-font", "comic-sans"));
+
+        for align in ["left", "center", "right"] {
+            assert!(value_allowed("ui.newtab-hero-align", align));
+        }
+        assert!(!value_allowed("ui.newtab-hero-align", "justify"));
+
+        for offset in ["-35", "-10", "0", "15", "35"] {
+            assert!(value_allowed("ui.newtab-hero-offset", offset));
+        }
+        for bad in ["-36", "36", "+5", "00", "1.5", ""] {
+            assert!(!value_allowed("ui.newtab-hero-offset", bad), "{bad:?}");
+        }
+
+        for size in ["s", "m", "l"] {
+            assert!(value_allowed("ui.newtab-hero-size", size));
+        }
+        assert!(!value_allowed("ui.newtab-hero-size", "xl"));
+
+        assert!(value_allowed("ui.newtab-clock-align", "follow"));
+        assert!(value_allowed("ui.newtab-clock-align", "center"));
+        assert!(!value_allowed("ui.newtab-clock-align", "right"));
+
+        for wsize in ["compact", "regular", "large"] {
+            assert!(value_allowed("ui.newtab-weather-size", wsize));
+        }
+        assert!(!value_allowed("ui.newtab-weather-size", "huge"));
+
+        for glass in ["minimal", "frosted", "liquid"] {
+            assert!(value_allowed("ui.newtab-weather-glass", glass));
+        }
+        assert!(!value_allowed("ui.newtab-weather-glass", "acrylic"));
     }
 }
