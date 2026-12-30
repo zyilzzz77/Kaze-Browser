@@ -59,6 +59,10 @@ Var BridgesLeave
   ${EndIf}
   DeleteRegKey HKCU "Software\Clients\StartMenuInternet\${PRODUCTNAME}"
   DeleteRegValue HKCU "Software\RegisteredApplications" "${PRODUCTNAME}"
+  ReadRegStr $R1 HKCU "Software\Classes\Applications\kaze.exe" "FriendlyAppName"
+  ${If} $R1 == "${PRODUCTNAME}"
+    DeleteRegKey HKCU "Software\Classes\Applications\kaze.exe"
+  ${EndIf}
   Pop $R1
   Pop $R0
 !macroend

@@ -74,6 +74,22 @@
     "shortDescription": "A fast, private native browser.",
     "homepage": "https://github.com/zyilzzz77/Kaze-Browser",
     "license": "MPL-2.0 AND CC-BY-SA-3.0 AND GPL-3.0-only AND CC-BY-3.0 AND LicenseRef-McRae-GPL-4.r53",
+    "fileAssociations": [
+      {
+        "ext": ["pdf"],
+        "name": "PDF Document",
+        "description": "Portable Document Format",
+        "mimeType": "application/pdf",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["htm", "html"],
+        "name": "HTML Document",
+        "description": "HyperText Markup Language Document",
+        "mimeType": "text/html",
+        "role": "Viewer"
+      }
+    ],
     "resources": {
       "../LICENSE": "licenses/Zephium-MPL-2.0.txt",
       "../assets/blocker-seed/v1/LICENSE-CC-BY-SA-3.0.txt": "licenses/blocker/CC-BY-SA-3.0.txt",

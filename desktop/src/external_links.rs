@@ -32,24 +32,33 @@ impl Forward {
 }
 
 /// Puts the arguments of a second launch back together. They come joined by
-/// `|`, which an address may hold as well: one in a sign-in's scopes cut the
-/// address off there. Windows hands over one address at a time, so what follows
-/// one and is neither an address nor a flag belongs to it.
+/// `|`, which an address or path may hold as well: one in a sign-in's scopes
+/// cut the address off there. Windows hands over one target at a time, so what
+/// follows one and is neither a target nor a flag belongs to it.
 fn rejoined(arguments: impl IntoIterator<Item = String>) -> Vec<String> {
-    let is_address = |text: &str| {
-        ["http://", "https://"].iter().any(|scheme| {
-            text.get(..scheme.len())
+    let is_target = |text: &str| {
+        let trimmed = text.trim();
+        let unquoted = trimmed
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or(trimmed);
+        ["http://", "https://", "file://"].iter().any(|scheme| {
+            unquoted
+                .get(..scheme.len())
                 .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
-        })
+        }) || matches!(
+            unquoted.as_bytes(),
+            [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()
+        )
     };
     let mut whole: Vec<String> = Vec::new();
     for argument in arguments {
         match whole.last_mut() {
-            Some(address)
-                if is_address(address) && !is_address(&argument) && !argument.starts_with("--") =>
+            Some(target)
+                if is_target(target) && !is_target(&argument) && !argument.starts_with("--") =>
             {
-                address.push('|');
-                address.push_str(&argument);
+                target.push('|');
+                target.push_str(&argument);
             }
             _ => whole.push(argument),
         }
@@ -151,11 +160,89 @@ pub(crate) fn adopt(app: &tauri::AppHandle) {
     );
 }
 
+/// Early single-instance hand-off on Windows: if an instance of this identity
+/// is already running, forward this launch's CLI arguments over `WM_COPYDATA`
+/// using `tauri-plugin-single-instance`'s exact wire format before touching
+/// startup logs or WebView2 runtime admission checks.
+#[cfg(target_os = "windows")]
+pub(crate) fn forward_to_running_instance(identifier: &str) -> bool {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SendMessageW, WM_COPYDATA,
+    };
+
+    const WMCOPYDATA_SINGLE_INSTANCE_DATA: usize = 1542;
+
+    if !background_launch::is_running(identifier) {
+        return false;
+    }
+    let class_name = HSTRING::from(format!("{identifier}-sic"));
+    let window_name = HSTRING::from(format!("{identifier}-siw"));
+    // SAFETY: both HSTRINGs outlive FindWindowW.
+    let Ok(hwnd) =
+        (unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR(window_name.as_ptr())) })
+    else {
+        return false;
+    };
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut pid = 0_u32;
+    // SAFETY: `hwnd` is non-null and `pid` is a valid out-pointer.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 {
+            let _ = AllowSetForegroundWindow(pid);
+        }
+    }
+    let cwd = std::env::current_dir()
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .unwrap_or_default();
+    let args = std::env::args().collect::<Vec<String>>().join("|");
+    let data = format!("{cwd}|{args}\0");
+    let bytes = data.as_bytes();
+    let cds = COPYDATASTRUCT {
+        dwData: WMCOPYDATA_SINGLE_INSTANCE_DATA,
+        cbData: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+        lpData: bytes.as_ptr() as *mut std::ffi::c_void,
+    };
+    // SAFETY: `cds` and `bytes` remain live for the synchronous SendMessageW call.
+    unsafe {
+        SendMessageW(
+            hwnd,
+            WM_COPYDATA,
+            Some(WPARAM(0)),
+            Some(LPARAM(&raw const cds as isize)),
+        );
+    }
+    true
+}
+
 pub(crate) fn bring_forward(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
         #[cfg(target_os = "windows")]
         background_launch::bring_up(&window);
+        let _ = window.show();
         let _ = window.unminimize();
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                BringWindowToTop, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+            };
+            // SAFETY: `hwnd` is owned by the live Tauri main window on the UI thread.
+            unsafe {
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
+                let _ = BringWindowToTop(hwnd);
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
         let _ = window.set_focus();
     }
 }
@@ -173,12 +260,43 @@ mod tests {
         for values in [
             &[][..],
             &["--flag"],
-            &["C:\\page.html"],
+            &["C:\\secret.txt"],
+            &["C:\\Windows\\win.ini"],
+            &["C:\\malware.exe"],
             &["javascript:alert(1)"],
-            &["file:///C:/page.html"],
+            &["file:///C:/secret.txt"],
+            &["file://evil.example/share/doc.pdf"],
         ] {
             assert!(admitted(arguments(values)).is_empty(), "{values:?}");
         }
+    }
+
+    #[test]
+    fn local_documents_with_spaces_and_quotes_are_converted_to_file_urls() {
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(
+                admitted(arguments(&[r"C:\Users\USER\Documents\Laporan 2026.pdf"])),
+                ["file:///C:/Users/USER/Documents/Laporan%202026.pdf"]
+            );
+            assert_eq!(
+                admitted(arguments(&[
+                    r#""C:\Users\USER\Documents\Laporan 2026.pdf""#
+                ])),
+                ["file:///C:/Users/USER/Documents/Laporan%202026.pdf"]
+            );
+            let sent = ["kaze.exe", r"C:\Users\USER\Documents\Laporan 2026.pdf"].join("|");
+            let arrived = sent.split('|').skip(1).map(str::to_owned);
+            assert_eq!(
+                admitted(rejoined(arrived)),
+                ["file:///C:/Users/USER/Documents/Laporan%202026.pdf"]
+            );
+        }
+        assert_eq!(
+            admitted(arguments(&["file:///C:/Users/USER/report.pdf"])),
+            ["file:///C:/Users/USER/report.pdf"]
+        );
+        assert!(admitted(arguments(&[r"C:\Users\USER\..\Windows\system.pdf"])).is_empty());
     }
 
     #[test]
@@ -231,7 +349,7 @@ mod tests {
                 &["https://a.example/", "HTTPS://b.example/"],
                 &["https://a.example/", "https://b.example/"],
             ),
-            (&["C:\\page.html", "nothing"], &[]),
+            (&["C:\\secret.txt", "nothing"], &[]),
         ] {
             assert_eq!(admitted(rejoined(arguments(sent))), whole, "{sent:?}");
         }

@@ -4182,6 +4182,32 @@ fn execute_command_or(
     if let Some(admission) = mini::route(app, id) {
         return admission;
     }
+    // Outside a mini window, CmdOrCtrl+O opens a non-blocking local document
+    // picker (.pdf, .html, .htm) and hands the selected file to a new tab.
+    if id == "mini.openInMain" {
+        let picker = app.clone();
+        tauri::async_runtime::spawn(async move {
+            use tauri_plugin_dialog::DialogExt;
+            let dialog_app = picker.clone();
+            let picked = tokio::task::spawn_blocking(move || {
+                dialog_app
+                    .dialog()
+                    .file()
+                    .add_filter("Documents", &["pdf", "html", "htm"])
+                    .blocking_pick_file()
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(path) = picked
+                .and_then(|file| file.into_path().ok())
+                .and_then(|path| path.into_os_string().into_string().ok())
+            {
+                external_links::hand_off(&picker, [path], true);
+            }
+        });
+        return accepted_ui_operation();
+    }
     if matches!(id, "tab.recent.next" | "tab.recent.previous") {
         return if tab_switcher::step(app, id == "tab.recent.previous", true) {
             accepted_ui_operation()
@@ -8321,7 +8347,8 @@ fn finish_browser_setup(
                         paths,
                         position,
                     }) => {
-                        // Offer extension packages in Browse; Work routes the same drop as context.
+                        // Offer extension packages in Browse; open dropped local
+                        // documents (.pdf, .htm, .html) directly in a tab.
                         if let Some(path) = webext::dropped_package(paths) {
                             emit_to_privileged(
                                 &exit_handle,
@@ -8329,6 +8356,15 @@ fn finish_browser_setup(
                                 EVENT_WEB_EXTENSION_DROPPED,
                                 &path,
                             );
+                        }
+                        let dropped_docs: Vec<String> = paths
+                            .iter()
+                            .filter_map(|path| path.to_str())
+                            .filter_map(zephium_core::navigation::local_document_from_input)
+                            .map(|url| url.to_string())
+                            .collect();
+                        if !dropped_docs.is_empty() {
+                            external_links::hand_off(&exit_handle, dropped_docs, true);
                         }
                         // Finder drops reach the frame as a DOM event with the
                         // dropped paths and the drop point in CSS pixels; the
@@ -8663,15 +8699,26 @@ pub fn run() {
     if !background_launch::admit(&context.config().identifier) {
         std::process::exit(0);
     }
+    #[cfg(target_os = "windows")]
+    if external_links::forward_to_running_instance(&context.config().identifier) {
+        std::process::exit(0);
+    }
     focus_alerts::claim_identity(&context.config().identifier);
     #[cfg(target_os = "windows")]
-    default_browser::windows::claim(
-        context
-            .config()
-            .product_name
-            .as_deref()
-            .unwrap_or("Kaze Browser"),
-    );
+    {
+        default_browser::windows::claim(
+            context
+                .config()
+                .product_name
+                .as_deref()
+                .unwrap_or("Kaze Browser"),
+        );
+        // Keep HKCU browser/file registration pointing at this live executable
+        // without blocking startup.
+        std::thread::spawn(|| {
+            let _ = default_browser::windows::register();
+        });
+    }
     // A launch that stops before setup has nowhere else to say why.
     #[cfg(all(target_os = "windows", not(feature = "webext-qa")))]
     platform::imp::open_startup_log(&context.config().identifier);

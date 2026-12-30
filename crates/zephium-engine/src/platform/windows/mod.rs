@@ -399,6 +399,7 @@ fn configure_with_credential_denied(
                     zephium_core::navigation::is_allowed_str(&uri)
                         || zephium_core::navigation::is_subframe_document(&uri)
                         || zephium_core::navigation::external_app_link(&uri).is_some()
+                        || zephium_core::navigation::is_builtin_pdf_viewer_frame(&uri)
                         || extension_frames.admits(&uri)
                 },
             ) {

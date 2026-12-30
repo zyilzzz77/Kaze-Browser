@@ -32,6 +32,7 @@ struct NavigationEpochState {
     // native main-frame link/history/reload navigation relinquish cleanup.
     auth_cleanup_owned: bool,
     auth_cleanup_fence: Option<zephium_core::extensions::AuthTabCleanupPermit>,
+    local_document: Option<String>,
 }
 
 // Presentation identities cross the shell timer boundary, where an old wake
@@ -109,6 +110,7 @@ impl NavigationEpochTracker {
                 assistant_edit: None,
                 auth_cleanup_owned: true,
                 auth_cleanup_fence: None,
+                local_document: None,
             })),
         }
     }
@@ -144,12 +146,14 @@ impl NavigationEpochTracker {
         target: &str,
         request: Option<NavigationRequestId>,
     ) -> Option<NavigationEpoch> {
-        let target = canonical_navigation_target(target)?;
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        Self::begin_locked(&mut state, &target, request)
+        let local_base = navigation::local_document_base(target);
+        let canonical = canonical_navigation_target_with_local(target, local_base.as_deref())?;
+        state.local_document = local_base;
+        Self::begin_locked(&mut state, &canonical, request)
     }
 
     fn begin_locked(
@@ -269,24 +273,32 @@ impl NavigationEpochTracker {
     /// Native engines can invoke policy hooks for redirects and frames; the
     /// identity-bearing main-frame event sequence is authoritative.
     pub(crate) fn admits_target(&self, target: &str) -> bool {
-        if canonical_navigation_target(target).is_none() {
-            return false;
-        }
         let state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         !state.revoked
+            && canonical_navigation_target_with_local(target, state.local_document.as_deref())
+                .is_some()
     }
 
     pub(crate) fn observe_navigation(
         &self,
         event: &NavigationEvent,
     ) -> Option<NavigationTransition> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.revoked {
+            return None;
+        }
         let target = match event.phase {
             NavigationEventPhase::Started
             | NavigationEventPhase::Redirected
-            | NavigationEventPhase::Committed => canonical_navigation_target(&event.url),
+            | NavigationEventPhase::Committed => {
+                canonical_navigation_target_with_local(&event.url, state.local_document.as_deref())
+            }
             // Terminal phases are correlated by native identity. Their URL
             // can legitimately describe the prior document or native error
             // surface, and is never committed into browser chrome here.
@@ -303,13 +315,12 @@ impl NavigationEpochTracker {
         {
             return None;
         }
-
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.revoked {
-            return None;
+        if event.phase == NavigationEventPhase::Committed
+            && target
+                .as_deref()
+                .is_some_and(|url| !navigation::is_local_document_str(url))
+        {
+            state.local_document = None;
         }
 
         match event.phase {
@@ -670,9 +681,6 @@ impl NavigationEpochTracker {
     /// authorize a new document; subsequent same-document History API URLs
     /// remain in that epoch.
     pub(crate) fn observe_source(&self, epoch: NavigationEpoch, source: &str) -> bool {
-        let Some(source) = canonical_navigation_target(source) else {
-            return false;
-        };
         let mut state = self
             .state
             .lock()
@@ -680,6 +688,11 @@ impl NavigationEpochTracker {
         if state.revoked {
             return false;
         }
+        let Some(source) =
+            canonical_navigation_target_with_local(source, state.local_document.as_deref())
+        else {
+            return false;
+        };
         let Some(current) = state.current.as_mut() else {
             return false;
         };
@@ -755,12 +768,33 @@ fn canonical_navigation_target(target: &str) -> Option<String> {
     url::Url::parse(target).ok().map(|url| url.to_string())
 }
 
+fn canonical_navigation_target_with_local(
+    target: &str,
+    granted_local: Option<&str>,
+) -> Option<String> {
+    if navigation::is_browser_target_str(target) {
+        return url::Url::parse(target).ok().map(|url| url.to_string());
+    }
+    if let (Some(granted), Some(base)) = (granted_local, navigation::local_document_base(target)) {
+        if granted == base {
+            return url::Url::parse(target).ok().map(|url| url.to_string());
+        }
+    }
+    None
+}
+
 fn same_document_origin(current: &str, observed: &str) -> bool {
     let (Ok(current), Ok(observed)) = (url::Url::parse(current), url::Url::parse(observed)) else {
         return false;
     };
     if current.as_str() == "about:blank" || observed.as_str() == "about:blank" {
         return current.as_str() == observed.as_str();
+    }
+    if current.scheme() == "file" || observed.scheme() == "file" {
+        return current.scheme() == "file"
+            && observed.scheme() == "file"
+            && current.host() == observed.host()
+            && current.path() == observed.path();
     }
     current.scheme() == observed.scheme()
         && current.host() == observed.host()
@@ -808,6 +842,67 @@ mod tests {
         assert!(!tracker.has_assistant_edit());
         assert!(!tracker.protect_assistant_edit(original.0));
         assert!(!tracker.has_assistant_edit());
+    }
+
+    #[test]
+    fn web_pages_cannot_navigate_or_redirect_to_local_file_documents() {
+        let tracker = NavigationEpochTracker::new();
+        tracker.begin("https://untrusted.example/").unwrap();
+        tracker.observe_navigation(&event(
+            1,
+            NavigationEventPhase::Started,
+            "https://untrusted.example/",
+        ));
+        tracker.observe_navigation(&event(
+            1,
+            NavigationEventPhase::Committed,
+            "https://untrusted.example/",
+        ));
+        // Web page attempting to navigate or redirect to a local PDF is denied.
+        assert!(!tracker.admits_target("file:///C:/Users/USER/report.pdf"));
+        assert!(tracker
+            .observe_navigation(&event(
+                2,
+                NavigationEventPhase::Redirected,
+                "file:///C:/Users/USER/report.pdf",
+            ))
+            .is_none());
+
+        // Explicit user navigation to a local PDF grants only that exact file.
+        let pdf_epoch = tracker.begin("file:///C:/Users/USER/report.pdf").unwrap();
+        assert!(tracker.admits_target("file:///C:/Users/USER/report.pdf"));
+        assert!(tracker.admits_target("file:///C:/Users/USER/report.pdf#page=2"));
+        assert!(!tracker.admits_target("file:///C:/Users/USER/other.pdf"));
+        assert!(!tracker.admits_target("file:///C:/Users/USER/secret.txt"));
+        assert_eq!(
+            tracker.observe_navigation(&event(
+                3,
+                NavigationEventPhase::Started,
+                "file:///C:/Users/USER/report.pdf",
+            )),
+            Some(NavigationTransition::Started(pdf_epoch))
+        );
+        assert_eq!(
+            tracker.observe_navigation(&event(
+                3,
+                NavigationEventPhase::Committed,
+                "file:///C:/Users/USER/report.pdf",
+            )),
+            Some(NavigationTransition::Committed(pdf_epoch))
+        );
+
+        // Navigating away to an https page revokes the local document grant.
+        tracker.observe_navigation(&event(
+            4,
+            NavigationEventPhase::Started,
+            "https://example.com/",
+        ));
+        tracker.observe_navigation(&event(
+            4,
+            NavigationEventPhase::Committed,
+            "https://example.com/",
+        ));
+        assert!(!tracker.admits_target("file:///C:/Users/USER/report.pdf"));
     }
 
     #[test]

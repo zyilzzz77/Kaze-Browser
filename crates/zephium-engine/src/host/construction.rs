@@ -159,6 +159,9 @@ impl EngineHost {
             return;
         }
         let event_permit = EventPermit::bound(&event_token);
+        event_permit.grant_local_document(
+            zephium_core::navigation::is_local_document_str(url).then_some(url),
+        );
         #[cfg(target_os = "windows")]
         let event_permit = event_permit.with_extensions(
             self.windows_extensions
@@ -235,6 +238,9 @@ impl EngineHost {
                 id,
                 &spare.view.event_permit,
                 &spare.view.navigation,
+            );
+            spare.view.event_permit.grant_local_document(
+                zephium_core::navigation::is_local_document_str(url).then_some(url),
             );
             let Some(epoch) = spare.view.navigation.begin(url) else {
                 eprintln!("engine: could not establish adopted-view navigation epoch");

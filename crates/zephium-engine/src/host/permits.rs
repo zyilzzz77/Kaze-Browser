@@ -33,6 +33,7 @@ impl Sink {
 #[derive(Clone)]
 pub(super) struct EventPermit {
     state: Arc<Mutex<EventPermitState>>,
+    local_document: Arc<Mutex<Option<String>>>,
     #[cfg(target_os = "windows")]
     extensions: Option<ExtensionNavigationGrants>,
 }
@@ -54,6 +55,7 @@ impl EventPermit {
     pub(super) fn inactive() -> Self {
         Self {
             state: Arc::new(Mutex::new(EventPermitState::Inactive)),
+            local_document: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "windows")]
             extensions: None,
         }
@@ -62,9 +64,21 @@ impl EventPermit {
     pub(super) fn bound(token: &Arc<AtomicBool>) -> Self {
         Self {
             state: Arc::new(Mutex::new(EventPermitState::Bound(Arc::downgrade(token)))),
+            local_document: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "windows")]
             extensions: None,
         }
+    }
+
+    /// Authorizes this view to load one exact explicitly-requested local
+    /// document (`.pdf`, `.htm`, `.html`), or clears any prior local-document
+    /// grant when navigating to a non-local target.
+    pub(super) fn grant_local_document(&self, target: Option<&str>) {
+        let base = target.and_then(navigation::local_document_base);
+        *self
+            .local_document
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = base;
     }
 
     #[cfg(target_os = "windows")]
@@ -96,6 +110,13 @@ impl EventPermit {
     pub(super) fn allows_target(&self, target: &str) -> bool {
         if navigation::is_allowed_str(target) {
             return true;
+        }
+        if let Some(base) = navigation::local_document_base(target) {
+            let granted = self
+                .local_document
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            return granted.as_deref() == Some(base.as_str());
         }
         #[cfg(target_os = "windows")]
         if let (Some(grants), Ok(url)) = (&self.extensions, url::Url::parse(target)) {

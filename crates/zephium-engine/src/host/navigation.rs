@@ -23,11 +23,11 @@ enum ObservedUrl {
     Forbidden,
 }
 
-fn classify_observed_url(url: Option<String>) -> ObservedUrl {
+fn classify_observed_url(navigation: &NavigationEpochTracker, url: Option<String>) -> ObservedUrl {
     match url {
         None => ObservedUrl::Unavailable,
         Some(url) if url.is_empty() => ObservedUrl::Unavailable,
-        Some(url) if navigation::is_browser_target_str(&url) => ObservedUrl::Allowed(url),
+        Some(url) if navigation.admits_target(&url) => ObservedUrl::Allowed(url),
         Some(_) => ObservedUrl::Forbidden,
     }
 }
@@ -37,7 +37,7 @@ fn resolve_committed_observed_url(
     epoch: NavigationEpoch,
     url: Option<String>,
 ) -> ObservedUrl {
-    match classify_observed_url(url) {
+    match classify_observed_url(navigation, url) {
         ObservedUrl::Unavailable => navigation
             .committed_snapshot()
             .filter(|(committed, _)| *committed == epoch)
@@ -68,7 +68,9 @@ fn navigation_observation_events(
     // A single native notification produces at most these two bounded events,
     // and duplicate Source/History/KVO notifications become no-ops.
     let mut events = Vec::with_capacity(2);
-    if let Some(url) = url.filter(|url| navigation::is_browser_target_str(url)) {
+    if let Some(url) = url.filter(|url| {
+        navigation::is_browser_target_str(url) || navigation::is_local_document_str(url)
+    }) {
         if previous.url.as_deref() != Some(url) {
             let url = url.to_owned();
             previous.url = Some(url.clone());
@@ -332,7 +334,12 @@ impl EngineHost {
                 // withhold its history facts until a later valid observation.
                 return false;
             }
-            ObservedUrl::Allowed(url) => url,
+            ObservedUrl::Allowed(url) => {
+                if !navigation::is_local_document_str(&url) {
+                    event_permit.grant_local_document(None);
+                }
+                url
+            }
             ObservedUrl::Forbidden => {
                 // A native getter may pump the run loop. Revalidate the exact
                 // physical generation and committed epoch before closing so a
@@ -776,7 +783,7 @@ impl EngineHost {
                 .emit_for(event_token, EngineEvent::NavigationFailed { id, request });
             return;
         }
-        if !navigation::is_browser_target_str(url) {
+        if !navigation::is_browser_target_str(url) && !navigation::is_local_document_str(url) {
             eprintln!("security: rejected invalid native navigation target");
             self.sink
                 .emit_for(event_token, EngineEvent::NavigationFailed { id, request });
@@ -794,6 +801,8 @@ impl EngineHost {
             // displaced while a native message loop was reentrant.
             return;
         }
+        view.event_permit
+            .grant_local_document(navigation::is_local_document_str(url).then_some(url));
         if !view.event_permit.allows_navigation(url) {
             self.sink
                 .emit_for(event_token, EngineEvent::NavigationFailed { id, request });
@@ -957,18 +966,39 @@ mod tests {
 
     #[test]
     fn native_url_policy_distinguishes_unavailable_from_forbidden_sources() {
-        assert_eq!(classify_observed_url(None), ObservedUrl::Unavailable);
+        let tracker = NavigationEpochTracker::new();
         assert_eq!(
-            classify_observed_url(Some(String::new())),
+            classify_observed_url(&tracker, None),
             ObservedUrl::Unavailable
         );
         assert_eq!(
-            classify_observed_url(Some("https://example.com/#state".to_owned())),
+            classify_observed_url(&tracker, Some(String::new())),
+            ObservedUrl::Unavailable
+        );
+        assert_eq!(
+            classify_observed_url(&tracker, Some("https://example.com/#state".to_owned())),
             ObservedUrl::Allowed("https://example.com/#state".to_owned())
         );
         assert_eq!(
-            classify_observed_url(Some("file:///etc/passwd".to_owned())),
+            classify_observed_url(&tracker, Some("file:///etc/passwd".to_owned())),
             ObservedUrl::Forbidden
+        );
+        // Ungranted local PDF is still forbidden on a web tab.
+        assert_eq!(
+            classify_observed_url(
+                &tracker,
+                Some("file:///C:/Users/USER/report.pdf".to_owned())
+            ),
+            ObservedUrl::Forbidden
+        );
+        // Explicitly granted local PDF is allowed on that tab.
+        tracker.begin("file:///C:/Users/USER/report.pdf").unwrap();
+        assert_eq!(
+            classify_observed_url(
+                &tracker,
+                Some("file:///C:/Users/USER/report.pdf".to_owned())
+            ),
+            ObservedUrl::Allowed("file:///C:/Users/USER/report.pdf".to_owned())
         );
     }
 

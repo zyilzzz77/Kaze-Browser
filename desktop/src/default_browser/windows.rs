@@ -14,6 +14,7 @@ use windows::Win32::UI::Shell::{SHChangeNotify, ShellExecuteW, SHCNE_ASSOCCHANGE
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const SCHEMES: [&str; 2] = ["http", "https"];
+const FILE_EXTENSIONS: [&str; 7] = [".htm", ".html", ".shtml", ".xhtml", ".webp", ".svg", ".pdf"];
 
 /// The names one installed identity registers under, so uninstalling Dev or
 /// Nightly never removes Stable's registration. Stable's product name gives
@@ -86,80 +87,120 @@ pub(crate) fn is_default() -> bool {
     })
 }
 
-/// Registers Zephium as a browser for the current user. Idempotent; the
-/// command line always points at the running executable, so it follows a
-/// moved or updated install.
+/// Registers Kaze as a browser and document handler for the current user.
+/// Idempotent; the command line always points at the running executable, so it
+/// follows a moved or updated install.
 pub(crate) fn register() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    let exe_name = exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty() && !name.contains('\\') && !name.contains('/'))
+        .unwrap_or("kaze.exe")
+        .to_owned();
     let exe = exe.display().to_string();
-    let open = format!("\"{exe}\" \"%1\"");
-    let icon = format!("\"{exe}\",0");
-    let Registration { client, prog_id } = registration();
-    let (client_key, capabilities) = (registration().client_key(), registration().capabilities());
-    let entries: [(String, &str, String); 14] = [
-        (
-            format!(r"Software\Classes\{prog_id}"),
-            "",
-            format!("{client} Web Page"),
-        ),
-        (
-            format!(r"Software\Classes\{prog_id}"),
-            "URL Protocol",
-            String::new(),
-        ),
-        (
-            format!(r"Software\Classes\{prog_id}\DefaultIcon"),
-            "",
-            icon.clone(),
-        ),
-        (
-            format!(r"Software\Classes\{prog_id}\shell\open\command"),
-            "",
-            open,
-        ),
-        (client_key.clone(), "", client.clone()),
-        (format!(r"{client_key}\DefaultIcon"), "", icon.clone()),
-        (
-            format!(r"{client_key}\shell\open\command"),
-            "",
-            format!("\"{exe}\""),
-        ),
-        (capabilities.clone(), "ApplicationName", client.clone()),
-        (
-            capabilities.clone(),
-            "ApplicationDescription",
-            "A quiet, fast browser built around your work.".into(),
-        ),
-        (capabilities.clone(), "ApplicationIcon", icon),
-        (
-            format!(r"{capabilities}\StartMenu"),
-            "StartMenuInternet",
-            client.clone(),
-        ),
-        (
-            format!(r"{capabilities}\URLAssociations"),
-            "http",
-            prog_id.clone(),
-        ),
-        (
-            format!(r"{capabilities}\URLAssociations"),
-            "https",
-            prog_id.clone(),
-        ),
-        (
-            r"Software\RegisteredApplications".into(),
-            client,
-            capabilities.clone(),
-        ),
-    ];
+    let entries = registration_entries(registration(), &exe, &exe_name);
     let written = entries
         .iter()
         .all(|(key, name, value)| write_string(key, name, value));
     // SAFETY: a documented broadcast with no item pointers.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     written
+}
+
+fn registration_entries(
+    reg: &Registration,
+    exe: &str,
+    exe_name: &str,
+) -> Vec<(String, String, String)> {
+    let open = format!("\"{exe}\" \"%1\"");
+    let icon = format!("\"{exe}\",0");
+    let client = &reg.client;
+    let prog_id = &reg.prog_id;
+    let client_key = reg.client_key();
+    let capabilities = reg.capabilities();
+    let app_key = format!(r"Software\Classes\Applications\{exe_name}");
+
+    let mut entries: Vec<(String, String, String)> = vec![
+        (
+            format!(r"Software\Classes\{prog_id}"),
+            String::new(),
+            format!("{client} Web Page"),
+        ),
+        (
+            format!(r"Software\Classes\{prog_id}"),
+            "URL Protocol".into(),
+            String::new(),
+        ),
+        (
+            format!(r"Software\Classes\{prog_id}\DefaultIcon"),
+            String::new(),
+            icon.clone(),
+        ),
+        (
+            format!(r"Software\Classes\{prog_id}\shell\open\command"),
+            String::new(),
+            open.clone(),
+        ),
+        (client_key.clone(), String::new(), client.clone()),
+        (
+            format!(r"{client_key}\DefaultIcon"),
+            String::new(),
+            icon.clone(),
+        ),
+        (
+            format!(r"{client_key}\shell\open\command"),
+            String::new(),
+            format!("\"{exe}\""),
+        ),
+        (
+            capabilities.clone(),
+            "ApplicationName".into(),
+            client.clone(),
+        ),
+        (
+            capabilities.clone(),
+            "ApplicationDescription".into(),
+            "A quiet, fast browser built around your work.".into(),
+        ),
+        (capabilities.clone(), "ApplicationIcon".into(), icon.clone()),
+        (
+            format!(r"{capabilities}\StartMenu"),
+            "StartMenuInternet".into(),
+            client.clone(),
+        ),
+        (
+            format!(r"{capabilities}\URLAssociations"),
+            "http".into(),
+            prog_id.clone(),
+        ),
+        (
+            format!(r"{capabilities}\URLAssociations"),
+            "https".into(),
+            prog_id.clone(),
+        ),
+        (
+            r"Software\RegisteredApplications".into(),
+            client.clone(),
+            capabilities.clone(),
+        ),
+        (app_key.clone(), "FriendlyAppName".into(), client.clone()),
+        (format!(r"{app_key}\DefaultIcon"), String::new(), icon),
+        (
+            format!(r"{app_key}\shell\open\command"),
+            String::new(),
+            open,
+        ),
+    ];
+    let file_assoc_key = format!(r"{capabilities}\FileAssociations");
+    let supported_types_key = format!(r"{app_key}\SupportedTypes");
+    for ext in FILE_EXTENSIONS {
+        entries.push((file_assoc_key.clone(), ext.into(), prog_id.clone()));
+        entries.push((supported_types_key.clone(), ext.into(), String::new()));
+    }
+    entries
 }
 
 /// Opens Default apps at Zephium's own page (Windows 11), or the list on
@@ -305,5 +346,53 @@ mod tests {
             uri_component("Zephium Dev #2 & 100%"),
             "Zephium%20Dev%20%232%20%26%20100%25"
         );
+    }
+
+    #[test]
+    fn registration_includes_url_and_pdf_file_associations_and_applications_key() {
+        let reg = Registration::for_product("Kaze Browser");
+        let entries = registration_entries(
+            &reg,
+            r"C:\Users\USER\AppData\Local\Kaze Browser\kaze.exe",
+            "kaze.exe",
+        );
+        let has = |k: &str, n: &str, v: &str| {
+            entries
+                .iter()
+                .any(|(key, name, value)| key == k && name == n && value == v)
+        };
+        assert!(has(
+            &format!(r"Software\Classes\{}\shell\open\command", reg.prog_id),
+            "",
+            r#""C:\Users\USER\AppData\Local\Kaze Browser\kaze.exe" "%1""#,
+        ));
+        assert!(has(
+            r"Software\RegisteredApplications",
+            "Kaze Browser",
+            &reg.capabilities(),
+        ));
+        for ext in [".pdf", ".html", ".htm", ".webp", ".svg"] {
+            assert!(
+                has(
+                    &format!(r"{}\FileAssociations", reg.capabilities()),
+                    ext,
+                    &reg.prog_id
+                ),
+                "missing FileAssociations for {ext}"
+            );
+            assert!(
+                has(
+                    r"Software\Classes\Applications\kaze.exe\SupportedTypes",
+                    ext,
+                    ""
+                ),
+                "missing Applications SupportedTypes for {ext}"
+            );
+        }
+        assert!(has(
+            r"Software\Classes\Applications\kaze.exe\shell\open\command",
+            "",
+            r#""C:\Users\USER\AppData\Local\Kaze Browser\kaze.exe" "%1""#,
+        ));
     }
 }

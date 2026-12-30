@@ -70,13 +70,140 @@ enum InputKind {
     Rejected,
 }
 
+/// Chromium / Edge WebView2 built-in PDF Viewer extension ID. Only this exact
+/// extension origin may mount internal frames for PDF rendering; user-installed
+/// extensions remain gated by per-profile installation grants.
+pub const BUILTIN_PDF_VIEWER_EXTENSION_ID: &str = "mhjfbmdgcfjbbpaeojofohoefgiehjai";
+
+/// Local document extensions that may be opened into a tab strictly from an
+/// explicit user action (OS launch/single-instance hand-off, omnibox entry,
+/// drag-and-drop, or file picker). Web pages are never allowed to navigate to
+/// or embed `file://` URLs.
+const LOCAL_DOCUMENT_EXTENSIONS: &[&str] = &["pdf", "htm", "html"];
+
+/// Whether `target` is an internal frame URL owned by Chromium/Edge WebView2's
+/// built-in PDF viewer extension (`chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/...`).
+pub fn is_builtin_pdf_viewer_frame(target: &str) -> bool {
+    if target.len() > MAX_URL_BYTES {
+        return false;
+    }
+    Url::parse(target)
+        .ok()
+        .is_some_and(|url| extension_document_id(&url) == Some(BUILTIN_PDF_VIEWER_EXTENSION_ID))
+}
+
+/// Whether `url` is a local `file://` document URL that may be opened from an
+/// explicit user action (no credentials, no remote UNC/SMB host, no parent
+/// directory traversal, and an explicitly allowed document extension).
+pub fn is_local_document_url(url: &Url) -> bool {
+    if url.scheme() != "file"
+        || url.as_str().len() > MAX_URL_BYTES
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return false;
+    }
+    if let Some(host) = url.host_str() {
+        if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+            return false;
+        }
+    }
+    let Ok(path) = url.to_file_path() else {
+        return false;
+    };
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            LOCAL_DOCUMENT_EXTENSIONS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+}
+
+/// Detects raw `..` (or percent-encoded `%2e%2e`) path traversal segments
+/// before `Url::parse` dot-normalizes them away.
+fn has_parent_traversal_segment(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    let without_query = lower.split(['?', '#']).next().unwrap_or(&lower);
+    without_query
+        .split(['/', '\\'])
+        .any(|seg| matches!(seg, ".." | "%2e." | ".%2e" | "%2e%2e"))
+}
+
+/// String wrapper for [`is_local_document_url`].
+pub fn is_local_document_str(target: &str) -> bool {
+    if target.len() > MAX_URL_BYTES || has_parent_traversal_segment(target) {
+        return false;
+    }
+    Url::parse(target).is_ok_and(|url| is_local_document_url(&url))
+}
+
+/// Normalized base URL (fragment stripped) for an authorized local document,
+/// allowing intra-document PDF page/outline `#fragment` jumps while denying
+/// navigation to any other local file.
+pub fn local_document_base(target: &str) -> Option<String> {
+    if target.len() > MAX_URL_BYTES || has_parent_traversal_segment(target) {
+        return None;
+    }
+    let mut url = Url::parse(target).ok()?;
+    if !is_local_document_url(&url) {
+        return None;
+    }
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
+/// Converts an explicit user-supplied `file://` URL or absolute local file path
+/// (optionally wrapped in matching double quotes) into a canonical `file:///`
+/// URL when it names an allowed local document (`.pdf`, `.htm`, `.html`).
+pub fn local_document_from_input(input: &str) -> Option<Url> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_URL_BYTES || has_parent_traversal_segment(trimmed)
+    {
+        return None;
+    }
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(trimmed)
+        .trim();
+    if unquoted.is_empty() {
+        return None;
+    }
+    if let Ok(url) = Url::parse(unquoted) {
+        if is_local_document_url(&url) {
+            return Some(url);
+        }
+    }
+    if !looks_like_local_path(unquoted) {
+        return None;
+    }
+    let path = std::path::Path::new(unquoted);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    let url = Url::from_file_path(path).ok()?;
+    is_local_document_url(&url).then_some(url)
+}
+
 fn classify_input(s: &str) -> InputKind {
-    // Path-shaped input is commonly pasted into an omnibox by mistake. Never
-    // disclose it to a remote search provider. Explicit file: URLs are caught
-    // by the absolute-URL branch below; this handles native paths that the URL
-    // parser intentionally does not recognize as URLs.
+    // Explicit local document paths (`.pdf`, `.htm`, `.html`) open directly as
+    // `file:///` URLs. Any other path-shaped input is rejected and never
+    // disclosed to a remote search provider.
     if looks_like_local_path(s) {
-        return InputKind::Rejected;
+        return local_document_from_input(s).map_or(InputKind::Rejected, InputKind::Direct);
     }
     if looks_like_host(s) || bare_host_with_port(s) {
         return Url::parse(&format!("https://{s}"))
@@ -91,13 +218,19 @@ fn classify_input(s: &str) -> InputKind {
     // custom protocols retain refusal instead of exposing their payloads.
     // A malformed leading scheme:// also remains an explicit target.
     if has_leading_scheme_separator(s) {
+        if has_parent_traversal_segment(s)
+            && s.get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+        {
+            return InputKind::Rejected;
+        }
         return Url::parse(s)
             .ok()
-            .filter(is_browser_target)
+            .filter(|url| is_browser_target(url) || is_local_document_url(url))
             .map_or(InputKind::Rejected, InputKind::Direct);
     }
     if let Ok(parsed) = Url::parse(s) {
-        if is_browser_target(&parsed) {
+        if is_browser_target(&parsed) || is_local_document_url(&parsed) {
             return InputKind::Direct(parsed);
         }
         if !opaque_search_phrase(s, &parsed) {
@@ -360,15 +493,20 @@ pub fn web_address(input: &str) -> Option<Url> {
 pub const MAX_EXTERNAL_TARGETS: usize = 16;
 
 /// An address handed to Zephium by another application: a clicked link, or
-/// the command line of a launch. Only ordinary web pages are admitted, so a
-/// hand-off can never open an internal page, run script, or read a file.
+/// the command line of a launch (including an OS-launched local `.pdf`,
+/// `.htm`, or `.html` document). Internal pages, scripts, and arbitrary files
+/// remain strictly refused.
 pub fn external_target(argument: &str) -> Option<Url> {
     if argument.len() > MAX_URL_BYTES {
         return None;
     }
-    Url::parse(argument.trim())
+    if let Some(url) = Url::parse(argument.trim())
         .ok()
         .filter(|url| matches!(url.scheme(), "http" | "https") && is_allowed(url))
+    {
+        return Some(url);
+    }
+    local_document_from_input(argument)
 }
 
 /// A document a page builds for one of its own frames: an `about:srcdoc` or
@@ -798,6 +936,55 @@ mod tests {
         assert!(is_allowed_str(&exact));
         assert!(!is_allowed_str(&(exact + "a")));
         assert!(search_query(&"x".repeat(8 * 1024)).is_none());
+    }
+
+    #[test]
+    fn builtin_pdf_viewer_frame_allows_only_exact_chromium_pdf_extension() {
+        assert!(is_builtin_pdf_viewer_frame(
+            "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"
+        ));
+        assert!(is_builtin_pdf_viewer_frame(
+            "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html?src=https%3A%2F%2Fexample.com%2Fa.pdf"
+        ));
+        for forbidden in [
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/index.html",
+            "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai:8080/index.html",
+            "chrome-extension://user@mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
+            "file:///C:/Users/USER/doc.pdf",
+            "edge://pdf/index.html",
+            "javascript:alert(1)",
+        ] {
+            assert!(!is_builtin_pdf_viewer_frame(forbidden), "{forbidden}");
+        }
+    }
+
+    #[test]
+    fn local_document_policy_admits_explicit_pdfs_and_rejects_unsafe_paths() {
+        assert!(is_local_document_str("file:///C:/Users/USER/report.pdf"));
+        assert!(is_local_document_str(
+            "file:///C:/Users/USER/Laporan%202026.PDF#page=3"
+        ));
+        assert_eq!(
+            local_document_base("file:///C:/Users/USER/report.pdf#page=2").as_deref(),
+            Some("file:///C:/Users/USER/report.pdf")
+        );
+        // `is_allowed` and `outside_agent_may_see` never admit `file://`.
+        let pdf_url = Url::parse("file:///C:/Users/USER/report.pdf").unwrap();
+        assert!(!is_allowed(&pdf_url));
+        assert!(!outside_agent_may_see(&pdf_url));
+        assert!(search_query("file:///C:/Users/USER/report.pdf").is_none());
+        assert!(classify("file:///C:/Users/USER/report.pdf").is_some());
+        for rejected in [
+            "file:///C:/Users/USER/secret.txt",
+            "file:///C:/Windows/win.ini",
+            "file:///C:/Users/USER/../secret.pdf",
+            "file://evil.example/share/doc.pdf",
+            "file://user@localhost/C:/doc.pdf",
+            "file:///etc/passwd",
+        ] {
+            assert!(!is_local_document_str(rejected), "{rejected}");
+            assert!(classify(rejected).is_none(), "{rejected}");
+        }
         assert!(search_query(&"word ".repeat(2000)).is_none());
     }
 
