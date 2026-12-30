@@ -1,15 +1,15 @@
-// Renders the installers' art from the new tab's own sky and wordmark: the
-// macOS disk image's background, and the Windows installer's sidebar and
-// header. Drawn by WebKit at exact pixel sizes, so the art is the product's
-// own vector and picture, not a hand-made copy. Run with
-// `node scripts/render-installer-art.mjs` after changing the sky or the
-// wordmark (needs ffmpeg and sips).
+// Renders the installers' art from the new tab's own sky, Kaze icon, and KAZE
+// wordmark: the macOS disk image's background, and the Windows installer's
+// sidebar and header. Drawn by Playwright at exact pixel sizes, so the art is
+// the product's own vector and master icon (`desktop/icons/icon.png`), not a
+// hand-made copy. Run with `node scripts/render-installer-art.mjs` after
+// replacing `desktop/icons/icon.png` or updating the sky/wordmark.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { webkit } from "playwright";
+import { chromium, webkit } from "playwright";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const out = (name) => at(`../../desktop/installer/${name}`);
@@ -36,6 +36,7 @@ function placeSky(width, horizon) {
 }
 
 const sky = pathToFileURL(at("../src/shared/sky/assets/sky-day.avif")).href;
+const appIcon = pathToFileURL(at("../../desktop/icons/icon.png")).href;
 
 /** A page as large as the art: the sky laid on the paper it dissolves into,
  *  with whatever stands on it. */
@@ -77,13 +78,18 @@ const dmg = page(
 );
 
 /** The Windows installer's first and last pages carry the sky down their
- *  left edge, the name across its top. */
-const sidebar = page(164, 314, 250, name(164, 116, 46));
+ *  left edge, the Kaze icon, and the KAZE wordmark across its top. */
+const sidebar = page(
+  164,
+  314,
+  250,
+  `<img src="${appIcon}" alt="" style="position:absolute;left:50px;top:24px;width:64px;height:64px;filter:drop-shadow(0 6px 14px rgb(12 22 44 / 28%));">${name(164, 108, 102)}`,
+);
 /** Its inner pages carry a strip of it at the top right. */
-const header = page(150, 57, 74, name(150, 92, 22));
+const header = page(150, 57, 74, name(150, 92, 18));
 
-const scratch = mkdtempSync(join(tmpdir(), "zephium-installer-"));
-const browser = await webkit.launch();
+const scratch = mkdtempSync(join(tmpdir(), "kaze-installer-"));
+const browser = await (process.platform === "darwin" ? webkit : chromium).launch();
 async function render(html, width, height, scale) {
   const file = join(scratch, `${width}x${height}.html`);
   writeFileSync(file, html);
@@ -104,23 +110,43 @@ try {
   // Drawn at twice its size and marked 144 dpi, so Finder shows it at the
   // window's size and sharp on a Retina display.
   const background = await render(dmg, DMG.width, DMG.height, 2);
-  // A photograph, so a fine JPEG: a fifth of the PNG's bytes in the download.
-  execFileSync(
-    "sips",
-    [
-      ...["-s", "format", "jpeg", "-s", "formatOptions", "92"],
-      ...["-s", "dpiWidth", "144", "-s", "dpiHeight", "144"],
-      ...[background, "--out", out("dmg-background.jpg")],
-    ],
-    { stdio: "ignore" },
-  );
-  // NSIS reads 24-bit bitmaps.
-  for (const [html, width, height, file] of [
-    [sidebar, 164, 314, "nsis-sidebar.bmp"],
-    [header, 150, 57, "nsis-header.bmp"],
-  ]) {
-    const png = await render(html, width, height, 1);
-    execFileSync("ffmpeg", ["-v", "error", "-y", "-i", png, "-pix_fmt", "bgr24", out(file)]);
+  if (process.platform === "darwin") {
+    execFileSync(
+      "sips",
+      [
+        ...["-s", "format", "jpeg", "-s", "formatOptions", "92"],
+        ...["-s", "dpiWidth", "144", "-s", "dpiHeight", "144"],
+        ...[background, "--out", out("dmg-background.jpg")],
+      ],
+      { stdio: "ignore" },
+    );
+    for (const [html, width, height, file] of [
+      [sidebar, 164, 314, "nsis-sidebar.bmp"],
+      [header, 150, 57, "nsis-header.bmp"],
+    ]) {
+      const png = await render(html, width, height, 1);
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-i", png, "-pix_fmt", "bgr24", out(file)]);
+    }
+  } else {
+    const sidebarPng = await render(sidebar, 164, 314, 1);
+    const headerPng = await render(header, 150, 57, 1);
+    execFileSync(
+      "python",
+      [
+        "-c",
+        `from PIL import Image; import sys
+Image.open(sys.argv[1]).convert("RGB").save(sys.argv[2], "JPEG", quality=92, dpi=(144, 144))
+Image.open(sys.argv[3]).convert("RGB").save(sys.argv[4], "BMP")
+Image.open(sys.argv[5]).convert("RGB").save(sys.argv[6], "BMP")`,
+        background,
+        out("dmg-background.jpg"),
+        sidebarPng,
+        out("nsis-sidebar.bmp"),
+        headerPng,
+        out("nsis-header.bmp"),
+      ],
+      { stdio: "inherit" },
+    );
   }
 } finally {
   await browser.close();
