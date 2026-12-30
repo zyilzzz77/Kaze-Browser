@@ -162,12 +162,29 @@ test("lazy-loads Gallery, scopes Bing errors to Gallery, previews without saving
   await expect.element(screen.getByRole("button", { name: "Apply" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
 
-  // 3. Switching to Gallery lazily runs unified search & scopes Bing warning to Gallery only
+  // 3. Switching to Gallery lazily runs unified search, renders compact single-row
+  //    [Search] [Category] [Upload] toolbar without clipping, & scopes Bing warning to Gallery only
   await screen.getByRole("tab", { name: "Gallery" }).click();
   await expect.poll(() => native.searchAllCalls).toBe(1);
   await expect.element(screen.getByText("Kyoto Andon Night")).toBeVisible();
   await expect.element(screen.getByText(/Couldn't reach Bing Daily/u)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  const categoryTrigger = screen.getByRole("button", { name: "Source" });
+  const uploadButton = screen.getByRole("button", { name: "Upload" });
+  await expect.element(categoryTrigger).toBeVisible();
+  await expect.element(uploadButton).toBeVisible();
+  const triggerRect = categoryTrigger.element().getBoundingClientRect();
+  const uploadRect = uploadButton.element().getBoundingClientRect();
+  expect(triggerRect.height).toBeGreaterThanOrEqual(28);
+  expect(Math.abs(triggerRect.top - uploadRect.top)).toBeLessThanOrEqual(2);
+
+  // Opening the category dropdown reveals full labels + counts and switches to Wallhaven
+  await categoryTrigger.click();
+  await expect.element(screen.getByRole("option", { name: /Wallhaven/u })).toBeVisible();
+  await screen.getByRole("option", { name: /Wallhaven/u }).click();
+  await expect.poll(() => native.searchAllCalls).toBe(2);
+  await expect.element(screen.getByRole("button", { name: "Minimal" })).toBeVisible();
 
   // 4. Switching back to Themes hides the Gallery warning
   await screen.getByRole("tab", { name: "Themes" }).click();

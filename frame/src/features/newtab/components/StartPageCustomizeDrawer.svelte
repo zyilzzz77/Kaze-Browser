@@ -73,6 +73,11 @@
   // Unified Cross-Source Gallery state (STRICTLY lazy — never fetched until Gallery tab active!)
   let galleryLoadedOnce = $state(false);
   let gallerySource = $state<GallerySource>("all");
+  let galleryCategoryOpen = $state(false);
+  let galleryCategoryIndex = $state(0);
+  let galleryCatTrigger = $state<HTMLButtonElement | null>(null);
+  let galleryCatMenu = $state<HTMLDivElement | null>(null);
+  let galleryCatPos = $state({ top: 0, right: 12 });
   let galleryQuery = $state("");
   let wallhavenCategory = $state("all");
   let galleryItems = $state<UnifiedWallpaperItem[]>([]);
@@ -156,15 +161,33 @@
     void loadInstalledThemes();
     void loadCatalog(0, false);
 
-    // Close on Escape (auto-reverts active preview) unless a native file dialog is active.
+    // Close on Escape (auto-reverts active preview) unless a native file dialog or category menu is active.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pickingFile) {
-        onpreview(null);
-        onclose();
+      if (e.key === "Escape") {
+        if (galleryCategoryOpen) {
+          e.preventDefault();
+          closeGalleryCategoryMenu(true);
+          return;
+        }
+        if (!pickingFile) {
+          onpreview(null);
+          onclose();
+        }
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!galleryCategoryOpen) return;
+      const target = e.target as Node | null;
+      if (target && !galleryCatTrigger?.contains(target) && !galleryCatMenu?.contains(target)) {
+        closeGalleryCategoryMenu(false);
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
   });
 
   function switchTab(next: MainTab) {
@@ -510,7 +533,80 @@
 
   function selectGallerySource(src: GallerySource) {
     gallerySource = src;
+    galleryCategoryOpen = false;
     void runUnifiedSearch(0, false);
+  }
+
+  function updateGalleryCatPosition() {
+    if (!galleryCatTrigger) return;
+    const rect = galleryCatTrigger.getBoundingClientRect();
+    const menuHeight = 260;
+    const below = rect.bottom + 6;
+    const top =
+      below + menuHeight > window.innerHeight - 12
+        ? Math.max(12, rect.top - menuHeight - 6)
+        : below;
+    const right = Math.max(12, window.innerWidth - rect.right);
+    galleryCatPos = { top, right };
+  }
+
+  function openGalleryCategoryMenu() {
+    galleryCategoryIndex = Math.max(
+      0,
+      gallerySources.findIndex((src) => src.id === gallerySource),
+    );
+    updateGalleryCatPosition();
+    galleryCategoryOpen = true;
+  }
+
+  function closeGalleryCategoryMenu(restoreFocus: boolean) {
+    galleryCategoryOpen = false;
+    if (restoreFocus) galleryCatTrigger?.focus();
+  }
+
+  function toggleGalleryCategoryMenu() {
+    if (galleryCategoryOpen) closeGalleryCategoryMenu(false);
+    else openGalleryCategoryMenu();
+  }
+
+  function handleGalleryCatKeydown(e: KeyboardEvent) {
+    const count = gallerySources.length;
+    if (!galleryCategoryOpen) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openGalleryCategoryMenu();
+      }
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      galleryCategoryIndex = (galleryCategoryIndex + 1) % count;
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      galleryCategoryIndex = (galleryCategoryIndex - 1 + count) % count;
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      galleryCategoryIndex = 0;
+    } else if (e.key === "End") {
+      e.preventDefault();
+      galleryCategoryIndex = count - 1;
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const chosen = gallerySources[galleryCategoryIndex];
+      if (chosen) selectGallerySource(chosen.id);
+      galleryCatTrigger?.focus();
+    } else if (e.key === "Tab") {
+      closeGalleryCategoryMenu(false);
+    }
+  }
+
+  function portalToBody(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
   }
 
   function handleHeroTextInput(raw: string) {
@@ -590,6 +686,29 @@
     { id: "bing", label: () => m.ntp_gallery_bing() },
     { id: "local", label: () => m.ntp_gallery_local() },
   ];
+
+  function galleryCountFor(src: GallerySource): number {
+    switch (src) {
+      case "all":
+        return galleryCounts.all;
+      case "anime_japan":
+        return galleryCounts.animeJapan;
+      case "webp":
+        return galleryCounts.webp;
+      case "gif":
+        return galleryCounts.gif;
+      case "wallhaven":
+        return galleryCounts.wallhaven;
+      case "bing":
+        return galleryCounts.bing;
+      case "local":
+        return galleryCounts.local;
+    }
+  }
+
+  let activeGallerySourceLabel = $derived(
+    gallerySources.find((src) => src.id === gallerySource)?.label() ?? m.ntp_gallery_all(),
+  );
 </script>
 
 <aside
@@ -801,27 +920,92 @@
       <div class="gallery-search-row">
         <input
           type="search"
-          class="field"
+          class="field gallery-search-input"
           bind:value={galleryQuery}
           placeholder={m.ntp_gallery_search_all()}
           oninput={scheduleUnifiedSearch}
         />
+
+        <button
+          bind:this={galleryCatTrigger}
+          type="button"
+          class="gallery-cat-trigger"
+          aria-label={m.ntp_source_label()}
+          aria-haspopup="listbox"
+          aria-expanded={galleryCategoryOpen}
+          title={activeGallerySourceLabel}
+          onclick={toggleGalleryCategoryMenu}
+          onkeydown={handleGalleryCatKeydown}
+        >
+          <span class="gallery-cat-label">{activeGallerySourceLabel}</span>
+          <svg
+            class="gallery-cat-chevron"
+            aria-hidden="true"
+            viewBox="0 0 12 12"
+            width="10"
+            height="10"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M2.5 4.5L6 8l3.5-3.5" />
+          </svg>
+        </button>
+
+        {#if galleryCategoryOpen}
+          <div
+            bind:this={galleryCatMenu}
+            use:portalToBody
+            use:airspaceCut={{
+              key: "newtab-gallery-category",
+              active: galleryCategoryOpen,
+              radius: 14,
+            }}
+            class="gallery-cat-menu"
+            role="listbox"
+            tabindex="-1"
+            aria-label={m.ntp_source_label()}
+            style:top={`${galleryCatPos.top}px`}
+            style:right={`${galleryCatPos.right}px`}
+            onkeydown={handleGalleryCatKeydown}
+          >
+            <div class="gallery-cat-viewport">
+              {#each gallerySources as src, index (src.id)}
+                {@const count = galleryCountFor(src.id)}
+                {@const selected = gallerySource === src.id}
+                <button
+                  type="button"
+                  role="option"
+                  class="gallery-cat-item"
+                  class:selected
+                  class:highlighted={galleryCategoryIndex === index}
+                  aria-selected={selected}
+                  onmouseenter={() => (galleryCategoryIndex = index)}
+                  onclick={() => {
+                    selectGallerySource(src.id);
+                    galleryCatTrigger?.focus();
+                  }}
+                >
+                  <span class="gallery-cat-item-label">{src.label()}</span>
+                  <span class="gallery-cat-item-meta">
+                    {#if count > 0}
+                      <span class="gallery-cat-count">{count}</span>
+                    {/if}
+                    {#if selected}
+                      <span class="gallery-cat-check" aria-hidden="true">✓</span>
+                    {/if}
+                  </span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
         <button type="button" class="primary-btn upload-btn" onclick={() => void pickLocalMedia()}>
           {m.ntp_gallery_upload()}
         </button>
-      </div>
-
-      <div class="chip-rail" role="tablist" aria-label={m.ntp_source_label()}>
-        {#each gallerySources as src (src.id)}
-          <button
-            type="button"
-            class="chip"
-            class:active={gallerySource === src.id}
-            onclick={() => selectGallerySource(src.id)}
-          >
-            {src.label()}
-          </button>
-        {/each}
       </div>
 
       {#if gallerySource === "wallhaven"}
@@ -1556,6 +1740,7 @@
   }
 
   .chip-rail {
+    flex: none;
     display: flex;
     flex-wrap: nowrap;
     gap: 6px;
@@ -1575,12 +1760,129 @@
   }
 
   .gallery-search-row {
+    flex: none;
     display: flex;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+
+  .gallery-search-input {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .gallery-cat-trigger {
+    flex: none;
+    max-inline-size: 108px;
+    min-inline-size: 0;
+    block-size: var(--control-regular);
+    padding-inline: 8px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control-compact);
+    background: var(--color-control);
+    color: var(--color-text);
+    font: inherit;
+    font-size: var(--text-caption);
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: default;
+    transition: background-color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .gallery-cat-trigger:hover {
+    background: var(--color-control-hover);
+  }
+
+  .gallery-cat-label {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gallery-cat-chevron {
+    flex: none;
+    color: var(--color-muted);
+  }
+
+  .gallery-cat-menu {
+    position: fixed;
+    z-index: 90;
+    min-inline-size: 184px;
+    max-inline-size: calc(100vw - 24px);
+    padding: 4px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-control);
+    background: var(--color-float);
+    box-shadow: var(--shadow-float);
+    color: var(--color-text);
+    overflow: hidden;
+  }
+
+  .gallery-cat-viewport {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .gallery-cat-item {
+    inline-size: 100%;
+    block-size: var(--control-regular);
+    padding-inline: 8px;
+    border: 0;
+    border-radius: var(--radius-inset);
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font: inherit;
+    font-size: var(--text-label);
+    color: var(--color-text);
+    text-align: start;
+    cursor: default;
+    outline: none;
+    transition: background-color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .gallery-cat-item.highlighted {
+    background: var(--color-fill-hover);
+  }
+
+  .gallery-cat-item.selected {
+    background: var(--color-fill-active);
+    font-weight: 600;
+  }
+
+  .gallery-cat-item-label {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gallery-cat-item-meta {
+    flex: none;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
   }
 
-  .upload-btn {
+  .gallery-cat-count {
+    font-size: var(--text-caption);
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .gallery-cat-check {
+    font-size: var(--text-caption);
+    color: var(--color-lit);
+  }
+
+  .gallery-search-row .upload-btn {
     flex: none;
     block-size: var(--control-regular);
   }
