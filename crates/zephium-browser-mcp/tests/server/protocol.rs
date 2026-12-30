@@ -220,7 +220,7 @@ async fn prompts_and_resources_are_served_over_http() {
                 "jsonrpc": "2.0",
                 "id": 14,
                 "method": "resources/read",
-                "params": {"uri": "zephium://does-not-exist"}
+                "params": {"uri": "kaze://does-not-exist"}
             }),
         )
         .await;

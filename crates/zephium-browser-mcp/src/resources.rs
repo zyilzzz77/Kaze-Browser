@@ -9,10 +9,10 @@ use crate::prompts::SKILL_MARKDOWN;
 /// Standard MCP JSON-RPC error code when a requested resource URI is unknown.
 pub(crate) const RESOURCE_NOT_FOUND: i64 = -32002;
 
-pub const URI_SKILLS_GUIDE: &str = "zephium://skills/guide";
-pub const URI_TABS_OPEN: &str = "zephium://tabs/open";
-pub const URI_TAB_ACTIVE: &str = "zephium://tab/active";
-pub const URI_DOWNLOADS_RECENT: &str = "zephium://downloads/recent";
+pub const URI_SKILLS_GUIDE: &str = "kaze://skills/guide";
+pub const URI_TABS_OPEN: &str = "kaze://tabs/open";
+pub const URI_TAB_ACTIVE: &str = "kaze://tab/active";
+pub const URI_DOWNLOADS_RECENT: &str = "kaze://downloads/recent";
 
 /// Live resources that require querying the running Zephium browser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,11 +190,13 @@ mod tests {
             resolve(URI_DOWNLOADS_RECENT),
             Some(ResolvedResource::Live(LiveResource::DownloadsRecent))
         );
+        assert_eq!(resolve("kaze://unknown"), None);
         assert_eq!(resolve("zephium://unknown"), None);
     }
 
     #[test]
     fn sanitize_url_blocks_internal_schemes_and_strips_secrets() {
+        assert_eq!(sanitize_resource_url("kaze://settings"), None);
         assert_eq!(sanitize_resource_url("zephium://settings"), None);
         assert_eq!(sanitize_resource_url("about:blank"), None);
         assert_eq!(sanitize_resource_url("file:///C:/secret.txt"), None);

@@ -1509,6 +1509,7 @@ async fn live_mcp_resources_sanitize_urls_exclude_private_and_omit_download_path
             true,
             storage,
         ),
+        crate::browser_mcp::fake::tab(Some("kaze://settings"), false, true, storage),
         crate::browser_mcp::fake::tab(Some("zephium://settings"), false, true, storage),
     ];
     fake.world().downloads = vec![crate::prism_downloads::RecentCompletedDownload {
@@ -1529,6 +1530,7 @@ async fn live_mcp_resources_sanitize_urls_exclude_private_and_omit_download_path
     assert_eq!(tabs.len(), 1);
     assert_eq!(tabs[0]["url"], "https://example.com/inbox?q=rust");
     assert!(!raw_open.contains("secret123"));
+    assert!(!raw_open.contains("kaze://settings"));
     assert!(!raw_open.contains("zephium://settings"));
 
     // 2. zephium://tab/active returns sanitized active tab
@@ -1543,9 +1545,9 @@ async fn live_mcp_resources_sanitize_urls_exclude_private_and_omit_download_path
     );
     assert_eq!(parsed_active["active"]["domain"], "example.com");
 
-    // 3. zephium://tab/active on internal zephium:// page returns active: null
+    // 3. kaze://tab/active on internal kaze:// page returns active: null
     fake.world().tabs = vec![crate::browser_mcp::fake::tab(
-        Some("zephium://settings"),
+        Some("kaze://settings"),
         true,
         true,
         storage,

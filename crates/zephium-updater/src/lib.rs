@@ -16,10 +16,13 @@ use thiserror::Error;
 use tokio::io::AsyncWriteExt;
 use url::Url;
 
-/// Default personal GitHub repository for Zephium releases.
-pub const DEFAULT_UPDATE_REPO: &str = match option_env!("ZEPHIUM_UPDATE_REPO") {
+/// Default personal GitHub repository for Kaze Browser releases.
+pub const DEFAULT_UPDATE_REPO: &str = match option_env!("KAZE_UPDATE_REPO") {
     Some(repo) => repo,
-    None => "zyilzzz77/Zephium",
+    None => match option_env!("ZEPHIUM_UPDATE_REPO") {
+        Some(repo) => repo,
+        None => "zyilzzz77/Kaze-Browser",
+    },
 };
 
 const UPSTREAM_FORBIDDEN_REPO: &str = "zephium-browser/zephium";
@@ -742,7 +745,9 @@ mod tests {
 
     #[test]
     fn repository_validation_rejects_upstream_and_accepts_personal() {
+        assert!(validate_repository("zyilzzz77/Kaze-Browser").is_ok());
         assert!(validate_repository("zyilzzz77/Zephium").is_ok());
+        assert!(validate_repository(DEFAULT_UPDATE_REPO).is_ok());
         assert!(matches!(
             validate_repository("zephium-browser/Zephium"),
             Err(UpdateError::InvalidRepository(_))

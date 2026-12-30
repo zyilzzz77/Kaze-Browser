@@ -1,7 +1,7 @@
 use tauri::Manager;
 use zephium_core::ids::{ItemId, WindowId};
 
-pub(crate) const SCHEME: &str = "zephium-preview";
+pub(crate) const SCHEME: &str = "kaze-preview";
 
 fn request_key(
     label: &str,

@@ -33,7 +33,7 @@ impl Registration {
             .filter(|c| *c != '\\' && !c.is_control())
             .collect();
         let client = match client.trim() {
-            "" => "Zephium".to_owned(),
+            "" => "Kaze Browser".to_owned(),
             name => name.to_owned(),
         };
         // A ProgID holds letters, digits and dots, at most 39 of them. A name
@@ -73,7 +73,7 @@ pub(crate) fn claim(product: &str) {
 }
 
 fn registration() -> &'static Registration {
-    REGISTRATION.get_or_init(|| Registration::for_product("Zephium"))
+    REGISTRATION.get_or_init(|| Registration::for_product("Kaze Browser"))
 }
 
 /// Whether the person's own choice for both web schemes is Zephium.
@@ -288,7 +288,7 @@ mod tests {
     fn a_name_cannot_reach_outside_its_own_keys() {
         let odd = Registration::for_product("Zephium\\..\\Classes\u{7}");
         assert_eq!(odd.client, "Zephium..Classes");
-        assert_eq!(Registration::for_product("  ").client, "Zephium");
+        assert_eq!(Registration::for_product("  ").client, "Kaze Browser");
         for name in ["Z".repeat(80), "Zephium Nightly ".repeat(5)] {
             let prog_id = Registration::for_product(&name).prog_id;
             assert!(prog_id.len() <= 39, "{prog_id}");

@@ -1,12 +1,12 @@
 {
-  "productName": "app.zephium",
+  "productName": "io.kazebrowser.app",
   "app": {
     "enableGTKAppId": true,
     "windows": [
       {
         "label": "main",
         "create": false,
-        "title": "Zephium",
+        "title": "Kaze",
         "width": 1200,
         "height": 800,
         "minWidth": 680,

@@ -320,14 +320,18 @@ fn is_this_computer(url: &Url) -> bool {
     }
 }
 
-/// The pseudo-hosts native schemes answer on, such as `zephium-media.localhost`
-/// on Windows. A new scheme of the browser's own needs no entry here.
+/// The pseudo-hosts native schemes answer on, such as `kaze-media.localhost`
+/// or legacy `zephium-media.localhost` on Windows. A new scheme of the
+/// browser's own needs no entry here.
 fn is_internal_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     is_reserved_host(&host)
         || host.strip_suffix(".localhost").is_some_and(|name| {
-            name.split('.')
-                .any(|label| label.starts_with("zephium") || matches!(label, "tauri" | "ipc"))
+            name.split('.').any(|label| {
+                label.starts_with("kaze")
+                    || label.starts_with("zephium")
+                    || matches!(label, "tauri" | "ipc")
+            })
         })
 }
 
@@ -405,6 +409,7 @@ const NOT_FOR_APPS: &[&str] = &[
     "intent",
     "ipc",
     "javascript",
+    "kaze",
     "mk",
     "ms-appinstaller",
     "ms-cxh",
@@ -450,6 +455,7 @@ pub fn app_link_scheme(scheme: &str) -> bool {
             b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.')
         })
         && !NOT_FOR_APPS.contains(&scheme)
+        && !scheme.starts_with("kaze")
         && !scheme.starts_with("zephium")
 }
 
@@ -484,6 +490,7 @@ pub fn external_app_link(target: &str) -> Option<Url> {
     let scheme = url.scheme();
     (scheme.len() <= 64
         && !NOT_FOR_APPS.contains(&scheme)
+        && !scheme.starts_with("kaze")
         && !scheme.starts_with("zephium")
         && url.username().is_empty()
         && url.password().is_none())
@@ -624,6 +631,9 @@ mod tests {
             "https://TAURI.localhost./",
             "http://ipc.localhost/",
             "http://asset.localhost/",
+            "http://kaze-media.localhost/a",
+            "http://kaze-preview.localhost:8080/",
+            "http://a.kaze-media.localhost/",
             "http://zephium-media.localhost/a",
             "http://zephium-preview.localhost:8080/",
             "http://zephium-onboarding.localhost/onboarding.html",
@@ -887,6 +897,7 @@ mod tests {
             "ms-msdt:/id PCWDiagnostic",
             "search-ms:query=x",
             "smb://host/share",
+            "kaze://settings",
             "zephium://settings",
             "chrome-extension://abc/page.html",
             "mailto://user:secret@example.com",
@@ -1100,6 +1111,7 @@ mod tests {
             "data:text/html,hi",
             "file:///etc/passwd",
             "about:blank",
+            "kaze://settings",
             "zephium://settings",
             "https://user:pass@example.com/",
             "/Applications/Zephium.app",

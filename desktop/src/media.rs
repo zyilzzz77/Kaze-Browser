@@ -11,7 +11,7 @@ use zephium_core::resources::{
 };
 use zephium_ipc::MediaImportV1;
 
-pub(crate) const SCHEME: &str = "zephium-media";
+pub(crate) const SCHEME: &str = "kaze-media";
 
 /// Blob paths for the custom scheme; bytes are admitted only through the
 /// store actor.
@@ -763,6 +763,7 @@ mod tests {
             "http://evil.localhost/",
             "http://tauri.localhost:8080/",
             "https://tauri.localhost@evil.example/",
+            "http://kaze-media.localhost/",
             "http://zephium-media.localhost/",
             "null",
             "",

@@ -77,17 +77,22 @@ describe("Start Page weather & GIF pause helpers", () => {
     expect(shouldPauseGif("visible", true, true)).toBe(true);
   });
 
-  test("builds safe zephium-media routes for Start Page backgrounds, addons, and thumbnails", () => {
-    expect(startpageBgUrl("abc123.gif", false)).toMatch(/\/startpage\/bg\/abc123\.gif$/u);
-    expect(startpageBgUrl("abc123.gif", true)).toMatch(/\/startpage\/bg\/abc123\.gif\?still=1$/u);
+  test("builds safe kaze-media routes for Start Page backgrounds, addons, and thumbnails matching CSP", () => {
+    const bg = startpageBgUrl("abc123.gif", false);
+    expect(bg).toMatch(/^(kaze-media:\/\/localhost|http:\/\/kaze-media\.localhost)\/startpage\/bg\/abc123\.gif$/u);
+    expect(startpageBgUrl("abc123.gif", true)).toMatch(
+      /^(kaze-media:\/\/localhost|http:\/\/kaze-media\.localhost)\/startpage\/bg\/abc123\.gif\?still=1$/u,
+    );
     expect(startpageBgUrl("../evil.gif", false)).toBeNull();
 
     expect(startpageAddonUrl("ocean-breeze", "bg.png", false)).toMatch(
-      /\/startpage\/addon\/ocean-breeze\/bg\.png$/u,
+      /^(kaze-media:\/\/localhost|http:\/\/kaze-media\.localhost)\/startpage\/addon\/ocean-breeze\/bg\.png$/u,
     );
     expect(startpageAddonUrl("Bad_Id", "bg.png", false)).toBeNull();
 
-    expect(startpageThumbUrl("deadbeef.webp")).toMatch(/\/startpage\/thumb\/deadbeef\.webp$/u);
+    expect(startpageThumbUrl("deadbeef.webp")).toMatch(
+      /^(kaze-media:\/\/localhost|http:\/\/kaze-media\.localhost)\/startpage\/thumb\/deadbeef\.webp$/u,
+    );
     expect(startpageThumbUrl("a/b.webp")).toBeNull();
   });
 

@@ -113,7 +113,7 @@ test("Settings shows each copy with its site or app and when it was copied", asy
   const shot = entryOf("Snipping Tool");
   await expect.element(shot.getByText("1920×1080, 469 KB")).toBeVisible();
   expect(shot.element().querySelector("img")?.getAttribute("src")).toBe(
-    `http://zephium-media.localhost/clipboard/${picture.thumbnail}`,
+    `http://kaze-media.localhost/clipboard/${picture.thumbnail}`,
   );
   await expect.element(entryOf("tanpa sumber").getByText("Unknown source")).toBeVisible();
 });

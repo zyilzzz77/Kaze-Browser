@@ -8,8 +8,8 @@ mod foreground_probe_config;
 mod navigation_probe_config;
 
 const MAIN_LABEL: &str = "main";
-const LINUX_APP_ID: &str = "app.zephium";
-const DEVELOPMENT_IDENTIFIER: &str = "app.zephium.dev";
+const LINUX_APP_ID: &str = "io.kazebrowser.app";
+const DEVELOPMENT_IDENTIFIER: &str = "io.kazebrowser.app.dev";
 const PROTECTION_QA_PROFILE: &str = "protection-qa";
 const LINUX_DESKTOP_TEMPLATE: &str = "linux/zephium.desktop.hbs";
 const PACKAGE_LICENSE: &str =
@@ -414,9 +414,9 @@ fn validate_linux_desktop_template(path: &Path) -> io::Result<()> {
     // `%U` is how the desktop hands a clicked link to the default browser.
     for exact in [
         "Exec={{exec}} %U",
-        "StartupWMClass=app.zephium",
+        "StartupWMClass=io.kazebrowser.app",
         "Icon={{icon}}",
-        "Name=Zephium",
+        "Name=Kaze Browser",
         "Terminal=false",
         "Type=Application",
     ] {

@@ -122,7 +122,7 @@ fn snapshot(app: &AppHandle, state: &UpdaterState) -> GithubUpdaterInfo {
     GithubUpdaterInfo {
         current_version,
         repository: DEFAULT_UPDATE_REPO.to_owned(),
-        supported: cfg!(target_os = "windows"),
+        supported: cfg!(target_os = "windows") && !crate::updates::is_msix_packaged(),
         phase: state.phase,
         last_checked_ms: state.last_checked_ms,
         release,
@@ -135,10 +135,10 @@ fn staging_directory() -> Result<PathBuf, String> {
     #[cfg(target_os = "windows")]
     {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            return Ok(PathBuf::from(local).join("Zephium").join("updates"));
+            return Ok(PathBuf::from(local).join("Kaze Browser").join("updates"));
         }
     }
-    Ok(std::env::temp_dir().join("zephium-updates"))
+    Ok(std::env::temp_dir().join("kaze-updates"))
 }
 
 #[tauri::command]
@@ -158,6 +158,10 @@ pub(crate) async fn updater_check(caller: WebviewWindow) -> Option<GithubUpdater
         return None;
     }
     let app = caller.app_handle().clone();
+    if crate::updates::is_msix_packaged() {
+        let state = state_lock();
+        return Some(snapshot(&app, &state));
+    }
     let current_version = app.package_info().version.to_string();
 
     let etag = {
@@ -242,6 +246,10 @@ pub(crate) async fn updater_download(caller: WebviewWindow) -> Option<GithubUpda
         return None;
     }
     let app = caller.app_handle().clone();
+    if crate::updates::is_msix_packaged() {
+        let state = state_lock();
+        return Some(snapshot(&app, &state));
+    }
 
     let (release, cancel) = {
         let mut state = state_lock();
@@ -349,6 +357,12 @@ pub(crate) fn updater_cancel_download(caller: WebviewWindow) -> bool {
 pub(crate) fn updater_install_and_restart(caller: WebviewWindow) -> Result<(), String> {
     if !authorize(&caller, CallerPolicy::Main, "updater_install_and_restart") {
         return Err("Unauthorized caller.".to_owned());
+    }
+    if crate::updates::is_msix_packaged() {
+        return Err(
+            "Automatic self-updates are managed by Microsoft Store for MSIX installations."
+                .to_owned(),
+        );
     }
     #[cfg(not(target_os = "windows"))]
     {

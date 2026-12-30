@@ -2,7 +2,7 @@ import { IS_MAC } from "$shared/platform";
 
 const DIGEST = /^[0-9a-f]{64}$/;
 const PROFILE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const base = IS_MAC ? "zephium-media://localhost/" : "http://zephium-media.localhost/";
+const base = IS_MAC ? "kaze-media://localhost/" : "http://kaze-media.localhost/";
 
 /**
  * The privileged media route for one admitted blob. Rust serves only images

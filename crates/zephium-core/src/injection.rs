@@ -1375,6 +1375,7 @@ mod tests {
         assert!(all.matches_url(&url("file:///tmp/a")));
         assert!(!all.matches_url(&url("about:blank")));
         assert!(!all.matches_url(&url("data:text/plain,hello")));
+        assert!(!all.matches_url(&url("kaze://settings/")));
         assert!(!all.matches_url(&url("zephium://settings/")));
     }
 

@@ -30,7 +30,7 @@ use crate::autofill::{self, SafeCardMeta};
 const PAYMENT_CONSENT_LIMIT: Duration = Duration::from_secs(40);
 
 /// Validates that `raw_url` is strictly `https://` with a valid host (rejects
-/// `http://`, `file://`, `zephium://`, `about:`, and empty URLs).
+/// `http://`, `file://`, `kaze://`, `zephium://`, `about:`, and empty URLs).
 pub(super) fn validate_https_checkout_origin(raw_url: Option<&str>) -> Result<(String, String)> {
     let raw = raw_url
         .ok_or_else(|| failure("Payment card fill requires an active HTTPS checkout page."))?;
@@ -215,6 +215,7 @@ mod tests {
             Some(""),
             Some("http://checkout.example.com/pay"),
             Some("file:///C:/Users/USER/checkout.html"),
+            Some("kaze://settings/autofill"),
             Some("zephium://settings/autofill"),
             Some("about:blank"),
         ] {

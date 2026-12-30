@@ -10704,7 +10704,7 @@ mod tests {
             config
                 .get("productName")
                 .and_then(serde_json::Value::as_str),
-            Some("app.zephium")
+            Some("io.kazebrowser.app")
         );
         for pointer in [
             "/bundle/linux/deb/desktopTemplate",
@@ -10717,8 +10717,8 @@ mod tests {
         }
         let template = include_str!("../linux/zephium.desktop.hbs");
         for exact in [
-            "Name=Zephium",
-            "StartupWMClass=app.zephium",
+            "Name=Kaze Browser",
+            "StartupWMClass=io.kazebrowser.app",
             "Exec={{exec}} %U",
             "Icon={{icon}}",
         ] {
@@ -11453,7 +11453,24 @@ mod tests {
         assert_eq!(directive("style-src"), "'self' 'unsafe-inline'");
         assert_eq!(
             directive("img-src"),
-            "'self' data: zephium-media: http://zephium-media.localhost zephium-preview: http://zephium-preview.localhost"
+            "'self' data: kaze-media: http://kaze-media.localhost kaze-preview: http://kaze-preview.localhost"
+        );
+        // Verify Start Page backgrounds/thumbnails and tab previews match production img-src CSP.
+        let img_sources: Vec<&str> = directive("img-src").split_ascii_whitespace().collect();
+        for required_origin in [
+            "kaze-media:",
+            "http://kaze-media.localhost",
+            "kaze-preview:",
+            "http://kaze-preview.localhost",
+        ] {
+            assert!(
+                img_sources.contains(&required_origin),
+                "production img-src must allow {required_origin} for Start Page / thumbnail / tab preview images"
+            );
+        }
+        assert!(
+            config.pointer("/plugins/updater").is_none(),
+            "production tauri.conf.json must not retain upstream Tauri updater endpoints or pubkey"
         );
         assert_eq!(directive("font-src"), "'self' data:");
         // Same-origin workers only: the diagram layout engine runs off the page thread.

@@ -87,29 +87,39 @@ pub(super) fn is_sensitive_path(path: &Path) -> bool {
         .replace('/', "\\")
         .to_ascii_lowercase();
 
-    // 1. Zephium profile / vault directories
+    // 1. Kaze & legacy Zephium profile / vault directories
     if let Ok(appdata) = std::env::var("APPDATA") {
-        let zephium_roaming = format!("{}\\app.zephium", appdata.trim_end_matches('\\'))
-            .replace('/', "\\")
-            .to_ascii_lowercase();
-        if lower == zephium_roaming || lower.starts_with(&format!("{zephium_roaming}\\")) {
-            return true;
+        let base = appdata.trim_end_matches('\\');
+        for dir in ["io.kazebrowser.app", "io.kazebrowser.app.dev", "app.zephium"] {
+            let roaming = format!("{base}\\{dir}")
+                .replace('/', "\\")
+                .to_ascii_lowercase();
+            if lower == roaming || lower.starts_with(&format!("{roaming}\\")) {
+                return true;
+            }
         }
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let zephium_local = format!("{}\\zephium", local.trim_end_matches('\\'))
-            .replace('/', "\\")
-            .to_ascii_lowercase();
-        if lower == zephium_local || lower.starts_with(&format!("{zephium_local}\\")) {
-            return true;
+        let base = local.trim_end_matches('\\');
+        for dir in ["kaze browser", "kaze", "zephium"] {
+            let local_dir = format!("{base}\\{dir}")
+                .replace('/', "\\")
+                .to_ascii_lowercase();
+            if lower == local_dir || lower.starts_with(&format!("{local_dir}\\")) {
+                return true;
+            }
         }
     }
-    if lower.contains("\\appdata\\roaming\\app.zephium\\")
-        || lower.ends_with("\\appdata\\roaming\\app.zephium")
-        || lower.contains("\\appdata\\local\\zephium\\")
-        || lower.ends_with("\\appdata\\local\\zephium")
-    {
-        return true;
+    for marker in [
+        "\\appdata\\roaming\\io.kazebrowser.app",
+        "\\appdata\\roaming\\io.kazebrowser.app.dev",
+        "\\appdata\\roaming\\app.zephium",
+        "\\appdata\\local\\kaze browser",
+        "\\appdata\\local\\zephium",
+    ] {
+        if lower.contains(&format!("{marker}\\")) || lower.ends_with(marker) {
+            return true;
+        }
     }
 
     // 2. Windows system directories
@@ -320,6 +330,8 @@ mod tests {
     #[test]
     fn sensitive_denylist_blocks_vault_env_ssh_and_windows_system() {
         for blocked in [
+            r"C:\Users\USER\AppData\Roaming\io.kazebrowser.app\profile.db",
+            r"C:\Users\USER\AppData\Local\Kaze Browser\cache.bin",
             r"C:\Users\USER\AppData\Roaming\app.zephium\profile.db",
             r"C:\Users\USER\AppData\Local\Zephium\cache.bin",
             r"C:\Users\USER\Project\.env",

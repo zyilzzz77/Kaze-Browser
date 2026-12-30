@@ -47,7 +47,5 @@ const FILE = /^[0-9a-f]{64}(?:\.thumb)?\.(?:sealed|png)$/u;
  *  to the main window only. The feature exists on Windows alone, so this is
  *  its form there. */
 export function pictureUrl(file: string | null): string | null {
-  return file !== null && FILE.test(file)
-    ? `http://zephium-media.localhost/clipboard/${file}`
-    : null;
+  return file !== null && FILE.test(file) ? `http://kaze-media.localhost/clipboard/${file}` : null;
 }

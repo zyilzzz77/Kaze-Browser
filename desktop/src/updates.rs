@@ -64,12 +64,50 @@ static INSTALL_AFTER_EXIT: Mutex<Option<(Parked, std::path::PathBuf)>> = Mutex::
 
 const SUPPORTED: bool = !cfg!(debug_assertions) && cfg!(any(target_os = "macos", windows));
 
-fn supported_identity(native_release: bool, identifier: &str) -> bool {
-    native_release && identifier == "app.zephium"
+/// Returns `true` when running inside a Microsoft Store MSIX package identity,
+/// where self-updating outside the Store violates Microsoft Store policy.
+#[cfg(target_os = "windows")]
+pub(crate) fn is_msix_packaged() -> bool {
+    use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+
+    let mut len: u32 = 0;
+    // SAFETY: passing `None` buffer with `len = 0` queries the required length
+    // without writing to memory. `APPMODEL_ERROR_NO_PACKAGE` is returned for
+    // unpackaged Win32/NSIS builds; `ERROR_INSUFFICIENT_BUFFER` or `ERROR_SUCCESS`
+    // indicates an active MSIX package identity.
+    let code = unsafe { GetCurrentPackageFullName(&mut len, None) };
+    code == ERROR_INSUFFICIENT_BUFFER || code == ERROR_SUCCESS
+}
+
+/// Non-Windows platforms are never packaged as Windows MSIX.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn is_msix_packaged() -> bool {
+    false
+}
+
+fn supported_identity(native_release: bool, identifier: &str, msix_packaged: bool) -> bool {
+    native_release && !msix_packaged && identifier == "io.kazebrowser.app"
+}
+
+fn has_configured_updater(app: &tauri::AppHandle) -> bool {
+    let Some(updater) = app.config().plugins.0.get("updater") else {
+        return false;
+    };
+    let has_pubkey = updater
+        .get("pubkey")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|key| !key.trim().is_empty());
+    let has_endpoints = updater
+        .get("endpoints")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|endpoints| !endpoints.is_empty());
+    has_pubkey && has_endpoints
 }
 
 fn supported(app: &tauri::AppHandle) -> bool {
-    supported_identity(SUPPORTED, &app.config().identifier)
+    supported_identity(SUPPORTED, &app.config().identifier, is_msix_packaged())
+        && has_configured_updater(app)
 }
 /// The release's highlights, kept from its download for the first launch of it.
 const HIGHLIGHTS: &str = "updates.highlights";
@@ -685,18 +723,21 @@ mod tests {
 
     #[test]
     fn only_the_release_production_identity_can_use_the_production_updater() {
-        assert!(supported_identity(true, "app.zephium"));
+        assert!(supported_identity(true, "io.kazebrowser.app", false));
+        assert!(!supported_identity(true, "io.kazebrowser.app", true));
         for identifier in [
+            "io.kazebrowser.app.dev",
+            "app.zephium",
             "app.zephium.dev",
             "app.zephium.protection-qa",
             "app.zephium.files-qa",
             "app.zephium.webext-qa",
             "",
-            "app.zephium.evil",
+            "io.kazebrowser.app.evil",
         ] {
-            assert!(!supported_identity(true, identifier), "{identifier}");
+            assert!(!supported_identity(true, identifier, false), "{identifier}");
         }
-        assert!(!supported_identity(false, "app.zephium"));
+        assert!(!supported_identity(false, "io.kazebrowser.app", false));
     }
 
     #[test]

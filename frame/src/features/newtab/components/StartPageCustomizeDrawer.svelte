@@ -438,7 +438,7 @@
     if (activeTab === "gallery") void runUnifiedSearch(0, false);
   }
 
-  // Bounded concurrency (max 3) thumbnail hydration via zephium-media://localhost/startpage/thumb/<key>
+  // Bounded concurrency (max 3) thumbnail hydration via kaze-media://localhost/startpage/thumb/<key>
   async function hydrateThumbnails(items: UnifiedWallpaperItem[]) {
     const queue = items.filter(
       (item) => !item.localBgId && item.thumbUrl && !thumbKeys[item.id] && !thumbTooLarge[item.id],

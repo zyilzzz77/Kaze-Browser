@@ -42,7 +42,7 @@ const DIGEST = /^[0-9a-f]{64}$/;
 const PROFILE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const PLAIN_FILE = /^[a-zA-Z0-9._-]{1,80}$/;
 const PACK_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
-const MEDIA_BASE = IS_MAC ? "zephium-media://localhost/" : "http://zephium-media.localhost/";
+const MEDIA_BASE = IS_MAC ? "kaze-media://localhost/" : "http://kaze-media.localhost/";
 
 export function profileMediaUrl(profile: string, digest: string, width = 720): string | null {
   if (!DIGEST.test(digest) || !PROFILE.test(profile)) return null;

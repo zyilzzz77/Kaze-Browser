@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Zephium",
-  "identifier": "app.zephium",
+  "productName": "Kaze Browser",
+  "mainBinaryName": "kaze",
+  "identifier": "io.kazebrowser.app",
   "build": {
     "beforeDevCommand": "pnpm --dir ../frame dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +15,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "Zephium",
+        "title": "Kaze",
         "width": 1200,
         "height": 800,
         "minWidth": 680,
@@ -34,7 +35,7 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: zephium-media: http://zephium-media.localhost zephium-preview: http://zephium-preview.localhost",
+        "img-src": "'self' data: kaze-media: http://kaze-media.localhost kaze-preview: http://kaze-preview.localhost",
         "font-src": "'self' data:",
         "connect-src": "ipc: http://ipc.localhost",
         "child-src": "'none'",
@@ -50,7 +51,7 @@
         "default-src": "'self'",
         "script-src": "'self' 'unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: zephium-media: http://zephium-media.localhost zephium-preview: http://zephium-preview.localhost",
+        "img-src": "'self' data: kaze-media: http://kaze-media.localhost kaze-preview: http://kaze-preview.localhost",
         "font-src": "'self' data:",
         "connect-src": "ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420",
         "child-src": "'none'",
@@ -67,11 +68,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Zephium",
-    "copyright": "Copyright © 2026 Zephium",
+    "publisher": "Kaze Browser",
+    "copyright": "Copyright © 2026 Kaze Browser (Based on Zephium, MPL-2.0)",
     "category": "Productivity",
-    "shortDescription": "A fast, private browser with a built-in place to get work done.",
-    "homepage": "https://zephium.app",
+    "shortDescription": "A fast, private native browser.",
+    "homepage": "https://github.com/zyilzzz77/Kaze-Browser",
     "license": "MPL-2.0 AND CC-BY-SA-3.0 AND GPL-3.0-only AND CC-BY-3.0 AND LicenseRef-McRae-GPL-4.r53",
     "resources": {
       "../LICENSE": "licenses/Zephium-MPL-2.0.txt",
@@ -96,13 +97,5 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYwNjc0MThEQzlFNEJGMTEKUldRUnYrVEpqVUZuWUVGVDVHekNib1B5VnQzSzBxWFZnNmlHUDFiNGFyWkdOejhGc0NLT3NVSUoK",
-      "endpoints": [
-        "https://github.com/zephium-browser/Zephium/releases/latest/download/latest.json"
-      ]
-    }
   }
 }
