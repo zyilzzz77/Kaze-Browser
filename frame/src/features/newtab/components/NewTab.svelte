@@ -21,6 +21,7 @@
   import { layout, type Box, type HeroAlign, type HeroSize } from "../lib/layout";
   import { WORDMARK } from "$shared/lib/wordmark";
   import { reducedMotion } from "$shared/lib/motion";
+  import { liquidGlassLens, type LensIntensity } from "$shared/lib/liquid-glass-lens";
   import {
     PICTURE,
     placeSky,
@@ -300,11 +301,6 @@
   );
   const number = new Intl.NumberFormat();
 
-  // Precomputed 64x32 Snell optical rim displacement map (IOR 1.5, squircle
-  // profile pow(1 - (1 - t)^4, 0.25), strictly neutral rgb(128,128,0) interior).
-  const SNELL_MAP_URI =
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAC2UlEQVR42tWYTUsbURSGn3sniYolQh1QhIaEMN1FkGz6G7oL2fhz/DluxHU3Xbgvgq7aIhMsiAmmVO3E3Dv3o4vMiN8fC9PMWc0wd/E+57wzc+8rtrZ4tsJNkh5pgk3xvG15sGXSRZI64fbz60tPPIu69A9QF/z5gjN4h39r+SAgEEhJ+TtqBVWlv06080qAdod4n19fMTqTjp+G+msGRIYR/OXDGb/rxBu0d18G0GzxYw91hU1xN6VPCwAQIkMJDELzTvFxj6MWzcO7K+Wd+1qD0x7jS4zKbePAT1V91iyPcAiHNJQU85es9jhuPAnQqDEcoMfYa8dPWfdDJMIjHIGhMmZ5QFx7BKDV5GyI1liLc9Nz/Isc5ZGOwFLRhEMOm/cAOm1OBqhc/WzWhGFOszZgt30bYD/mSmHtbDX+wVEElgXFRnwDoBtxPiK1OF8AAOkpW5ZG7EQ5wEEfbbIvZgHKIx0Vw3o/B7hQGIcviH4BAkqOqgKQmyG6COa5b6SKZTtE9pKs/cWqyRDqCaUkzdrvC6VeeCQspsjUFsk8d4xUtkgcBS6HLFtEMSfgPalFLqbIyYapQNLBe5wnSZH1hJIrkvprBuPoJQThZ5ZSlMSBF4Uxj/Ukhk9VJFBV2RBEUfwDxnGh8q3Eep+KQRZnL+Qc2nBwvRfaiVgaUbbZ2zzj5nGe1HI+ohvdOA9sxCwoAlsAAGu5UuzHtw80u23WBsxpAouc1V+bc1iL0pwM6LTvnYkPm4RDKjnDTI3C+0y91pwNaTUfSSXiGssDKmMCg5gwzEAq4T3eYQ16zHBAo/ZkLnTcYLXH/CUlhTRZMvO/cqFJKuUMRjG+5LRHrfGCZO6oRXuXeIPREqaCK4EEMdXfnM8BnMFoRufE+7Q7vDQb/dYBiHbor6Oq2BxjOgw+l2416oL+AVGX93VenU7/7GYX4TZJnXQRW2Ya8XpKmpD0CDeZW6EaPbX+H1zonHblYaDOAAAAAElFTkSuQmCC";
-
   let docVisible = $state(
     typeof document === "undefined" ? true : document.visibilityState === "visible",
   );
@@ -335,6 +331,11 @@
       mTrans.removeEventListener("change", onTrans);
       mMotion.removeEventListener("change", onMotion);
     };
+  });
+
+  let glassIntensity = $derived.by((): LensIntensity => {
+    const raw = preferences.value("ui.glass-intensity");
+    return raw === "subtle" || raw === "deep" ? raw : "balanced";
   });
 
   let snellActive = $derived(
@@ -569,38 +570,6 @@
       {/if}
     </div>{/if}
 
-  {#if snellActive}
-    <svg class="snell-defs" width="0" height="0" aria-hidden="true">
-      <defs>
-        <filter
-          id="kaze-snell-rim"
-          x="0%"
-          y="0%"
-          width="100%"
-          height="100%"
-          color-interpolation-filters="sRGB"
-        >
-          <feImage
-            href={SNELL_MAP_URI}
-            x="0"
-            y="0"
-            width="100%"
-            height="100%"
-            preserveAspectRatio="none"
-            result="snellMap"
-          />
-          <feDisplacementMap
-            in="SourceGraphic"
-            in2="snellMap"
-            scale="5"
-            xChannelSelector="R"
-            yChannelSelector="G"
-          />
-        </filter>
-      </defs>
-    </svg>
-  {/if}
-
   {#if customizeOpen}
     <button type="button" class="drawer-scrim" aria-label={m.ntp_close()} onclick={closeCustomize}
     ></button>
@@ -674,7 +643,7 @@
 
   <div
     class="field"
-    data-snell={snellActive ? "true" : undefined}
+    use:liquidGlassLens={{ enabled: snellActive, intensity: glassIntensity }}
     style:width={`${fieldWidth}px`}
     style:top={`${page.fieldTop}px`}
     style:height={`${page.notch.height - page.fieldTop}px`}
@@ -711,7 +680,7 @@
         <button
           type="button"
           class="weather-pill"
-          data-snell={snellActive ? "true" : undefined}
+          use:liquidGlassLens={{ enabled: snellActive, intensity: glassIntensity }}
           data-size={weatherSize}
           data-glass={weatherGlass}
           onclick={() => (weatherPopoverOpen = !weatherPopoverOpen)}
@@ -811,7 +780,10 @@
     <div class="figures">
       {#each figures as figure (figure)}
         {#if figure === "trackers"}
-          <div class="figure" data-snell={snellActive ? "true" : undefined}>
+          <div
+            class="figure"
+            use:liquidGlassLens={{ enabled: snellActive, intensity: glassIntensity }}
+          >
             <Icon icon={Shield01Icon} size={14} /><span class="name">
               {m.ntp_trackers_blocked()}
             </span><span class="value">{number.format(blocked ?? 0)}</span>
@@ -1186,16 +1158,6 @@
     }
   }
 
-  /* Hidden by geometry (width/height 0), never display:none so Chromium
-     keeps the SVG filter definition resolvable for backdrop-filter: url(). */
-  .snell-defs {
-    position: absolute;
-    inline-size: 0;
-    block-size: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
   .weather-anchor {
     position: absolute;
     z-index: 20;
@@ -1443,21 +1405,34 @@
     transition: none;
   }
 
-  /* Tier 1 Hero Floating Pills in global Liquid Glass mode. */
+  /* Tier 1 Hero Floating Pills in global Clear Liquid Glass mode. */
   :global(:root[data-surface="liquid-glass"]) .field {
+    isolation: isolate;
     border-radius: var(--radius-panel);
-    background: var(--glass-tint);
+    background: var(--glass-tint-pill);
     backdrop-filter: var(--glass-backdrop);
     box-shadow: var(--glass-rim-shadow), var(--shadow-float);
   }
 
   :global(:root[data-surface="liquid-glass"]) .weather-pill {
+    position: relative;
+    isolation: isolate;
+    padding: 7px 16px;
+    background: var(--glass-tint-pill);
     backdrop-filter: var(--glass-backdrop);
     box-shadow: var(--glass-rim-shadow), var(--shadow-float);
   }
 
+  :global(:root[data-surface="liquid-glass"]) .weather-pill:hover {
+    background: var(--glass-tint-pill-hover);
+  }
+
   :global(:root[data-surface="liquid-glass"]) .figure {
-    background: var(--weather-glass-fill);
+    position: relative;
+    isolation: isolate;
+    block-size: 38px;
+    padding: 0 18px 0 15px;
+    background: var(--glass-tint-pill);
     backdrop-filter: var(--glass-backdrop);
     box-shadow: var(--glass-rim-shadow), var(--shadow-float);
     color: var(--weather-glass-ink-muted);
@@ -1472,12 +1447,5 @@
   :global(:root[data-surface="liquid-glass"]) .control {
     background: var(--glass-sublens-bg);
     box-shadow: var(--glass-sublens-shadow);
-  }
-
-  @supports (backdrop-filter: url("#kaze-snell-rim")) {
-    :global(:root[data-surface="liquid-glass"][data-glass-refraction="true"])
-      :is(.field, .weather-pill, .figure)[data-snell="true"] {
-      backdrop-filter: url("#kaze-snell-rim") var(--glass-backdrop);
-    }
   }
 </style>

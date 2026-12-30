@@ -1,119 +1,126 @@
 /*
- * The Liquid Glass (HyperGlass) surface axis.
+ * The Clear Liquid Glass surface axis.
  *
- * Optical baseline measured from Windows 11 HyperGlass (tomacco/amazing-glass
- * MIT model):
- *   - Dark glass grade & tint: rgb(30 34 42 / 32%), saturate 1.28,
- *     brightness 0.85, contrast 0.92, frost blur 18px
- *   - Light glass grade & tint: rgb(248 250 253 / 42%), saturate 1.28,
- *     brightness 1.06, contrast 0.88, frost blur 18px
- *   - Directional -135deg top-left specular rim highlight + subtle opposite
- *     bottom-right dark back-rim line (all inset blur <= 3px, compliant with
- *     check-styles.mjs)
- *   - Clear glass sub-lenses for active tabs and selected pills
+ * Optical baseline adapted from tomacco/amazing-glass (MIT License) for
+ * Edge WebView2 + Windows 11 DWM Acrylic:
+ *   - Clear, luminous crystal tint (10%-16% dark / 24%-28% light) with lifted
+ *     saturation (1.75) and neutral-to-bright luminance (1.06) so background
+ *     colors bleed vividly instead of turning muddy grey/brown.
+ *   - Directional -135deg cool bluish-white specular rim + opposite-edge
+ *     crystal reflection (all inset blur <= 3px, compliant with check-styles.mjs).
+ *   - Zero Liquid Glass bevels on tabs (tabs keep clean default styling).
  *
  * Three performance tiers:
  *   Tier 1: Hero floating pills (New Tab search notch, weather, tracker pill,
- *           Command Launcher) -> real backdrop-filter + optional SVG Snell rim
- *   Tier 2: Macro chrome, drawers, popovers -> real backdrop-filter / DWM
- *           Acrylic + specular rim (opaque smoked fallback over child WebView2)
- *   Tier 3: Nested cards -> translucent fill + -135deg specular rim, ZERO
- *           nested backdrop-filter blur to keep 800+ card grids at 60fps.
+ *           Command Launcher) -> per-dimension Snell refraction + specular rim
+ *   Tier 2: Left Sidebar (docked DWM Acrylic & floating), Top Bar, drawers,
+ *           popovers -> real backdrop-filter / DWM Acrylic + specular rim
+ *   Tier 3: Nested cards -> clear translucent fill + -135deg specular rim,
+ *           ZERO nested backdrop-filter blur to keep 800+ card grids at 60fps.
  */
 
 :root[data-surface="liquid-glass"] {
-  --glass-blur: 18px;
-  --glass-saturate: 1.28;
-  --glass-bright: 0.85;
-  --glass-contrast: 0.92;
-  --glass-tint: rgb(30 34 42 / 32%);
-  --glass-tint-hover: rgb(38 43 54 / 46%);
-  --glass-tint-drawer: rgb(26 30 38 / 72%);
-  --glass-tint-opaque: rgb(26 29 36 / 92%);
-  --glass-card-bg: rgb(30 34 42 / 44%);
-  --glass-card-hover: rgb(42 47 58 / 58%);
-  --glass-sublens-bg: rgb(255 255 255 / 14%);
-  --glass-sublens-hover: rgb(255 255 255 / 19%);
-  --glass-rim-lit: rgb(255 255 255 / 38%);
-  --glass-rim-soft: rgb(255 255 255 / 14%);
-  --glass-rim-back: rgb(0 0 0 / 42%);
-  --glass-rim-glow: rgb(255 255 255 / 8%);
+  --glass-blur: 12px;
+  --glass-saturate: 1.75;
+  --glass-bright: 1.06;
+  --glass-contrast: 1.02;
+  --glass-tint: rgb(180 212 255 / 10%);
+  --glass-tint-hover: rgb(196 224 255 / 16%);
+  --glass-tint-pill: rgb(18 26 44 / 16%);
+  --glass-tint-pill-hover: rgb(24 36 58 / 24%);
+  --glass-tint-panel: rgb(18 28 48 / 22%);
+  --glass-tint-drawer: rgb(18 28 48 / 34%);
+  --glass-tint-sidebar-web: rgb(20 30 50 / 28%);
+  --glass-tint-opaque: linear-gradient(145deg, rgb(34 48 76 / 78%), rgb(18 26 44 / 86%));
+  --glass-card-bg: rgb(210 232 255 / 7%);
+  --glass-card-hover: rgb(215 236 255 / 13%);
+  --glass-sublens-bg: rgb(215 235 255 / 14%);
+  --glass-sublens-hover: rgb(225 242 255 / 20%);
+  --glass-rim-lit: rgb(218 238 255 / 54%);
+  --glass-rim-soft: rgb(195 224 255 / 22%);
+  --glass-rim-back: rgb(160 205 255 / 18%);
   --glass-rim-shadow:
     inset 1px 1px 0 var(--glass-rim-lit), inset -1px -1px 0 var(--glass-rim-back),
     inset 0 0 0 1px var(--glass-rim-soft);
   --glass-sublens-shadow:
-    inset 1px 1px 0 rgb(255 255 255 / 46%), inset -1px -1px 0 rgb(0 0 0 / 35%),
-    inset 0 0 0 1px rgb(255 255 255 / 16%);
+    inset 1px 1px 0 rgb(225 242 255 / 58%), inset -1px -1px 0 rgb(170 212 255 / 22%),
+    inset 0 0 0 1px rgb(200 228 255 / 24%);
   --glass-backdrop: blur(var(--glass-blur)) saturate(var(--glass-saturate))
     brightness(var(--glass-bright)) contrast(var(--glass-contrast));
 
-  /* Unify sidebar/chrome wash and active sub-lens tokens in Liquid Glass. */
-  --wash-window: 34%;
-  --wash-raised: 52%;
-  --wash-launcher: 46%;
-  --color-menu: var(--glass-tint-drawer);
-  --row-active: var(--glass-sublens-bg);
-  --row-rim: var(--glass-sublens-shadow);
+  /* Unify outer chrome wash & menu material without touching tab row tokens. */
+  --wash-window: 12%;
+  --wash-raised: 28%;
+  --wash-launcher: 26%;
+  --color-menu: var(--glass-tint-panel);
 
   /* Unify Weather Pill tokens when global Liquid Glass is active while keeping
-     pure white ink legible over both bright skies and dark art. */
-  --weather-glass-fill: rgb(24 28 36 / 44%);
-  --weather-glass-fill-hover: rgb(30 35 46 / 58%);
+     crisp white ink legible over both bright skies and dark art. */
+  --weather-glass-fill: var(--glass-tint-pill);
+  --weather-glass-fill-hover: var(--glass-tint-pill-hover);
   --weather-glass-rim: var(--glass-rim-soft);
   --weather-glass-specular: var(--glass-rim-lit);
 }
 
 :root[data-surface="liquid-glass"][data-theme="light"] {
+  --glass-saturate: 1.65;
   --glass-bright: 1.06;
-  --glass-contrast: 0.88;
-  --glass-tint: rgb(248 250 253 / 42%);
-  --glass-tint-hover: rgb(255 255 255 / 58%);
-  --glass-tint-drawer: rgb(246 248 252 / 78%);
-  --glass-tint-opaque: rgb(246 247 250 / 94%);
-  --glass-card-bg: rgb(255 255 255 / 64%);
-  --glass-card-hover: rgb(255 255 255 / 82%);
-  --glass-sublens-bg: rgb(255 255 255 / 66%);
-  --glass-sublens-hover: rgb(255 255 255 / 82%);
-  --glass-rim-lit: rgb(255 255 255 / 88%);
-  --glass-rim-soft: rgb(24 24 27 / 10%);
-  --glass-rim-back: rgb(24 24 27 / 16%);
-  --glass-rim-glow: rgb(255 255 255 / 35%);
+  --glass-contrast: 1;
+  --glass-tint: rgb(249 251 255 / 24%);
+  --glass-tint-hover: rgb(255 255 255 / 38%);
+  --glass-tint-pill: rgb(249 251 255 / 28%);
+  --glass-tint-pill-hover: rgb(255 255 255 / 42%);
+  --glass-tint-panel: rgb(248 251 255 / 38%);
+  --glass-tint-drawer: rgb(248 251 255 / 52%);
+  --glass-tint-sidebar-web: rgb(248 251 255 / 44%);
+  --glass-tint-opaque: linear-gradient(145deg, rgb(248 251 255 / 86%), rgb(234 242 252 / 92%));
+  --glass-card-bg: rgb(255 255 255 / 56%);
+  --glass-card-hover: rgb(255 255 255 / 74%);
+  --glass-sublens-bg: rgb(255 255 255 / 60%);
+  --glass-sublens-hover: rgb(255 255 255 / 78%);
+  --glass-rim-lit: rgb(255 255 255 / 92%);
+  --glass-rim-soft: rgb(180 205 240 / 28%);
+  --glass-rim-back: rgb(24 38 68 / 12%);
   --glass-sublens-shadow:
-    inset 1px 1px 0 rgb(255 255 255 / 94%), inset -1px -1px 0 rgb(24 24 27 / 14%),
-    inset 0 0 0 1px rgb(24 24 27 / 8%);
-  --wash-window: 24%;
-  --wash-raised: 62%;
-  --wash-launcher: 58%;
-  --color-menu: var(--glass-tint-drawer);
+    inset 1px 1px 0 rgb(255 255 255 / 94%), inset -1px -1px 0 rgb(24 38 68 / 12%),
+    inset 0 0 0 1px rgb(180 205 240 / 28%);
+  --wash-window: 16%;
+  --wash-raised: 42%;
+  --wash-launcher: 40%;
+  --color-menu: var(--glass-tint-panel);
 }
 
 :root[data-surface="liquid-glass"][data-glass-intensity="subtle"] {
-  --glass-blur: 12px;
-  --glass-saturate: 1.16;
+  --glass-blur: 8px;
+  --glass-saturate: 1.45;
 }
 
 :root[data-surface="liquid-glass"][data-glass-intensity="deep"] {
-  --glass-blur: 24px;
-  --glass-saturate: 1.36;
+  --glass-blur: 18px;
+  --glass-saturate: 1.9;
 }
 
-/* Windows DWM Acrylic dark haze override in Liquid Glass: keeps the dark
-   HyperGlass slate tint without stacking an opaque slab over DWM Acrylic. */
+/* Windows 11 DWM Acrylic outer chrome ground: crystal-clear wash so desktop
+   wallpaper glows naturally through both Top Bar and Left Sidebar. */
 :root[data-surface="liquid-glass"][data-material="acrylic"][data-theme="dark"] {
-  --wash-window: 34%;
-  --material-window-ground: var(--glass-tint);
+  --wash-window: 10%;
+  --material-window-ground: rgb(16 24 40 / 10%);
 }
 
 :root[data-surface="liquid-glass"][data-material="acrylic"][data-theme="light"] {
-  --wash-window: 24%;
-  --material-window-ground: var(--glass-tint);
+  --wash-window: 16%;
+  --material-window-ground: rgb(248 251 255 / 16%);
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root[data-surface="liquid-glass"] {
     --glass-blur: 0px;
-    --glass-tint: var(--glass-tint-opaque);
+    --glass-tint: var(--color-surface);
+    --glass-tint-pill: var(--color-surface);
+    --glass-tint-panel: var(--color-float);
     --glass-tint-drawer: var(--color-surface);
+    --glass-tint-sidebar-web: var(--color-chrome);
+    --glass-tint-opaque: var(--color-float);
     --glass-card-bg: var(--color-surface);
     --glass-backdrop: none;
     --color-menu: var(--color-float);

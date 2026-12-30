@@ -2220,7 +2220,9 @@
   }
 
   :global(:root[data-surface="liquid-glass"]) .gallery-cat-menu {
-    background: var(--glass-tint-opaque);
+    border-color: transparent;
+    background: var(--glass-tint-panel);
+    backdrop-filter: var(--glass-backdrop);
     box-shadow: var(--shadow-float), var(--glass-rim-shadow);
   }
 

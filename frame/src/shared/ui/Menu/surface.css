@@ -33,7 +33,12 @@
 }
 
 :root[data-surface="liquid-glass"] .ui-menu {
+  background: var(--glass-tint-panel);
   backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--shadow-menu), var(--glass-rim-shadow);
+}
+
+:root[data-surface="liquid-glass"] .ui-menu.ui-shine-sheet {
   box-shadow: var(--shadow-menu), var(--glass-rim-shadow);
 }
 

@@ -428,4 +428,11 @@
     display: flex;
     justify-content: space-between;
   }
+
+  :global(:root[data-surface="liquid-glass"]) .weather-popover {
+    border-color: transparent;
+    background: var(--glass-tint-panel);
+    backdrop-filter: var(--glass-backdrop);
+    box-shadow: var(--shadow-popover), var(--glass-rim-shadow);
+  }
 </style>

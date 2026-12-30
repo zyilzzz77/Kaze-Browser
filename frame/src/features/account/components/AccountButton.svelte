@@ -531,4 +531,8 @@
       border: 1px solid Highlight;
     }
   }
+
+  :global(:root[data-surface="liquid-glass"] .work-menu.ui-disclosure-panel) {
+    padding: 8px;
+  }
 </style>

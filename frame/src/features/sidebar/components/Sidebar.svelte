@@ -582,10 +582,7 @@
         event.clientY > rect.bottom;
       if (!outside) return;
       const target = event.target;
-      if (
-        target instanceof Node &&
-        node.contains(target)
-      ) {
+      if (target instanceof Node && node.contains(target)) {
         return;
       }
       pointerIn = false;
@@ -662,13 +659,14 @@
   style:height={leaving ? `${leaving.height}px` : undefined}
   data-handing={handing ?? undefined}
   data-covering={covering || undefined}
+  data-over-page={overPage || undefined}
   data-tauri-drag-region="deep"
   aria-label={m.ui_browser_sidebar()}
   style:width={`${width}px`}
   style:--sidebar-width={`${width}px`}
   style:transform={away ? `translate3d(${-cardShift}px, 0, 0)` : undefined}
   style:opacity={away ? 0.55 + 0.45 * cardProgress : undefined}
-  data-menu-material={IS_WINDOWS && !settings ? "opaque" : undefined}
+  data-menu-material={IS_WINDOWS && !settings && overPage ? "opaque" : undefined}
   data-reshaping={reshaping}
   data-collapsing={(reshaping && reshapingClosing) || undefined}
   data-sidebar-resize-settling={resizeSettling}
@@ -853,5 +851,28 @@
   :global(:root[data-reduce-motion="true"]) .browser-sidebar[data-covering] > :global(*),
   :global(:root[data-reduce-motion="true"]) .browser-sidebar[data-handing]::before {
     transition-duration: var(--motion-sidebar-reduced);
+  }
+
+  /* Clear Liquid Glass for Left Sidebar: docked sits over translucent DWM
+     Acrylic; auto-hide floating uses real backdrop blur over internal pages
+     and clear-frosted DWM Acrylic wash over external WebView2 pages. */
+  :global(:root[data-surface="liquid-glass"]:not([data-material="none"]))
+    .browser-sidebar:not([data-hidden]) {
+    box-shadow: inset -1px 0 0 var(--glass-rim-soft);
+  }
+
+  :global(:root[data-surface="liquid-glass"]) .browser-sidebar[data-hidden]:not([data-over-page]) {
+    background: var(--glass-tint-panel);
+    backdrop-filter: var(--glass-backdrop);
+    box-shadow: var(--shadow-overlay), var(--glass-rim-shadow);
+  }
+
+  :global(:root[data-surface="liquid-glass"]) .browser-sidebar[data-hidden][data-over-page] {
+    background: var(--glass-tint-sidebar-web);
+    box-shadow: var(--shadow-overlay), var(--glass-rim-shadow);
+  }
+
+  :global(:root[data-surface="liquid-glass"]) .browser-sidebar[data-hidden]::after {
+    display: none;
   }
 </style>

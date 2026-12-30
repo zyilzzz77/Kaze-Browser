@@ -339,6 +339,7 @@
   let sitesWidth = $state(0);
   // Until the row has been measured, the column's own width stands in for
   // it, so the first frame is already split the way the measured one will be.
+  let overWebPage = $derived(browserPage.currentPage() === null && !!tabs.activeTab()?.url);
   let besideRoom = $derived(sitesWidth || Math.max(0, sidebarWidth() - SHELF_LEAD));
   let beside = $derived(Math.max(1, Math.floor((besideRoom + TILE_GAP) / (TILE_FLOOR + TILE_GAP))));
   let dockColumns = $derived(
@@ -804,7 +805,7 @@
       class="top-chrome"
       class:has-bookmarks-bar={bookmarksBar}
       data-tauri-drag-region="deep"
-      data-menu-material={IS_WINDOWS ? "opaque" : undefined}
+      data-menu-material={IS_WINDOWS && overWebPage ? "opaque" : undefined}
     >
       <!-- Every empty part of both rows moves the window. A bare drag region
            would answer only for itself and shut its children out of that. -->
@@ -1293,6 +1294,11 @@
     height: 78px;
     min-width: 0;
     background: var(--color-chrome);
+  }
+
+  :global(:root[data-surface="liquid-glass"]:not([data-material="none"])) .top-chrome {
+    background: transparent;
+    box-shadow: inset 0 -1px 0 var(--glass-rim-soft);
   }
 
   .top-chrome.has-bookmarks-bar {
