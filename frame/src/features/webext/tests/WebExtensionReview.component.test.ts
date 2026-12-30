@@ -116,7 +116,7 @@ test("limitations wait behind one line, apart from the access it asks for", asyn
       limitations: ["Can't show its side panel"],
     },
   });
-  const limits = page.getByRole("button", { name: "Some features may not work in Zephium" });
+  const limits = page.getByRole("button", { name: "Some features may not work in Kaze" });
   await expect.element(limits).toHaveAttribute("aria-expanded", "false");
   await expect.element(page.getByText("Can't show its side panel")).not.toBeInTheDocument();
   await limits.click();
@@ -126,7 +126,7 @@ test("limitations wait behind one line, apart from the access it asks for", asyn
 test("no limitations adds no section", async () => {
   render(WebExtensionReview, { review });
   await expect
-    .element(page.getByText("Some features may not work in Zephium"))
+    .element(page.getByText("Some features may not work in Kaze"))
     .not.toBeInTheDocument();
 });
 
@@ -226,7 +226,7 @@ test("top bar keeps the actions reachable by scrolling inside a short card", asy
       limitations: ["Can't show its side panel", "Can't add a toolbar button"],
     },
   });
-  await screen.getByRole("button", { name: "Some features may not work in Zephium" }).click();
+  await screen.getByRole("button", { name: "Some features may not work in Kaze" }).click();
   const card = screen.getByRole("alertdialog").element() as HTMLElement;
   const rect = card.getBoundingClientRect();
   expect(rect.left).toBeGreaterThanOrEqual(0);

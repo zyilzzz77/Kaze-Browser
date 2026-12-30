@@ -47,7 +47,7 @@ vi.mock("$shared/ipc/bindings", async () => {
   });
 });
 
-const FOLDER = "Backup Settingan Zephium Version (1.0.8)";
+const FOLDER = "Backup Settingan Kaze Version (1.0.8)";
 const all: CloudCategory[] = [
   "bookmarks",
   "passwords",
@@ -98,7 +98,7 @@ const pending: CloudSyncStatus = {
 };
 const backup = (version: string, id: string): CloudBackup => ({
   folder_id: id,
-  folder: `Backup Settingan Zephium Version (${version})`,
+  folder: `Backup Settingan Kaze Version (${version})`,
   version,
   device: "MEJA",
   saved_at: "1798300000",

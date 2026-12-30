@@ -90,10 +90,10 @@ beforeEach(() => {
 
 function storeLabel(state: WebExtensionStoreButtonState): string {
   return state === "remove"
-    ? "Remove from Zephium"
+    ? "Remove from Kaze"
     : state === "adding"
       ? "Adding…"
-      : "Add to Zephium";
+      : "Add to Kaze";
 }
 
 function shownStoreButton() {
@@ -243,7 +243,7 @@ test("a fourth enabled extension can be pinned and native is notified", async ()
 test("the store button stays adding from prepare through review, confirming and settling until the extension runs", async () => {
   const webext = await import("../webext.svelte");
   webext.showStoreButton("tab", "same-extension", storeLabel);
-  expect(shownStoreButton()).toEqual({ state: "add", label: "Add to Zephium" });
+  expect(shownStoreButton()).toEqual({ state: "add", label: "Add to Kaze" });
 
   let finishPrepare!: (value: { status: "ok"; data: WebExtensionReview }) => void;
   native.prepare.mockReturnValueOnce(new Promise((resolve) => (finishPrepare = resolve)));
@@ -283,7 +283,7 @@ test("the store button stays adding from prepare through review, confirming and 
   await confirming;
   expect(webext.isInstalling()).toBe(false);
   webext.showStoreButton("tab", "same-extension", storeLabel);
-  expect(shownStoreButton()).toEqual({ state: "remove", label: "Remove from Zephium" });
+  expect(shownStoreButton()).toEqual({ state: "remove", label: "Remove from Kaze" });
 });
 
 test("a second prepare or store click cannot start a duplicate download while reviewing", async () => {
@@ -320,7 +320,7 @@ test("cancelling a review returns the store button to add", async () => {
   expect(webext.review()).toBeNull();
   expect(webext.isInstalling()).toBe(false);
   webext.showStoreButton("tab", "same-extension", storeLabel);
-  expect(shownStoreButton()).toEqual({ state: "add", label: "Add to Zephium" });
+  expect(shownStoreButton()).toEqual({ state: "add", label: "Add to Kaze" });
 });
 
 test.each(["result", "rejection"])(
@@ -336,7 +336,7 @@ test.each(["result", "rejection"])(
     expect(webext.review()).toBeNull();
     expect(webext.isInstalling()).toBe(false);
     webext.showStoreButton("tab", "same-extension", storeLabel);
-    expect(shownStoreButton()).toEqual({ state: "add", label: "Add to Zephium" });
+    expect(shownStoreButton()).toEqual({ state: "add", label: "Add to Kaze" });
   },
 );
 

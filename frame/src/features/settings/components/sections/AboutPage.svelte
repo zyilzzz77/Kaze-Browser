@@ -149,7 +149,7 @@
 <header class="settings-about hero">
   <ZephiumTile size={88} />
   <div class="identity">
-    <span class="zephium-wordmark" role="img" aria-label="Zephium"></span>
+    <span class="zephium-wordmark" role="img" aria-label="Kaze Browser"></span>
     <p class="meta">
       <span class="version">{about ? m.about_version({ version: about.version }) : ""}</span>
       {#if updatable && about}<Button
@@ -162,6 +162,7 @@
         </Button>{/if}
     </p>
     <p class="platform">{platform}</p>
+    <p class="attribution">Based on Zephium (MPL-2.0)</p>
   </div>
   <AboutLinks />
 </header>
@@ -349,7 +350,8 @@
   }
 
   .meta,
-  .platform {
+  .platform,
+  .attribution {
     display: flex;
     align-items: center;
     gap: 4px;
@@ -357,6 +359,10 @@
     color: var(--color-muted);
     font-size: var(--text-label);
     line-height: 1.4;
+  }
+
+  .attribution {
+    opacity: 0.85;
   }
 
   .version {

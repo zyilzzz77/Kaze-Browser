@@ -186,7 +186,7 @@
   );
   let heroText = $derived.by(() => {
     const clean = sanitizeHeroText(preferences.value("ui.newtab-hero-text"));
-    return clean.length > 0 ? clean : "ZEPHIUM";
+    return clean.length > 0 ? clean : "KAZE";
   });
   let heroFont = $derived.by((): HeroFont => {
     const raw = preferences.value("ui.newtab-hero-font");
@@ -539,7 +539,7 @@
     </svg>
   {/if}
 
-  <!-- Hero: either the default ZEPHIUM SVG wordmark or user-customized hero text. -->
+  <!-- Hero: either the default KAZE SVG wordmark or user-customized hero text. -->
   {#if showWordmark}
     {#if heroMode === "custom"}
       <div
@@ -553,7 +553,7 @@
         <span class="custom-hero-text">{heroText}</span>
       </div>
     {:else}
-      <svg class="mark" role="img" aria-label="Zephium" style={at(page.mark)}>
+      <svg class="mark" role="img" aria-label="Kaze" style={at(page.mark)}>
         <defs>
           <path id={`${id}-letters`} d={WORDMARK.d} transform={letters} />
           {#if glint && useSky}<linearGradient

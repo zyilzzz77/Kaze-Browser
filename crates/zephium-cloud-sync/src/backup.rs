@@ -10,7 +10,9 @@ use zeroize::Zeroizing;
 use crate::drive::Drive;
 use crate::{digest, Category, CloudError, Http};
 
-const PREFIX: &str = "Backup Settingan Zephium Version (";
+const PREFIX: &str = "Backup Settingan Kaze Version (";
+const LEGACY_PREFIX: &str = "Backup Settingan Zephium Version (";
+const LIST_QUERY_PREFIX: &str = "Backup Settingan ";
 pub const MANIFEST_FILE: &str = "manifest.json";
 /// The most one category may weigh.
 pub const MAX_PAYLOAD: usize = 32 * 1024 * 1024;
@@ -22,9 +24,10 @@ pub fn folder_name(version: &str) -> String {
     format!("{PREFIX}{version})")
 }
 
-/// The version a folder is for, if it is a backup's.
+/// The version a folder is for, if it is a Kaze or legacy Zephium backup folder.
 pub fn version_of(name: &str) -> Option<&str> {
-    name.strip_prefix(PREFIX)?
+    name.strip_prefix(PREFIX)
+        .or_else(|| name.strip_prefix(LEGACY_PREFIX))?
         .strip_suffix(')')
         .filter(|version| {
             !version.is_empty() && version.len() <= 64 && !version.contains(['(', ')'])
@@ -156,7 +159,8 @@ impl Layout {
         Ok(layout)
     }
 
-    /// The backup of `version`, if Drive has one. Makes nothing.
+    /// The backup of `version`, if Drive has one (prefers Kaze folder, falls
+    /// back to legacy Zephium folder). Makes nothing.
     pub async fn find(
         http: &Http,
         token: &str,
@@ -164,12 +168,22 @@ impl Layout {
     ) -> Result<Option<Backup>, CloudError> {
         let name = folder_name(version);
         let drive = Drive { http, token };
-        let Some(found) = drive
+        let found = if let Some(hit) = drive
             .folders(&name)
             .await?
             .into_iter()
             .find(|found| found.name == name)
-        else {
+        {
+            Some(hit)
+        } else {
+            let legacy = format!("{LEGACY_PREFIX}{version})");
+            drive
+                .folders(&legacy)
+                .await?
+                .into_iter()
+                .find(|found| found.name == legacy)
+        };
+        let Some(found) = found else {
             return Ok(None);
         };
         Ok(Some(Backup {
@@ -268,10 +282,7 @@ impl Backup {
     pub async fn list(http: &Http, token: &str) -> Result<Vec<Self>, CloudError> {
         let drive = Drive { http, token };
         let mut backups = Vec::new();
-        for found in drive
-            .folders(PREFIX.trim_end_matches('(').trim_end())
-            .await?
-        {
+        for found in drive.folders(LIST_QUERY_PREFIX.trim_end()).await? {
             let Some(version) = version_of(&found.name) else {
                 continue;
             };

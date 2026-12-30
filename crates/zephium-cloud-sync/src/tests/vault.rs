@@ -50,12 +50,57 @@ fn a_changed_vault_does_not_open() {
         CloudError::Malformed
     );
     assert_eq!(
-        with(&|file| file["version"] = 2.into()),
+        with(&|file| file["version"] = 1.into()),
+        CloudError::WrongPassphrase
+    );
+    assert_eq!(
+        with(&|file| file["version"] = 3.into()),
         CloudError::Malformed
     );
     assert_eq!(
         open(PHRASE, b"not a vault").unwrap_err(),
         CloudError::Malformed
+    );
+}
+
+#[test]
+fn legacy_v1_zephium_vault_still_decrypts() {
+    use argon2::{Algorithm, Argon2, Params, Version};
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine as _;
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+
+    let salt = [7u8; 16];
+    let nonce = [9u8; 12];
+    let params = Params::new(64 * 1024, 3, 1, Some(32)).unwrap();
+    let mut raw_key = [0u8; 32];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(PHRASE.as_bytes(), &salt, &mut raw_key)
+        .unwrap();
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &raw_key).unwrap());
+    let mut aad = b"zephium-vault\01\0argon2id\065536\03\01\0aes-256-gcm\0".to_vec();
+    aad.extend_from_slice(&salt);
+    let mut sealed = LOGINS.to_vec();
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::from(aad),
+        &mut sealed,
+    )
+    .unwrap();
+    let legacy = serde_json::json!({
+        "version": 1,
+        "kdf": "argon2id",
+        "cost": { "memory_kib": 65536, "passes": 3, "lanes": 1 },
+        "cipher": "aes-256-gcm",
+        "salt": STANDARD.encode(salt),
+        "nonce": STANDARD.encode(nonce),
+        "ciphertext": STANDARD.encode(sealed),
+    });
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    assert_eq!(open(PHRASE, &bytes).unwrap().as_slice(), LOGINS);
+    assert_eq!(
+        open("wrong passphrase here", &bytes).unwrap_err(),
+        CloudError::WrongPassphrase
     );
 }
 

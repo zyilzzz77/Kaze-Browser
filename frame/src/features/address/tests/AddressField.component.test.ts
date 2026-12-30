@@ -647,7 +647,7 @@ test("the top bar hides the store install row while the sidebar keeps it", async
     "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh";
   const topbar = await field({ compact: false, storeAction: false }, { url: listing });
   expect(topbar.screen.container.querySelector("[data-extension-store-install]")).toBeNull();
-  expect(topbar.screen.container.textContent).not.toContain("Add to Zephium");
+  expect(topbar.screen.container.textContent).not.toContain("Add to Kaze");
   topbar.screen.unmount();
 
   const sidebar = await field({ compact: false, storeAction: true }, { url: listing });
@@ -658,7 +658,7 @@ test("the top bar hides the store install row while the sidebar keeps it", async
     "[data-extension-store-install]",
   )!;
   expect(install).not.toBeNull();
-  expect(install.textContent?.trim()).toBe("Add to Zephium");
+  expect(install.textContent?.trim()).toBe("Add to Kaze");
   install.click();
   await expect.poll(() => native.prepare.mock.calls.length).toBe(1);
   expect(native.prepare).toHaveBeenCalledWith(tabs.activeId());

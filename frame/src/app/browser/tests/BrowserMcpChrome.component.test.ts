@@ -438,7 +438,7 @@ test("Cancel ends the sign-in, and says so when it did not", async () => {
   native.pair.mockResolvedValueOnce(false);
   const cancel = code().getByRole("button", { name: "Cancel" });
   await cancel.click();
-  await expect.element(code().getByRole("alert")).toHaveTextContent("did not reach Zephium");
+  await expect.element(code().getByRole("alert")).toHaveTextContent("did not reach Kaze");
   native.pair.mockImplementation(async () => {
     status = { ...status, pairing: null };
     return true;

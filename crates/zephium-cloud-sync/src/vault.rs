@@ -66,14 +66,22 @@ fn key(passphrase: &str, salt: &[u8], cost: Cost) -> Result<LessSafeKey, CloudEr
 
 /// What the seal also covers, so that nothing around the content can be
 /// changed to make it cheaper to guess.
-fn header(cost: Cost, salt: &[u8]) -> Vec<u8> {
+///
+/// Version 2 (Kaze) binds `"kaze-vault\01"`, while legacy version 1 (Zephium)
+/// binds `"zephium-vault\01"` so existing encrypted backups remain readable.
+fn header(version: u32, cost: Cost, salt: &[u8]) -> Result<Vec<u8>, CloudError> {
+    let domain = match version {
+        2 => "kaze-vault\u{0}1",
+        1 => "zephium-vault\u{0}1",
+        _ => return Err(CloudError::Malformed),
+    };
     let mut header = format!(
-        "zephium-vault\u{0}1\u{0}{KDF}\u{0}{}\u{0}{}\u{0}{}\u{0}{CIPHER}\u{0}",
+        "{domain}\u{0}{KDF}\u{0}{}\u{0}{}\u{0}{}\u{0}{CIPHER}\u{0}",
         cost.memory_kib, cost.passes, cost.lanes
     )
     .into_bytes();
     header.extend_from_slice(salt);
-    header
+    Ok(header)
 }
 
 /// Seals `content` for `passphrase`. Slow and heavy on purpose: call it off
@@ -95,12 +103,12 @@ pub fn seal(passphrase: &str, content: &[u8]) -> Result<Vec<u8>, CloudError> {
     sealed.extend_from_slice(content);
     key.seal_in_place_append_tag(
         Nonce::assume_unique_for_key(nonce),
-        Aad::from(header(COST, &salt)),
+        Aad::from(header(2, COST, &salt)?),
         &mut *sealed,
     )
     .map_err(|_| CloudError::Local)?;
     serde_json::to_vec(&Envelope {
-        version: 1,
+        version: 2,
         kdf: KDF.into(),
         cost: COST,
         cipher: CIPHER.into(),
@@ -111,15 +119,16 @@ pub fn seal(passphrase: &str, content: &[u8]) -> Result<Vec<u8>, CloudError> {
     .map_err(|_| CloudError::Malformed)
 }
 
-/// Opens what [`seal`] made. A wrong passphrase and a changed file look the
-/// same, and neither gives anything out.
+/// Opens what [`seal`] made (both v2 Kaze and legacy v1 Zephium envelopes).
+/// A wrong passphrase and a changed file look the same, and neither gives
+/// anything out.
 pub fn open(passphrase: &str, file: &[u8]) -> Result<Zeroizing<Vec<u8>>, CloudError> {
     if file.len() > MAX_PAYLOAD {
         return Err(CloudError::TooLarge);
     }
     let envelope: Envelope = serde_json::from_slice(file).map_err(|_| CloudError::Malformed)?;
     let cost = envelope.cost;
-    if envelope.version != 1
+    if !matches!(envelope.version, 1 | 2)
         || envelope.kdf != KDF
         || envelope.cipher != CIPHER
         || cost.memory_kib > MOST.memory_kib
@@ -135,9 +144,10 @@ pub fn open(passphrase: &str, file: &[u8]) -> Result<Zeroizing<Vec<u8>>, CloudEr
     if salt.len() != SALT {
         return Err(CloudError::Malformed);
     }
+    let aad = header(envelope.version, cost, &salt)?;
     let mut content = Zeroizing::new(bytes(&envelope.ciphertext)?);
     let length = key(passphrase, &salt, cost)?
-        .open_in_place(nonce, Aad::from(header(cost, &salt)), &mut content)
+        .open_in_place(nonce, Aad::from(aad), &mut content)
         .map_err(|_| CloudError::WrongPassphrase)?
         .len();
     content.truncate(length);

@@ -19,7 +19,7 @@ use super::keep::State;
 use super::*;
 
 const PHRASE: &str = "kuda baterai staples";
-const ROOT: &str = "Backup Settingan Zephium Version (1.0.8)";
+const ROOT: &str = "Backup Settingan Kaze Version (1.0.8)";
 
 struct Desk {
     store: Arc<SqliteStore>,
@@ -660,7 +660,7 @@ async fn a_folder_deleted_in_drive_and_a_new_version_get_everything_again() {
     assert_eq!(google.asked(), Vec::<String>::new());
     here.bookmark("Musik", "https://musik.example/");
     newer.clone().opened(newer.gate.asked().unwrap()).await;
-    let next = "Backup Settingan Zephium Version (1.0.9)";
+    let next = "Backup Settingan Kaze Version (1.0.9)";
     assert!(google.at(&format!("{next}/spaces/spaces.json")).is_some());
     assert!(google.at(&format!("{ROOT}/spaces/spaces.json")).is_some());
 }

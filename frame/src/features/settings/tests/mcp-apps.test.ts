@@ -37,7 +37,7 @@ test("every state has its words and at most one thing to do", () => {
 
 test("an app that still has access says so and can be shut out, whatever its settings say", () => {
   const why: Partial<Record<BrowserMcpAppState, string>> = {
-    ready: "Its settings no longer name Zephium",
+    ready: "Its settings no longer name Kaze",
     manual: "Has an entry named zephium that was not made here",
     unreadable: "Its settings cannot be read",
     not_installed: "Not found on this computer",
@@ -60,7 +60,7 @@ test("a connected app is told what it still needs and where the old settings are
   });
   const said = (after: "nothing" | "new_session" | "trust") =>
     connected(mcpApp({ after }), done).lines[0];
-  expect(said("nothing")).toBe("Cursor can use Zephium now.");
+  expect(said("nothing")).toBe("Cursor can use Kaze now.");
   expect(said("new_session")).toContain("Start a new session in Cursor");
   expect(said("trust")).toContain("choose Trust");
   expect(connected(mcpApp(), { ...done, on: false })).toMatchObject({ tone: "problem" });
@@ -91,13 +91,13 @@ test("a command that failed over an old entry names the copy; over none it does 
 test("an app that is out while its settings still name Zephium says both", () => {
   expect(disconnected(mcpApp(), done)).toEqual({
     tone: "done",
-    lines: ["Cursor can no longer use Zephium."],
+    lines: ["Cursor can no longer use Kaze."],
   });
   const left = disconnected(mcpApp(), { ...done, problem: "not_written" });
   expect(left.tone).toBe("problem");
-  expect(left.lines[0]).toContain("can no longer use Zephium, but its settings still");
+  expect(left.lines[0]).toContain("can no longer use Kaze, but its settings still");
   expect(disconnected(mcpApp(), { ...done, done: false, problem: "unavailable" }).lines[0]).toBe(
-    "Zephium could not save this. Try again.",
+    "Kaze could not save this. Try again.",
   );
 });
 

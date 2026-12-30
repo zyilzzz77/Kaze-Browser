@@ -6,7 +6,8 @@ use crate::{
 };
 
 const VERSION: &str = "1.0.8";
-const ROOT: &str = "Backup Settingan Zephium Version (1.0.8)";
+const ROOT: &str = "Backup Settingan Kaze Version (1.0.8)";
+const LEGACY_ROOT: &str = "Backup Settingan Zephium Version (1.0.8)";
 
 fn target() -> Target<'static> {
     Target {
@@ -28,9 +29,13 @@ fn payload(category: Category, text: &str, items: u64) -> Payload {
 fn the_folder_is_named_exactly_so() {
     assert_eq!(folder_name(VERSION), ROOT);
     assert_eq!(version_of(ROOT), Some(VERSION));
+    assert_eq!(version_of(LEGACY_ROOT), Some(VERSION));
     for other in [
+        "Backup Settingan Kaze Version ()",
+        "Backup Settingan Kaze Version (1) (2)",
         "Backup Settingan Zephium Version ()",
         "Backup Settingan Zephium Version (1) (2)",
+        "backup settingan kaze version (1.0.8)",
         "backup settingan zephium version (1.0.8)",
         "Something else",
     ] {
