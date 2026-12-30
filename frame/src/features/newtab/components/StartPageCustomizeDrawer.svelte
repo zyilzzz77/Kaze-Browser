@@ -2205,4 +2205,27 @@
     font-weight: 600;
     color: var(--color-success);
   }
+
+  /* Tier 2 Drawer & Tier 3 Nested Cards (ZERO nested backdrop-filter) in Liquid Glass */
+  :global(:root[data-surface="liquid-glass"]) .drawer {
+    background: var(--glass-tint-drawer);
+    backdrop-filter: var(--glass-backdrop);
+    box-shadow: var(--shadow-overlay), var(--glass-rim-shadow);
+  }
+
+  :global(:root[data-surface="liquid-glass"]) .tab.active,
+  :global(:root[data-surface="liquid-glass"]) .gallery-cat-trigger {
+    background: var(--glass-sublens-bg);
+    box-shadow: var(--glass-sublens-shadow);
+  }
+
+  :global(:root[data-surface="liquid-glass"]) .gallery-cat-menu {
+    background: var(--glass-tint-opaque);
+    box-shadow: var(--shadow-float), var(--glass-rim-shadow);
+  }
+
+  :global(:root[data-surface="liquid-glass"]) :is(.theme-card, .media-card, .import-card) {
+    background: var(--glass-card-bg);
+    box-shadow: var(--glass-rim-shadow);
+  }
 </style>

@@ -32,6 +32,17 @@
   backdrop-filter: none;
 }
 
+:root[data-surface="liquid-glass"] .ui-menu {
+  backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--shadow-menu), var(--glass-rim-shadow);
+}
+
+:root[data-surface="liquid-glass"] .ui-menu[data-menu-material="opaque"] {
+  background: var(--glass-tint-opaque);
+  backdrop-filter: none;
+  box-shadow: var(--shadow-menu), var(--glass-rim-shadow);
+}
+
 /* A panel rather than a list: its contents own their own spacing. */
 .ui-popover {
   padding: 10px;

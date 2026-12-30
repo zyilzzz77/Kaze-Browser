@@ -542,6 +542,11 @@
     box-shadow: none;
   }
 
+  :global(:root[data-surface="liquid-glass"]) .launcher[data-layout="fused"] {
+    background: var(--glass-tint-drawer);
+    box-shadow: var(--glass-rim-shadow), var(--shadow-overlay);
+  }
+
   /* One wash covers the stable Windows renderer surface. The HWND alone
      owns its visible bottom edge and rounded rim, so a resize cannot reveal
      an untinted strip between independently sized CSS and native cards. */

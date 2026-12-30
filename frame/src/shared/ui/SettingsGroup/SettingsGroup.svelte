@@ -90,6 +90,13 @@
     box-shadow: var(--shadow-card);
   }
 
+  /* Tier 3 nested card in Liquid Glass: translucent fill + -135deg specular
+     rim, zero nested backdrop-filter blur. */
+  :global(:root[data-surface="liquid-glass"]) .ui-settings-group {
+    background: var(--glass-card-bg);
+    box-shadow: var(--glass-rim-shadow);
+  }
+
   .ui-settings-note {
     margin: 8px 16px 0;
     font-size: var(--text-label);

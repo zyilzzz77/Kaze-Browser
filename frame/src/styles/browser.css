@@ -1058,3 +1058,11 @@
 .shell[data-layout="sidebar"]:has(> .browser-sidebar:is([data-hidden], [data-leaving])) {
   padding-inline-start: var(--hidden-page-gutter);
 }
+
+/* Tier 2 clear-glass sub-lenses for active navigation and tab pills when
+   global Liquid Glass surface mode is enabled. */
+:root[data-surface="liquid-glass"] .settings-nav-item[aria-current="page"],
+:root[data-surface="liquid-glass"] .browse-tab[data-selected="true"] {
+  background: var(--glass-sublens-bg);
+  box-shadow: var(--glass-sublens-shadow);
+}
