@@ -1,14 +1,14 @@
 {
   "onboarding": {
     "onboarding": {
-      "js": 253677,
-      "css": 125598
+      "js": 254029,
+      "css": 126370
     }
   },
   "browser-panel-mini": {
     "browser": {
-      "js": 604073,
-      "css": 181602
+      "js": 604425,
+      "css": 182374
     },
     "lazy:domain/notes/index.ts": {
       "js": 16856,
@@ -51,7 +51,7 @@
       "css": 6190
     },
     "lazy:features/browser-mcp/components/McpAsks.svelte": {
-      "js": 17011,
+      "js": 17012,
       "css": 4444
     },
     "lazy:features/browser-mcp/components/McpPanel.svelte": {
@@ -115,23 +115,23 @@
       "css": 6842
     },
     "lazy:features/newtab/components/CustomBackground.svelte": {
-      "js": 2313,
+      "js": 2366,
       "css": 374
     },
     "lazy:features/newtab/components/NewTab.svelte": {
-      "js": 32431,
-      "css": 16328
+      "js": 35609,
+      "css": 19659
     },
     "lazy:features/newtab/components/StartPageCustomizeDrawer.svelte": {
-      "js": 22738,
-      "css": 5731
+      "js": 42675,
+      "css": 15142
     },
     "lazy:features/newtab/components/WeatherAtmosphere.svelte": {
       "js": 1807,
       "css": 2336
     },
     "lazy:features/newtab/components/WeatherDetailPopover.svelte": {
-      "js": 6724,
+      "js": 6649,
       "css": 3585
     },
     "lazy:features/notes/components/editor/NoteEditor.svelte": {
@@ -203,7 +203,7 @@
       "css": 914
     },
     "lazy:features/settings/components/connections/BrowserMcpServer.svelte": {
-      "js": 49346,
+      "js": 49345,
       "css": 13072
     },
     "lazy:features/settings/components/PasswordTransfer.svelte": {
@@ -259,7 +259,7 @@
       "css": 52
     },
     "lazy:features/settings/components/sections/GeneralPage.svelte": {
-      "js": 66093,
+      "js": 66095,
       "css": 6635
     },
     "lazy:features/settings/components/sections/KeyboardPage.svelte": {
@@ -291,7 +291,7 @@
       "css": 0
     },
     "lazy:features/settings/components/Settings.svelte": {
-      "js": 187264,
+      "js": 187190,
       "css": 13576
     },
     "lazy:features/settings/components/SettingsIdentity.svelte": {
@@ -399,12 +399,12 @@
       "css": 14927
     },
     "mini": {
-      "js": 224803,
-      "css": 49364
+      "js": 225155,
+      "css": 50136
     },
     "panel": {
-      "js": 153801,
-      "css": 53118
+      "js": 154153,
+      "css": 53890
     }
   }
 }

@@ -3,6 +3,7 @@ import type { WeatherSnapshot } from "$shared/ipc/bindings";
 import {
   formatTemp,
   parseStoredLocation,
+  sanitizeHeroText,
   serializeLocation,
   shouldPauseGif,
   startpageAddonUrl,
@@ -88,5 +89,11 @@ describe("Start Page weather & GIF pause helpers", () => {
 
     expect(startpageThumbUrl("deadbeef.webp")).toMatch(/\/startpage\/thumb\/deadbeef\.webp$/u);
     expect(startpageThumbUrl("a/b.webp")).toBeNull();
+  });
+
+  test("sanitizes custom hero text by stripping controls, bidi overrides, and capping length", () => {
+    expect(sanitizeHeroText("  Hello\u202E\n  World\t!  ")).toBe("Hello World!");
+    expect(sanitizeHeroText("a".repeat(60))).toHaveLength(48);
+    expect(sanitizeHeroText("   \r\n  ")).toBe("");
   });
 });

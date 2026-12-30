@@ -31,6 +31,9 @@ const TWO_ROUND = CONTROL.inset + 2 * CONTROL.size + CONTROL.gap;
 /** The line with the time and the date, and its distance under the name. */
 const WHEN = { gap: 16, height: 20 };
 
+export type HeroAlign = "left" | "center" | "right";
+export type HeroSize = "s" | "m" | "l";
+
 /** Everything on the page laid out from its size alone, so the sky that is
  *  cut and the things that stand in the cuts come from the same numbers in
  *  the same frame, and a resize can never draw one ahead of the other. */
@@ -41,7 +44,17 @@ export function layout(
     controls,
     clock,
     wordmark = true,
-  }: { controls: readonly number[]; clock: boolean; wordmark?: boolean },
+    heroAlign = "center",
+    heroOffsetPct = 0,
+    heroSize = "m",
+  }: {
+    controls: readonly number[];
+    clock: boolean;
+    wordmark?: boolean;
+    heroAlign?: HeroAlign;
+    heroOffsetPct?: number;
+    heroSize?: HeroSize;
+  },
 ): Layout {
   // Both top corners stay clear of the notch's flare for the controls in
   // one of them, so the field stays in the middle however wide they are.
@@ -73,15 +86,31 @@ export function layout(
   // where the clouds draw back toward the horizon, and the time and the
   // date read on one line under it.
   const horizon = Math.round(height * (height < 600 ? 0.62 : 0.6));
-  const markW = Math.round(
-    Math.min(480, Math.max(0, width - 2 * CONTROL.inset), Math.max(260, width * 0.36)),
-  );
+  const sizeScale = heroSize === "s" ? 0.78 : heroSize === "l" ? 1.18 : 1;
+  const maxMarkW = Math.max(0, width - 2 * CONTROL.inset);
+  const baseMarkW = Math.min(480, maxMarkW, Math.max(260, width * 0.36));
+  const markW = Math.round(Math.min(maxMarkW, baseMarkW * sizeScale));
   const markH = wordmark ? Math.ceil((markW * WORDMARK.height) / WORDMARK.width) : 0;
   const clockGap = wordmark ? WHEN.gap : 0;
   const group = markH + (clock ? clockGap + WHEN.height : 0);
   const centre = notch.height + (horizon - notch.height) * 0.74;
   const top = Math.max(notch.height + 32, Math.round(centre - group / 2));
-  const mark = { x: Math.round((width - markW) / 2), y: top, w: markW, h: markH };
+
+  const edgePad = Math.min(48, Math.max(CONTROL.inset, Math.round(width * 0.06)));
+  const clampedOffset = Math.max(
+    -35,
+    Math.min(35, Number.isFinite(heroOffsetPct) ? heroOffsetPct : 0),
+  );
+  const baseX =
+    heroAlign === "left"
+      ? edgePad
+      : heroAlign === "right"
+        ? width - edgePad - markW
+        : Math.round((width - markW) / 2);
+  const shiftedX = Math.round(baseX + (width * clampedOffset) / 100);
+  const maxX = Math.max(CONTROL.inset, width - CONTROL.inset - markW);
+  const markX = Math.max(CONTROL.inset, Math.min(maxX, shiftedX));
+  const mark = { x: width > 0 ? markX : 0, y: top, w: markW, h: markH };
 
   return {
     notch,

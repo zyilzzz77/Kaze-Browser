@@ -3,35 +3,59 @@
   import {
     commands,
     type CatalogThemeItem,
-    type GalleryMediaItem,
+    type GallerySourceWarning,
     type StartPageThemeView,
+    type UnifiedSourceCounts,
+    type UnifiedWallpaperItem,
     type WeatherLocation,
   } from "$shared/ipc/bindings";
   import { preferences } from "$domain/preferences";
   import { airspaceCut } from "$session/airspace.svelte";
+  import SegmentedControl from "$shared/ui/SegmentedControl";
+  import Switch from "$shared/ui/Switch";
   import * as m from "$shared/i18n/messages";
-  import { serializeLocation, startpageThumbUrl, type TempUnit } from "../lib/weather";
+  import {
+    sanitizeHeroText,
+    serializeLocation,
+    startpageBgUrl,
+    startpageThumbUrl,
+    type HeroFont,
+    type StartPagePreview,
+    type TempUnit,
+    type WeatherGlass,
+    type WeatherSize,
+  } from "../lib/weather";
 
   let {
+    preview = null,
+    onpreview,
     onclose,
     onthemechange,
     onweatherlocation,
     onopensettings,
   }: {
+    preview?: StartPagePreview;
+    onpreview: (next: StartPagePreview) => void;
     onclose: () => void;
     onthemechange: (theme: StartPageThemeView) => void;
     onweatherlocation: (loc: WeatherLocation) => void;
     onopensettings?: () => void;
   } = $props();
 
-  type MainTab = "themes" | "gallery" | "weather";
-  type GallerySub = "local" | "bing" | "wallhaven" | "webp" | "gif";
+  type MainTab = "themes" | "gallery" | "layout" | "weather";
+  type GallerySource = "all" | "anime_japan" | "webp" | "gif" | "wallhaven" | "bing" | "local";
 
   let activeTab = $state<MainTab>("themes");
-  let gallerySub = $state<GallerySub>("local");
   let pickingFile = $state(false);
-  let statusError = $state("");
-  let applyingId = $state<string | null>(null);
+  let applyingPreview = $state(false);
+  let appliedNotice = $state(false);
+  let applyGen = 0;
+
+  // Tab-scoped errors (Gallery/Bing error NEVER appears on Themes/Layout/Weather!)
+  let themeError = $state("");
+  let galleryError = $state("");
+  let galleryWarnings = $state<GallerySourceWarning[]>([]);
+  let dismissedWarnings = $state<Record<string, boolean>>({});
 
   // Built-in + installed addons
   let installedThemes = $state<StartPageThemeView[]>([]);
@@ -46,26 +70,42 @@
   let catalogHasMore = $state(false);
   let catalogLoading = $state(false);
 
-  // Gallery state
-  let galleryItems = $state<GalleryMediaItem[]>([]);
+  // Unified Cross-Source Gallery state (STRICTLY lazy — never fetched until Gallery tab active!)
+  let galleryLoadedOnce = $state(false);
+  let gallerySource = $state<GallerySource>("all");
+  let galleryQuery = $state("");
+  let wallhavenCategory = $state("all");
+  let galleryItems = $state<UnifiedWallpaperItem[]>([]);
+  let galleryCounts = $state<UnifiedSourceCounts>({
+    all: 0,
+    local: 0,
+    animeJapan: 0,
+    webp: 0,
+    gif: 0,
+    bing: 0,
+    wallhaven: 0,
+  });
   let galleryLoading = $state(false);
   let galleryPage = $state(0);
   let galleryHasMore = $state(false);
-  let wallhavenQuery = $state("");
-  let wallhavenCategory = $state("all");
-  let curatedCollection = $state("all");
+  let galleryReqGen = 0;
   let thumbKeys = $state<Record<string, string>>({});
   let thumbTooLarge = $state<Record<string, boolean>>({});
   let thumbLoading = $state<Record<string, boolean>>({});
 
-  // Weather city search in Weather & Layout tab
+  // Hero text draft synced with persisted preference
+  let heroTextDraft = $state(preferences.value("ui.newtab-hero-text"));
+
+  // Weather city search
   let cityQuery = $state("");
   let cityResults = $state<WeatherLocation[]>([]);
   let detectingCity = $state(false);
 
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
-  let wallhavenTimer: ReturnType<typeof setTimeout> | undefined;
+  let gallerySearchTimer: ReturnType<typeof setTimeout> | undefined;
   let cityTimer: ReturnType<typeof setTimeout> | undefined;
+  let heroTextTimer: ReturnType<typeof setTimeout> | undefined;
+  let appliedTimer: ReturnType<typeof setTimeout> | undefined;
 
   let activeThemeId = $derived(preferences.value("ui.newtab-theme") || "midnight-clouds");
   let activeBgId = $derived(preferences.value("ui.newtab-bg-id"));
@@ -76,6 +116,21 @@
   let weatherUnit = $derived(
     (preferences.value("ui.newtab-weather-unit") === "f" ? "f" : "c") as TempUnit,
   );
+  let weatherSize = $derived(
+    (preferences.value("ui.newtab-weather-size") || "regular") as WeatherSize,
+  );
+  let weatherGlass = $derived(
+    (preferences.value("ui.newtab-weather-glass") || "liquid") as WeatherGlass,
+  );
+  let heroShow = $derived(preferences.value("ui.newtab-wordmark") !== "false");
+  let heroMode = $derived(
+    preferences.value("ui.newtab-hero-mode") === "custom" ? "custom" : "wordmark",
+  );
+  let heroFont = $derived((preferences.value("ui.newtab-hero-font") || "zephium") as HeroFont);
+  let heroAlign = $derived(preferences.value("ui.newtab-hero-align") || "center");
+  let heroOffset = $derived(Number(preferences.value("ui.newtab-hero-offset")) || 0);
+  let heroSize = $derived(preferences.value("ui.newtab-hero-size") || "m");
+  let clockAlign = $derived(preferences.value("ui.newtab-clock-align") || "follow");
   let favorites = $derived(
     preferences
       .value("ui.newtab-theme-favorites")
@@ -83,23 +138,42 @@
       .filter((s) => s.length > 0),
   );
 
+  let visibleGalleryWarnings = $derived(
+    galleryWarnings.filter((w) => !dismissedWarnings[`${w.source}:${w.message}`]),
+  );
+
   onDestroy(() => {
     clearTimeout(searchTimer);
-    clearTimeout(wallhavenTimer);
+    clearTimeout(gallerySearchTimer);
     clearTimeout(cityTimer);
+    clearTimeout(heroTextTimer);
+    clearTimeout(appliedTimer);
+    applyGen++;
+    onpreview(null);
   });
 
   onMount(() => {
     void loadInstalledThemes();
     void loadCatalog(0, false);
 
-    // Close on Escape unless a native file dialog is active.
+    // Close on Escape (auto-reverts active preview) unless a native file dialog is active.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pickingFile) onclose();
+      if (e.key === "Escape" && !pickingFile) {
+        onpreview(null);
+        onclose();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  function switchTab(next: MainTab) {
+    activeTab = next;
+    if (next === "gallery" && !galleryLoadedOnce) {
+      galleryLoadedOnce = true;
+      void runUnifiedSearch(0, false);
+    }
+  }
 
   async function loadInstalledThemes() {
     const list = await commands.startpageListThemes().catch(() => null);
@@ -134,14 +208,157 @@
     searchTimer = setTimeout(() => void loadCatalog(0, false), 160);
   }
 
-  async function selectTheme(themeId: string) {
-    statusError = "";
-    await preferences.set("ui.newtab-theme", themeId);
-    await preferences.set("ui.newtab-background", themeId === "midnight-clouds" ? "sky" : "theme");
-    await preferences.set("ui.newtab-bg-id", "");
-    await preferences.set("ui.newtab-bg-kind", "none");
-    const resolved = await commands.startpageResolveTheme(themeId).catch(() => null);
-    if (resolved) onthemechange(resolved);
+  // ── Live Preview-Before-Apply (Zero Side Effects until Apply) ────────
+
+  function previewBuiltInTheme(theme: StartPageThemeView) {
+    themeError = "";
+    appliedNotice = false;
+    applyGen++;
+    applyingPreview = false;
+    onpreview({ kind: "theme", theme });
+  }
+
+  function previewCatalogItem(item: CatalogThemeItem) {
+    themeError = "";
+    appliedNotice = false;
+    applyGen++;
+    applyingPreview = false;
+    const view: StartPageThemeView = {
+      id: item.id,
+      name: item.name,
+      source: item.source,
+      author: null,
+      description: null,
+      scene: item.scene === "light" ? "day" : "night",
+      backgroundKind: "gradient",
+      gradientStops: item.gradientStops,
+      gradientAngleDeg: 155,
+      accentHex: item.accentHex,
+      fgHex: item.fgHex,
+      addonPackId: null,
+      addonAssetFile: null,
+      addonAssetIsGif: false,
+      scrim: { dimPct: 0, blurPx: 0, vignettePct: 18 },
+      weatherAtmosphere: false,
+      removable: false,
+    };
+    onpreview({ kind: "theme", theme: view });
+  }
+
+  function sourceDisplayName(source: string): string {
+    switch (source) {
+      case "anime_japan":
+        return m.ntp_gallery_anime_japan();
+      case "catppuccin":
+        return "Catppuccin";
+      case "nordic":
+        return "Nordic";
+      case "gif":
+        return "GIF";
+      case "bing":
+        return m.ntp_gallery_bing();
+      case "wallhaven":
+        return m.ntp_gallery_wallhaven();
+      case "local":
+        return m.ntp_gallery_local();
+      default:
+        return source;
+    }
+  }
+
+  function previewGalleryItem(item: UnifiedWallpaperItem) {
+    galleryError = "";
+    appliedNotice = false;
+    applyGen++;
+    applyingPreview = false;
+    const isGif = item.mediaKind === "gif";
+    const localBgId = item.localBgId;
+    const thumbKey = thumbKeys[item.id];
+    const previewSrc = localBgId
+      ? startpageBgUrl(localBgId, false)
+      : thumbKey
+        ? startpageThumbUrl(thumbKey)
+        : null;
+    onpreview({
+      kind: "media",
+      id: item.id,
+      title: item.title,
+      sourceLabel: sourceDisplayName(item.source),
+      previewSrc,
+      applyRef: item.applyRef,
+      localBgId,
+      isGif,
+      sizeBytes: item.sizeBytes,
+    });
+  }
+
+  function cancelPreview() {
+    applyGen++;
+    applyingPreview = false;
+    onpreview(null);
+  }
+
+  function flashApplied() {
+    appliedNotice = true;
+    clearTimeout(appliedTimer);
+    appliedTimer = setTimeout(() => {
+      appliedNotice = false;
+    }, 1800);
+  }
+
+  async function confirmApplyPreview() {
+    const current = preview;
+    if (!current || applyingPreview) return;
+    const myGen = ++applyGen;
+    applyingPreview = true;
+    try {
+      if (current.kind === "theme") {
+        themeError = "";
+        const themeId = current.theme.id;
+        await preferences.set("ui.newtab-theme", themeId);
+        if (myGen !== applyGen) return;
+        await preferences.set(
+          "ui.newtab-background",
+          themeId === "midnight-clouds" ? "sky" : "theme",
+        );
+        if (myGen !== applyGen) return;
+        await preferences.set("ui.newtab-bg-id", "");
+        await preferences.set("ui.newtab-bg-kind", "none");
+        const resolved = await commands.startpageResolveTheme(themeId).catch(() => current.theme);
+        if (myGen !== applyGen) return;
+        if (resolved) onthemechange(resolved);
+        onpreview(null);
+        flashApplied();
+      } else {
+        galleryError = "";
+        let finalBgId = current.localBgId;
+        let finalIsGif = current.isGif;
+        if (!finalBgId) {
+          const res = await commands.startpageGalleryApply(current.applyRef, current.isGif);
+          if (myGen !== applyGen) return;
+          if (!res?.ok || !res.bgId) {
+            galleryError = res?.error ?? m.ntp_image_failed();
+            return;
+          }
+          finalBgId = res.bgId;
+          finalIsGif = res.isGif;
+        }
+        await preferences.set("ui.newtab-bg-id", finalBgId);
+        if (myGen !== applyGen) return;
+        await preferences.set("ui.newtab-bg-kind", finalIsGif ? "gif" : "image");
+        if (myGen !== applyGen) return;
+        await preferences.set("ui.newtab-background", "media");
+        if (myGen !== applyGen) return;
+        onpreview(null);
+        flashApplied();
+      }
+    } catch {
+      if (myGen !== applyGen) return;
+      if (current.kind === "theme") themeError = m.ntp_addon_import_failed();
+      else galleryError = m.ntp_image_failed();
+    } finally {
+      if (myGen === applyGen) applyingPreview = false;
+    }
   }
 
   async function toggleFavorite(themeId: string) {
@@ -155,19 +372,19 @@
   async function importThemePack() {
     if (pickingFile) return;
     pickingFile = true;
-    statusError = "";
+    themeError = "";
     try {
       const res = await commands.startpageImportAddon();
       if (!res || res.cancelled) return;
       if (!res.ok || !res.theme) {
-        statusError = res.error ?? m.ntp_addon_import_failed();
+        themeError = res.error ?? m.ntp_addon_import_failed();
         return;
       }
       await loadInstalledThemes();
       await preferences.set("ui.newtab-addon-id", res.theme.addonPackId ?? "");
-      await selectTheme(res.theme.id);
+      previewBuiltInTheme(res.theme);
     } catch {
-      statusError = m.ntp_addon_import_failed();
+      themeError = m.ntp_addon_import_failed();
     } finally {
       pickingFile = false;
     }
@@ -175,8 +392,14 @@
 
   async function removeAddon(packId: string) {
     await commands.startpageRemoveAddon(packId);
+    if (preview?.kind === "theme" && preview.theme.id === `addon:${packId}`) {
+      onpreview(null);
+    }
     if (activeThemeId === `addon:${packId}`) {
-      await selectTheme("midnight-clouds");
+      await preferences.set("ui.newtab-theme", "midnight-clouds");
+      await preferences.set("ui.newtab-background", "sky");
+      const resolved = await commands.startpageResolveTheme("midnight-clouds").catch(() => null);
+      if (resolved) onthemechange(resolved);
     }
     await loadInstalledThemes();
   }
@@ -184,19 +407,22 @@
   async function pickLocalMedia() {
     if (pickingFile) return;
     pickingFile = true;
-    statusError = "";
+    galleryError = "";
     try {
       const res = await commands.startpagePickBackground();
       if (!res || res.cancelled) return;
       if (!res.ok || !res.bgId) {
-        statusError = res.error ?? m.ntp_image_failed();
+        galleryError = res.error ?? m.ntp_image_failed();
         return;
       }
       await preferences.set("ui.newtab-bg-id", res.bgId);
       await preferences.set("ui.newtab-bg-kind", res.isGif ? "gif" : "image");
       await preferences.set("ui.newtab-background", "media");
+      onpreview(null);
+      flashApplied();
+      if (activeTab === "gallery") void runUnifiedSearch(0, false);
     } catch {
-      statusError = m.ntp_image_failed();
+      galleryError = m.ntp_image_failed();
     } finally {
       pickingFile = false;
     }
@@ -208,11 +434,15 @@
     await preferences.set("ui.newtab-bg-kind", "none");
     await preferences.set("ui.newtab-background", "sky");
     await preferences.set("ui.newtab-theme", "midnight-clouds");
+    onpreview(null);
+    if (activeTab === "gallery") void runUnifiedSearch(0, false);
   }
 
   // Bounded concurrency (max 3) thumbnail hydration via zephium-media://localhost/startpage/thumb/<key>
-  async function hydrateThumbnails(items: GalleryMediaItem[]) {
-    const queue = items.filter((item) => !thumbKeys[item.id] && !thumbTooLarge[item.id]);
+  async function hydrateThumbnails(items: UnifiedWallpaperItem[]) {
+    const queue = items.filter(
+      (item) => !item.localBgId && item.thumbUrl && !thumbKeys[item.id] && !thumbTooLarge[item.id],
+    );
     let index = 0;
     const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
       while (index < queue.length) {
@@ -223,6 +453,10 @@
           const res = await commands.startpageGalleryCacheThumb(item.thumbUrl);
           if (res?.ok && res.thumbKey) {
             thumbKeys = { ...thumbKeys, [item.id]: res.thumbKey };
+            // Upgrade live preview immediately if the user is previewing this item.
+            if (preview?.kind === "media" && preview.id === item.id) {
+              onpreview({ ...preview, previewSrc: startpageThumbUrl(res.thumbKey) });
+            }
           } else if (res?.tooLarge) {
             thumbTooLarge = { ...thumbTooLarge, [item.id]: true };
           }
@@ -236,69 +470,56 @@
     await Promise.all(workers);
   }
 
-  async function loadGallerySub(sub: GallerySub, page = 0, append = false) {
-    gallerySub = sub;
-    statusError = "";
-    if (sub === "local") {
-      galleryItems = [];
-      return;
-    }
+  async function runUnifiedSearch(page = 0, append = false) {
+    const reqId = ++galleryReqGen;
     galleryLoading = true;
+    galleryError = "";
+    if (!append) {
+      dismissedWarnings = {};
+    }
     try {
-      let res = null;
-      if (sub === "bing") {
-        res = await commands.startpageGalleryBing(false);
-      } else if (sub === "wallhaven") {
-        res = await commands.startpageGalleryWallhaven({
-          query: wallhavenQuery,
-          category: wallhavenCategory,
-          sorting: "toplist",
-          page: page + 1,
-        });
-      } else {
-        res = await commands.startpageGalleryCurated({
-          kind: sub === "gif" ? "gif" : "webp",
-          collection: curatedCollection,
-          query: "",
-          page,
-          pageSize: sub === "gif" ? 8 : 12,
-        });
-      }
+      const res = await commands.startpageGallerySearchAll({
+        query: galleryQuery,
+        source: gallerySource,
+        wallhavenCategory,
+        page,
+        pageSize: gallerySource === "gif" ? 10 : 16,
+      });
+      if (reqId !== galleryReqGen || activeTab !== "gallery") return;
       if (res) {
-        if (res.error) statusError = res.error;
         galleryItems = append ? [...galleryItems, ...res.items] : res.items;
-        galleryPage = page;
+        galleryCounts = res.sourceCounts;
+        galleryWarnings = res.sourceWarnings;
+        galleryPage = res.page;
         galleryHasMore = res.hasMore;
         void hydrateThumbnails(res.items);
       }
-    } finally {
-      galleryLoading = false;
-    }
-  }
-
-  async function applyGalleryItem(item: GalleryMediaItem) {
-    if (applyingId) return;
-    applyingId = item.id;
-    statusError = "";
-    try {
-      const res = await commands.startpageGalleryApply(item.fullUrl, item.isGif);
-      if (!res?.ok || !res.bgId) {
-        statusError = res?.error ?? m.ntp_image_failed();
-        return;
-      }
-      await preferences.set("ui.newtab-bg-id", res.bgId);
-      await preferences.set("ui.newtab-bg-kind", res.isGif ? "gif" : "image");
-      await preferences.set("ui.newtab-background", "media");
     } catch {
-      statusError = m.ntp_image_failed();
+      if (reqId === galleryReqGen && activeTab === "gallery") {
+        galleryError = "Couldn't load wallpapers right now. Try again.";
+      }
     } finally {
-      applyingId = null;
+      if (reqId === galleryReqGen) galleryLoading = false;
     }
   }
 
-  function scheduleWallhaven() {
-    clearTimeout(wallhavenTimer);
-    wallhavenTimer = setTimeout(() => void loadGallerySub("wallhaven", 0, false), 320);
+  function scheduleUnifiedSearch() {
+    clearTimeout(gallerySearchTimer);
+    gallerySearchTimer = setTimeout(() => void runUnifiedSearch(0, false), 260);
+  }
+
+  function selectGallerySource(src: GallerySource) {
+    gallerySource = src;
+    void runUnifiedSearch(0, false);
+  }
+
+  function handleHeroTextInput(raw: string) {
+    heroTextDraft = raw;
+    clearTimeout(heroTextTimer);
+    heroTextTimer = setTimeout(() => {
+      const clean = sanitizeHeroText(raw);
+      void preferences.set("ui.newtab-hero-text", clean);
+    }, 180);
   }
 
   function scheduleCitySearch(value: string) {
@@ -343,10 +564,32 @@
   }
 
   async function resetAll() {
+    cancelPreview();
     await commands.startpageClearBackground();
     await preferences.resetNewTab();
-    await selectTheme("midnight-clouds");
+    heroTextDraft = "";
+    const resolved = await commands.startpageResolveTheme("midnight-clouds").catch(() => null);
+    if (resolved) onthemechange(resolved);
   }
+
+  const heroFontOptions: ReadonlyArray<{ id: HeroFont; label: string }> = [
+    { id: "zephium", label: "Zephium" },
+    { id: "sans", label: "Clean Sans" },
+    { id: "serif", label: "Editorial Serif" },
+    { id: "mono", label: "Technical Mono" },
+    { id: "rounded", label: "Rounded" },
+    { id: "pixel", label: "Pixel / Retro" },
+  ];
+
+  const gallerySources: ReadonlyArray<{ id: GallerySource; label: () => string }> = [
+    { id: "all", label: () => m.ntp_gallery_all() },
+    { id: "anime_japan", label: () => m.ntp_gallery_anime_japan() },
+    { id: "webp", label: () => m.ntp_gallery_webp() },
+    { id: "gif", label: () => m.ntp_gallery_gif() },
+    { id: "wallhaven", label: () => m.ntp_gallery_wallhaven() },
+    { id: "bing", label: () => m.ntp_gallery_bing() },
+    { id: "local", label: () => m.ntp_gallery_local() },
+  ];
 </script>
 
 <aside
@@ -362,66 +605,71 @@
           {m.ntp_all_settings()}
         </button>
       {/if}
-      <button type="button" class="ghost-btn" onclick={onclose} aria-label={m.ntp_close()}>
+      <button
+        type="button"
+        class="ghost-btn icon-close"
+        onclick={() => {
+          onpreview(null);
+          onclose();
+        }}
+        aria-label={m.ntp_close()}
+      >
         ×
       </button>
     </div>
   </header>
 
   <div class="tabs" role="tablist">
-    <button
-      type="button"
-      role="tab"
-      class="tab"
-      class:active={activeTab === "themes"}
-      aria-selected={activeTab === "themes"}
-      onclick={() => (activeTab = "themes")}
-    >
-      {m.ntp_tab_themes()}
-    </button>
-    <button
-      type="button"
-      role="tab"
-      class="tab"
-      class:active={activeTab === "gallery"}
-      aria-selected={activeTab === "gallery"}
-      onclick={() => (activeTab = "gallery")}
-    >
-      {m.ntp_tab_gallery()}
-    </button>
-    <button
-      type="button"
-      role="tab"
-      class="tab"
-      class:active={activeTab === "weather"}
-      aria-selected={activeTab === "weather"}
-      onclick={() => (activeTab = "weather")}
-    >
-      {m.ntp_tab_weather()}
-    </button>
+    {#each [["themes", m.ntp_tab_themes()], ["gallery", m.ntp_tab_gallery()], ["layout", m.ntp_tab_layout()], ["weather", m.ntp_tab_weather()]] as const as [tabId, tabLabel] (tabId)}
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        class:active={activeTab === tabId}
+        aria-selected={activeTab === tabId}
+        onclick={() => switchTab(tabId)}
+      >
+        {tabLabel}
+      </button>
+    {/each}
   </div>
 
-  {#if statusError}
-    <p class="error" role="alert">{statusError}</p>
-  {/if}
-
-  <div class="drawer-body">
+  <div class="drawer-body scrolls" class:has-preview={preview !== null || appliedNotice}>
     {#if activeTab === "themes"}
+      {#if themeError}
+        <div class="scoped-alert" role="alert">
+          <span>{themeError}</span>
+          <button
+            type="button"
+            class="alert-btn"
+            onclick={() => (themeError = "")}
+            aria-label={m.ntp_dismiss()}
+          >
+            ×
+          </button>
+        </div>
+      {/if}
+
       <section class="block">
         <div class="block-head">
           <h3>{m.ntp_builtin_themes()}</h3>
-          <button type="button" class="primary-btn" onclick={() => void importThemePack()}>
-            {m.ntp_import_addon()}
-          </button>
         </div>
         <div class="theme-grid">
           {#each installedThemes as theme (theme.id)}
-            <div class="theme-card" class:selected={activeThemeId === theme.id}>
-              <button type="button" class="theme-pick" onclick={() => void selectTheme(theme.id)}>
+            {@const isPreviewing = preview?.kind === "theme" && preview.theme.id === theme.id}
+            {@const isActive = activeThemeId === theme.id && !activeBgId}
+            <div class="theme-card" class:selected={isActive} class:previewing={isPreviewing}>
+              <button type="button" class="theme-pick" onclick={() => previewBuiltInTheme(theme)}>
                 <span
                   class="swatch"
                   style:background={`linear-gradient(${theme.gradientAngleDeg}deg, ${theme.gradientStops.join(", ")})`}
-                ></span>
+                >
+                  {#if isPreviewing}
+                    <span class="card-pill">{m.ntp_previewing()}</span>
+                  {:else if isActive}
+                    <span class="card-check" aria-hidden="true">✓</span>
+                  {/if}
+                </span>
                 <span class="theme-name">{theme.name}</span>
               </button>
               {#if theme.removable && theme.addonPackId}
@@ -436,6 +684,13 @@
               {/if}
             </div>
           {/each}
+
+          <!-- Balanced 6th card in 2×3 grid for importing theme packs -->
+          <button type="button" class="import-card" onclick={() => void importThemePack()}>
+            <span class="import-plus" aria-hidden="true">+</span>
+            <span class="import-title">{m.ntp_import_addon()}</span>
+            <span class="import-sub">{m.ntp_import_addon_formats()}</span>
+          </button>
         </div>
       </section>
 
@@ -444,8 +699,9 @@
           <h3>{m.ntp_mit_catalog({ count: String(catalogTotal) })}</h3>
           <button
             type="button"
-            class="chip"
+            class="fav-toggle"
             class:active={catalogFavOnly}
+            aria-pressed={catalogFavOnly}
             onclick={() => {
               catalogFavOnly = !catalogFavOnly;
               void loadCatalog(0, false);
@@ -463,43 +719,58 @@
           oninput={scheduleCatalogSearch}
         />
 
-        <div class="chip-row">
-          {#each [["all", "All"], ["catppuccin", "Catppuccin"], ["tinted", "Tinted"], ["iterm2", "iTerm2"]] as const as [val, label] (val)}
-            <button
-              type="button"
-              class="chip"
-              class:active={catalogSource === val}
-              onclick={() => {
-                catalogSource = val;
-                void loadCatalog(0, false);
-              }}
-            >
-              {label}
-            </button>
-          {/each}
-          {#each [["all", "All"], ["dark", "Dark"], ["light", "Light"]] as const as [val, label] (val)}
-            <button
-              type="button"
-              class="chip"
-              class:active={catalogScene === val}
-              onclick={() => {
+        <div class="filter-group">
+          <div class="chip-rail">
+            {#each [["all", "All"], ["catppuccin", "Catppuccin"], ["tinted", "Tinted"], ["iterm2", "iTerm2"]] as const as [val, label] (val)}
+              <button
+                type="button"
+                class="chip"
+                class:active={catalogSource === val}
+                onclick={() => {
+                  catalogSource = val;
+                  void loadCatalog(0, false);
+                }}
+              >
+                {label}
+              </button>
+            {/each}
+          </div>
+          <div class="labeled-seg">
+            <span class="seg-label">{m.ntp_tone_label()}</span>
+            <SegmentedControl
+              label={m.ntp_tone_label()}
+              size="compact"
+              full
+              value={catalogScene}
+              options={[
+                { value: "all", label: "All" },
+                { value: "dark", label: "Dark" },
+                { value: "light", label: "Light" },
+              ]}
+              onchange={(val) => {
                 catalogScene = val;
                 void loadCatalog(0, false);
               }}
-            >
-              {label}
-            </button>
-          {/each}
+            />
+          </div>
         </div>
 
         <div class="theme-grid">
           {#each catalogItems as item (item.id)}
-            <div class="theme-card" class:selected={activeThemeId === item.id}>
-              <button type="button" class="theme-pick" onclick={() => void selectTheme(item.id)}>
+            {@const isPreviewing = preview?.kind === "theme" && preview.theme.id === item.id}
+            {@const isActive = activeThemeId === item.id && !activeBgId}
+            <div class="theme-card" class:selected={isActive} class:previewing={isPreviewing}>
+              <button type="button" class="theme-pick" onclick={() => previewCatalogItem(item)}>
                 <span
                   class="swatch"
                   style:background={`linear-gradient(155deg, ${item.gradientStops.join(", ")})`}
-                ></span>
+                >
+                  {#if isPreviewing}
+                    <span class="card-pill">{m.ntp_previewing()}</span>
+                  {:else if isActive}
+                    <span class="card-check" aria-hidden="true">✓</span>
+                  {/if}
+                </span>
                 <span class="theme-name">{item.name}</span>
               </button>
               <button
@@ -527,230 +798,430 @@
         {/if}
       </section>
     {:else if activeTab === "gallery"}
-      <div class="chip-row">
-        {#each [["local", m.ntp_gallery_local()], ["bing", m.ntp_gallery_bing()], ["wallhaven", m.ntp_gallery_wallhaven()], ["webp", m.ntp_gallery_webp()], ["gif", m.ntp_gallery_gif()]] as const as [sub, label] (sub)}
+      <div class="gallery-search-row">
+        <input
+          type="search"
+          class="field"
+          bind:value={galleryQuery}
+          placeholder={m.ntp_gallery_search_all()}
+          oninput={scheduleUnifiedSearch}
+        />
+        <button type="button" class="primary-btn upload-btn" onclick={() => void pickLocalMedia()}>
+          {m.ntp_gallery_upload()}
+        </button>
+      </div>
+
+      <div class="chip-rail" role="tablist" aria-label={m.ntp_source_label()}>
+        {#each gallerySources as src (src.id)}
           <button
             type="button"
             class="chip"
-            class:active={gallerySub === sub}
-            onclick={() => void loadGallerySub(sub as GallerySub, 0, false)}
+            class:active={gallerySource === src.id}
+            onclick={() => selectGallerySource(src.id)}
           >
-            {label}
+            {src.label()}
           </button>
         {/each}
       </div>
 
-      {#if gallerySub === "local"}
-        <section class="block">
-          <div class="action-row">
-            <button type="button" class="primary-btn" onclick={() => void pickLocalMedia()}>
-              {m.ntp_pick_image_gif()}
+      {#if gallerySource === "wallhaven"}
+        <div class="chip-rail sub-rail">
+          {#each [["all", "All"], ["anime_japan", m.ntp_gallery_anime_japan()], ["minimal", "Minimal"], ["dark", "Dark"], ["nature", "Nature"], ["scifi", "Sci-Fi"], ["anime", "Anime"], ["pixel", "Pixel"], ["architecture", "Architecture"]] as const as [cat, label] (cat)}
+            <button
+              type="button"
+              class="chip subtle"
+              class:active={wallhavenCategory === cat}
+              onclick={() => {
+                wallhavenCategory = cat;
+                void runUnifiedSearch(0, false);
+              }}
+            >
+              {label}
             </button>
-            {#if activeBgId}
-              <button type="button" class="ghost-btn" onclick={() => void clearLocalMedia()}>
-                {m.ntp_clear_background()}
-              </button>
-            {/if}
-          </div>
+          {/each}
+        </div>
+      {:else if gallerySource === "bing"}
+        <div class="switch-row">
+          <Switch
+            label={m.ntp_bing_auto_daily()}
+            checked={preferences.value("ui.newtab-bing-daily") === "true"}
+            onchange={(checked) => void preferences.set("ui.newtab-bing-daily", String(checked))}
+          />
+        </div>
+      {:else if gallerySource === "local"}
+        <div class="local-strip">
           <p class="hint">
             {activeBgKind === "gif" ? m.ntp_gif_autopause_hint() : m.ntp_local_media_hint()}
           </p>
-
-          <label class="slider-row">
-            <span>{m.ntp_scrim_dim()} ({dimPct}%)</span>
-            <input
-              type="range"
-              min="0"
-              max="85"
-              value={dimPct}
-              onchange={(e) =>
-                void preferences.set(
-                  "ui.newtab-dim-pct",
-                  (e.currentTarget as HTMLInputElement).value,
-                )}
-            />
-          </label>
-          <label class="slider-row">
-            <span>{m.ntp_scrim_blur()} ({blurPx}px)</span>
-            <input
-              type="range"
-              min="0"
-              max="24"
-              value={blurPx}
-              onchange={(e) =>
-                void preferences.set(
-                  "ui.newtab-blur-px",
-                  (e.currentTarget as HTMLInputElement).value,
-                )}
-            />
-          </label>
-          <label class="slider-row">
-            <span>{m.ntp_scrim_vignette()} ({vignettePct}%)</span>
-            <input
-              type="range"
-              min="0"
-              max="80"
-              value={vignettePct}
-              onchange={(e) =>
-                void preferences.set(
-                  "ui.newtab-vignette-pct",
-                  (e.currentTarget as HTMLInputElement).value,
-                )}
-            />
-          </label>
-        </section>
-      {:else}
-        {#if gallerySub === "bing"}
-          <label class="toggle-row">
-            <span>{m.ntp_bing_auto_daily()}</span>
-            <input
-              type="checkbox"
-              checked={preferences.value("ui.newtab-bing-daily") === "true"}
-              onchange={(e) =>
-                void preferences.set(
-                  "ui.newtab-bing-daily",
-                  String((e.currentTarget as HTMLInputElement).checked),
-                )}
-            />
-          </label>
-        {:else if gallerySub === "wallhaven"}
-          <input
-            type="search"
-            class="field"
-            bind:value={wallhavenQuery}
-            placeholder={m.ntp_wallhaven_search()}
-            oninput={scheduleWallhaven}
-          />
-          <div class="chip-row">
-            {#each ["all", "minimal", "dark", "nature", "scifi", "anime", "pixel", "architecture"] as cat (cat)}
-              <button
-                type="button"
-                class="chip"
-                class:active={wallhavenCategory === cat}
-                onclick={() => {
-                  wallhavenCategory = cat;
-                  void loadGallerySub("wallhaven", 0, false);
-                }}
-              >
-                {cat}
-              </button>
-            {/each}
-          </div>
-        {:else if gallerySub === "webp"}
-          <div class="chip-row">
-            {#each [["all", "All"], ["catppuccin", "Catppuccin"], ["nordic", "Nordic (MIT)"]] as const as [col, label] (col)}
-              <button
-                type="button"
-                class="chip"
-                class:active={curatedCollection === col}
-                onclick={() => {
-                  curatedCollection = col;
-                  void loadGallerySub("webp", 0, false);
-                }}
-              >
-                {label}
-              </button>
-            {/each}
-          </div>
-        {/if}
-
-        {#if galleryLoading && galleryItems.length === 0}
-          <p class="hint">{m.surface_loading()}</p>
-        {:else}
-          <div class="media-grid">
-            {#each galleryItems as item (item.id)}
-              {@const tKey = thumbKeys[item.id]}
-              {@const tUrl = tKey ? startpageThumbUrl(tKey) : null}
-              <article class="media-card">
-                <div class="media-preview">
-                  {#if tUrl}
-                    <img src={tUrl} alt={item.title} loading="lazy" decoding="async" />
-                  {:else if thumbTooLarge[item.id]}
-                    <div class="media-fallback">
-                      <span>GIF · {formatBytes(item.sizeBytes)}</span>
-                    </div>
-                  {:else}
-                    <div class="media-fallback">
-                      <span>{thumbLoading[item.id] ? "…" : item.isGif ? "GIF" : "HD"}</span>
-                    </div>
-                  {/if}
-                  {#if item.isGif}
-                    <span class="badge">GIF {formatBytes(item.sizeBytes)}</span>
-                  {:else if item.resolution}
-                    <span class="badge">{item.resolution}</span>
-                  {/if}
-                </div>
-                <div class="media-meta">
-                  <span class="media-title" title={item.copyright ?? item.title}>{item.title}</span>
-                  <span class="media-source">{item.source}</span>
-                  <button
-                    type="button"
-                    class="apply-btn"
-                    disabled={applyingId !== null}
-                    onclick={() => void applyGalleryItem(item)}
-                  >
-                    {applyingId === item.id ? "…" : m.ntp_apply()}
-                  </button>
-                </div>
-              </article>
-            {/each}
-          </div>
-          {#if galleryHasMore}
-            <button
-              type="button"
-              class="load-more"
-              disabled={galleryLoading}
-              onclick={() => void loadGallerySub(gallerySub, galleryPage + 1, true)}
-            >
-              {galleryLoading ? "…" : m.ntp_load_more()}
+          {#if activeBgId}
+            <button type="button" class="ghost-btn" onclick={() => void clearLocalMedia()}>
+              {m.ntp_clear_background()}
             </button>
           {/if}
+        </div>
+      {/if}
+
+      {#if galleryError}
+        <div class="scoped-alert" role="alert">
+          <span>{galleryError}</span>
+          <div class="alert-actions">
+            <button type="button" class="alert-btn" onclick={() => void runUnifiedSearch(0, false)}>
+              {m.ntp_retry()}
+            </button>
+            <button
+              type="button"
+              class="alert-btn"
+              onclick={() => (galleryError = "")}
+              aria-label={m.ntp_dismiss()}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      {#each visibleGalleryWarnings as warning (`${warning.source}:${warning.message}`)}
+        <div class="scoped-alert" role="alert">
+          <span>{warning.message}</span>
+          <div class="alert-actions">
+            <button type="button" class="alert-btn" onclick={() => void runUnifiedSearch(0, false)}>
+              {m.ntp_retry()}
+            </button>
+            <button
+              type="button"
+              class="alert-btn"
+              onclick={() => {
+                dismissedWarnings = {
+                  ...dismissedWarnings,
+                  [`${warning.source}:${warning.message}`]: true,
+                };
+              }}
+              aria-label={m.ntp_dismiss()}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      {/each}
+
+      {#if galleryLoading && galleryItems.length === 0}
+        <p class="hint">{m.surface_loading()}</p>
+      {:else if galleryItems.length === 0}
+        <p class="hint">
+          {gallerySource === "local" && galleryCounts.local === 0
+            ? m.ntp_local_media_hint()
+            : m.ntp_gallery_empty()}
+        </p>
+      {:else}
+        <div class="media-grid">
+          {#each galleryItems as item (item.id)}
+            {@const isGif = item.mediaKind === "gif"}
+            {@const tKey = thumbKeys[item.id]}
+            {@const imgSrc = item.localBgId
+              ? startpageBgUrl(item.localBgId, true)
+              : tKey
+                ? startpageThumbUrl(tKey)
+                : null}
+            {@const isPreviewing = preview?.kind === "media" && preview.id === item.id}
+            {@const isActive =
+              activeBgId.length > 0 && item.localBgId !== null && item.localBgId === activeBgId}
+            <button
+              type="button"
+              class="media-card"
+              class:selected={isActive}
+              class:previewing={isPreviewing}
+              onclick={() => previewGalleryItem(item)}
+            >
+              <div class="media-preview">
+                {#if imgSrc}
+                  <img src={imgSrc} alt={item.title} loading="lazy" decoding="async" />
+                {:else if thumbTooLarge[item.id]}
+                  <div class="media-fallback">
+                    <span>GIF · {formatBytes(item.sizeBytes)}</span>
+                  </div>
+                {:else}
+                  <div class="media-fallback">
+                    <span>{thumbLoading[item.id] ? "…" : isGif ? "GIF" : "HD"}</span>
+                  </div>
+                {/if}
+                <span class="badge-tl">
+                  {#if isGif}
+                    GIF {formatBytes(item.sizeBytes)}
+                  {:else}
+                    {sourceDisplayName(item.source)}
+                  {/if}
+                </span>
+                {#if isPreviewing}
+                  <span class="card-pill">{m.ntp_previewing()}</span>
+                {:else if isActive}
+                  <span class="card-check" aria-hidden="true">✓</span>
+                {/if}
+              </div>
+              <div class="media-meta">
+                <span class="media-title" title={item.copyright ?? item.title}>{item.title}</span>
+                <span class="media-source">
+                  {item.attribution}{#if item.resolution}
+                    · {item.resolution}{/if}
+                </span>
+              </div>
+            </button>
+          {/each}
+        </div>
+        {#if galleryHasMore}
+          <button
+            type="button"
+            class="load-more"
+            disabled={galleryLoading}
+            onclick={() => void runUnifiedSearch(galleryPage + 1, true)}
+          >
+            {galleryLoading ? "…" : m.ntp_load_more()}
+          </button>
         {/if}
       {/if}
+    {:else if activeTab === "layout"}
+      <section class="block">
+        <h3>{m.ntp_hero_title()}</h3>
+        <Switch
+          label={m.ntp_hero_show()}
+          checked={heroShow}
+          onchange={(checked) => void preferences.set("ui.newtab-wordmark", String(checked))}
+        />
+
+        {#if heroShow}
+          <SegmentedControl
+            label={m.ntp_hero_title()}
+            size="compact"
+            full
+            value={heroMode}
+            options={[
+              { value: "wordmark", label: m.ntp_hero_mode_wordmark() },
+              { value: "custom", label: m.ntp_hero_mode_custom() },
+            ]}
+            onchange={(val) => void preferences.set("ui.newtab-hero-mode", val)}
+          />
+
+          {#if heroMode === "custom"}
+            <input
+              type="text"
+              class="field"
+              maxlength="48"
+              value={heroTextDraft}
+              placeholder={m.ntp_hero_text_placeholder()}
+              oninput={(e) => handleHeroTextInput((e.currentTarget as HTMLInputElement).value)}
+            />
+
+            <div class="sub-block">
+              <span class="seg-label">{m.ntp_hero_font()}</span>
+              <div class="font-grid">
+                {#each heroFontOptions as opt (opt.id)}
+                  <button
+                    type="button"
+                    class="font-chip"
+                    class:active={heroFont === opt.id}
+                    style:font-family={`var(--font-hero-${opt.id})`}
+                    onclick={() => void preferences.set("ui.newtab-hero-font", opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          <div class="labeled-seg">
+            <span class="seg-label">{m.ntp_hero_size()}</span>
+            <SegmentedControl
+              label={m.ntp_hero_size()}
+              size="compact"
+              full
+              value={heroSize}
+              options={[
+                { value: "s", label: "S" },
+                { value: "m", label: "M" },
+                { value: "l", label: "L" },
+              ]}
+              onchange={(val) => void preferences.set("ui.newtab-hero-size", val)}
+            />
+          </div>
+
+          <div class="labeled-seg">
+            <span class="seg-label">{m.ntp_hero_align()}</span>
+            <SegmentedControl
+              label={m.ntp_hero_align()}
+              size="compact"
+              full
+              value={heroAlign}
+              options={[
+                { value: "left", label: "Left" },
+                { value: "center", label: "Center" },
+                { value: "right", label: "Right" },
+              ]}
+              onchange={(val) => void preferences.set("ui.newtab-hero-align", val)}
+            />
+          </div>
+
+          <div class="slider-block">
+            <div class="slider-head">
+              <span>{m.ntp_hero_offset()} ({heroOffset > 0 ? `+${heroOffset}` : heroOffset}%)</span>
+              {#if heroOffset !== 0}
+                <button
+                  type="button"
+                  class="mini-reset"
+                  onclick={() => void preferences.set("ui.newtab-hero-offset", "0")}
+                >
+                  {m.ntp_hero_offset_reset()}
+                </button>
+              {/if}
+            </div>
+            <input
+              type="range"
+              min="-35"
+              max="35"
+              value={heroOffset}
+              oninput={(e) =>
+                void preferences.set(
+                  "ui.newtab-hero-offset",
+                  (e.currentTarget as HTMLInputElement).value,
+                )}
+            />
+          </div>
+        {/if}
+      </section>
+
+      <section class="block">
+        <h3>{m.settings_newtab_content()}</h3>
+        <Switch
+          label={m.ntp_clock_label()}
+          checked={preferences.value("ui.newtab-clock") !== "false"}
+          onchange={(checked) => void preferences.set("ui.newtab-clock", String(checked))}
+        />
+        <div class="labeled-seg">
+          <span class="seg-label">{m.ntp_clock_align()}</span>
+          <SegmentedControl
+            label={m.ntp_clock_align()}
+            size="compact"
+            full
+            value={clockAlign}
+            options={[
+              { value: "follow", label: m.ntp_clock_align_follow() },
+              { value: "center", label: m.ntp_clock_align_center() },
+            ]}
+            onchange={(val) => void preferences.set("ui.newtab-clock-align", val)}
+          />
+        </div>
+        <Switch
+          label={m.ntp_trackers_blocked()}
+          checked={preferences.value("ui.newtab-trackers") !== "false"}
+          onchange={(checked) => void preferences.set("ui.newtab-trackers", String(checked))}
+        />
+      </section>
+
+      <section class="block">
+        <h3>{m.ntp_scrim_title()}</h3>
+        <label class="slider-row">
+          <span>{m.ntp_scrim_dim()} ({dimPct}%)</span>
+          <input
+            type="range"
+            min="0"
+            max="85"
+            value={dimPct}
+            oninput={(e) =>
+              void preferences.set(
+                "ui.newtab-dim-pct",
+                (e.currentTarget as HTMLInputElement).value,
+              )}
+          />
+        </label>
+        <label class="slider-row">
+          <span>{m.ntp_scrim_blur()} ({blurPx}px)</span>
+          <input
+            type="range"
+            min="0"
+            max="24"
+            value={blurPx}
+            oninput={(e) =>
+              void preferences.set(
+                "ui.newtab-blur-px",
+                (e.currentTarget as HTMLInputElement).value,
+              )}
+          />
+        </label>
+        <label class="slider-row">
+          <span>{m.ntp_scrim_vignette()} ({vignettePct}%)</span>
+          <input
+            type="range"
+            min="0"
+            max="80"
+            value={vignettePct}
+            oninput={(e) =>
+              void preferences.set(
+                "ui.newtab-vignette-pct",
+                (e.currentTarget as HTMLInputElement).value,
+              )}
+          />
+        </label>
+        <button type="button" class="ghost-btn" onclick={() => void resetAll()}>
+          {m.ntp_reset()}
+        </button>
+      </section>
     {:else}
       <section class="block">
         <h3>{m.ntp_weather_title()}</h3>
-        <label class="toggle-row">
-          <span>{m.ntp_weather_show()}</span>
-          <input
-            type="checkbox"
-            checked={preferences.value("ui.newtab-weather-enabled") !== "false"}
-            onchange={(e) =>
-              void preferences.set(
-                "ui.newtab-weather-enabled",
-                String((e.currentTarget as HTMLInputElement).checked),
-              )}
+        <Switch
+          label={m.ntp_weather_show()}
+          checked={preferences.value("ui.newtab-weather-enabled") !== "false"}
+          onchange={(checked) => void preferences.set("ui.newtab-weather-enabled", String(checked))}
+        />
+        <Switch
+          label={m.ntp_weather_atmosphere()}
+          checked={preferences.value("ui.newtab-weather-atmosphere") === "true"}
+          onchange={(checked) =>
+            void preferences.set("ui.newtab-weather-atmosphere", String(checked))}
+        />
+
+        <div class="labeled-seg">
+          <span class="seg-label">{m.ntp_weather_size()}</span>
+          <SegmentedControl
+            label={m.ntp_weather_size()}
+            size="compact"
+            full
+            value={weatherSize}
+            options={[
+              { value: "compact", label: m.ntp_weather_size_compact() },
+              { value: "regular", label: m.ntp_weather_size_regular() },
+              { value: "large", label: m.ntp_weather_size_large() },
+            ]}
+            onchange={(val) => void preferences.set("ui.newtab-weather-size", val)}
           />
-        </label>
-        <label class="toggle-row">
-          <span>{m.ntp_weather_atmosphere()}</span>
-          <input
-            type="checkbox"
-            checked={preferences.value("ui.newtab-weather-atmosphere") === "true"}
-            onchange={(e) =>
-              void preferences.set(
-                "ui.newtab-weather-atmosphere",
-                String((e.currentTarget as HTMLInputElement).checked),
-              )}
+        </div>
+
+        <div class="labeled-seg">
+          <span class="seg-label">{m.ntp_weather_surface()}</span>
+          <SegmentedControl
+            label={m.ntp_weather_surface()}
+            size="compact"
+            full
+            value={weatherGlass}
+            options={[
+              { value: "minimal", label: m.ntp_weather_surface_minimal() },
+              { value: "frosted", label: m.ntp_weather_surface_frosted() },
+              { value: "liquid", label: m.ntp_weather_surface_liquid() },
+            ]}
+            onchange={(val) => void preferences.set("ui.newtab-weather-glass", val)}
           />
-        </label>
+        </div>
+
         <div class="action-row">
-          <button
-            type="button"
-            class="chip"
-            class:active={weatherUnit === "c"}
-            onclick={() => void preferences.set("ui.newtab-weather-unit", "c")}
-          >
-            °C
-          </button>
-          <button
-            type="button"
-            class="chip"
-            class:active={weatherUnit === "f"}
-            onclick={() => void preferences.set("ui.newtab-weather-unit", "f")}
-          >
-            °F
-          </button>
+          <SegmentedControl
+            label={m.ntp_weather_unit()}
+            size="compact"
+            value={weatherUnit}
+            options={[
+              { value: "c", label: "°C" },
+              { value: "f", label: "°F" },
+            ]}
+            onchange={(val) => void preferences.set("ui.newtab-weather-unit", val)}
+          />
           <button
             type="button"
             class="ghost-btn"
@@ -781,51 +1252,44 @@
           </ul>
         {/if}
       </section>
-
-      <section class="block">
-        <h3>{m.settings_newtab_content()}</h3>
-        <label class="toggle-row">
-          <span>{m.ntp_wordmark()}</span>
-          <input
-            type="checkbox"
-            checked={preferences.value("ui.newtab-wordmark") !== "false"}
-            onchange={(e) =>
-              void preferences.set(
-                "ui.newtab-wordmark",
-                String((e.currentTarget as HTMLInputElement).checked),
-              )}
-          />
-        </label>
-        <label class="toggle-row">
-          <span>{m.ntp_clock_label()}</span>
-          <input
-            type="checkbox"
-            checked={preferences.value("ui.newtab-clock") !== "false"}
-            onchange={(e) =>
-              void preferences.set(
-                "ui.newtab-clock",
-                String((e.currentTarget as HTMLInputElement).checked),
-              )}
-          />
-        </label>
-        <label class="toggle-row">
-          <span>{m.ntp_trackers_blocked()}</span>
-          <input
-            type="checkbox"
-            checked={preferences.value("ui.newtab-trackers") !== "false"}
-            onchange={(e) =>
-              void preferences.set(
-                "ui.newtab-trackers",
-                String((e.currentTarget as HTMLInputElement).checked),
-              )}
-          />
-        </label>
-        <button type="button" class="ghost-btn" onclick={() => void resetAll()}>
-          {m.ntp_reset()}
-        </button>
-      </section>
     {/if}
   </div>
+
+  <!-- Sticky Preview Bar docked at the bottom of the drawer -->
+  {#if preview}
+    <footer class="preview-bar" role="status" aria-live="polite">
+      <div class="preview-info">
+        <span class="preview-kicker">
+          {m.ntp_previewing()} · {preview.kind === "theme"
+            ? preview.theme.source
+            : preview.sourceLabel}
+          {#if preview.kind === "media" && preview.sizeBytes}
+            · {formatBytes(preview.sizeBytes)}
+          {/if}
+        </span>
+        <span class="preview-title">
+          {preview.kind === "theme" ? preview.theme.name : preview.title}
+        </span>
+      </div>
+      <div class="preview-actions">
+        <button type="button" class="ghost-btn" onclick={cancelPreview}>
+          {m.ntp_preview_cancel()}
+        </button>
+        <button
+          type="button"
+          class="primary-btn"
+          disabled={applyingPreview}
+          onclick={() => void confirmApplyPreview()}
+        >
+          {applyingPreview ? m.ntp_applying() : m.ntp_apply()}
+        </button>
+      </div>
+    </footer>
+  {:else if appliedNotice}
+    <footer class="preview-bar applied-bar" role="status" aria-live="polite">
+      <span class="applied-text">✓ {m.ntp_preview_applied()}</span>
+    </footer>
+  {/if}
 </aside>
 
 <style>
@@ -834,7 +1298,7 @@
     z-index: 25;
     inset-block: 12px;
     inset-inline-end: 12px;
-    inline-size: min(400px, calc(100% - 24px));
+    inline-size: min(380px, calc(100% - 24px));
     border: 1px solid var(--color-border-strong);
     border-radius: var(--radius-panel);
     background: var(--color-surface);
@@ -846,7 +1310,7 @@
   }
 
   .drawer-head {
-    padding: 14px 16px 10px;
+    padding: 12px 14px 10px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -866,11 +1330,16 @@
     gap: 6px;
   }
 
+  .icon-close {
+    inline-size: 26px;
+    padding-inline: 0;
+  }
+
   .tabs {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 4px;
-    padding: 8px 12px;
+    padding: 8px 10px;
     border-bottom: 1px solid var(--color-border);
   }
 
@@ -884,6 +1353,13 @@
     font-size: var(--text-label);
     font-weight: 500;
     cursor: default;
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .tab:hover {
+    color: var(--color-text);
   }
 
   .tab.active {
@@ -894,16 +1370,26 @@
   .drawer-body {
     flex: 1;
     overflow-y: auto;
-    padding: 12px 14px 16px;
+    padding: 12px 14px 18px;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .drawer-body.has-preview {
+    padding-block-end: 24px;
   }
 
   .block {
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .sub-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 
   .block-head {
@@ -932,9 +1418,11 @@
     border-radius: var(--radius-row);
     background: var(--color-fill);
     overflow: hidden;
+    transition: border-color var(--motion-instant) var(--ease-smooth);
   }
 
-  .theme-card.selected {
+  .theme-card.selected,
+  .theme-card.previewing {
     border-color: var(--color-lit);
   }
 
@@ -953,10 +1441,71 @@
   }
 
   .swatch {
+    position: relative;
     display: block;
     inline-size: 100%;
-    block-size: 38px;
+    block-size: 40px;
     border-radius: var(--radius-inset);
+  }
+
+  .import-card {
+    border: 1px dashed var(--color-border-strong);
+    border-radius: var(--radius-row);
+    background: transparent;
+    color: var(--color-muted);
+    font: inherit;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    cursor: default;
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .import-card:hover {
+    background: var(--color-fill-hover);
+    color: var(--color-text);
+  }
+
+  .import-plus {
+    font-size: var(--text-page-title);
+    line-height: 1;
+  }
+
+  .import-title {
+    font-size: var(--text-caption);
+    font-weight: 600;
+  }
+
+  .import-sub {
+    font-size: var(--text-caption);
+    color: var(--color-faint);
+  }
+
+  .card-pill,
+  .card-check {
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-end: 4px;
+    padding: 1px 6px;
+    border-radius: var(--radius-capsule);
+    background: var(--color-lit);
+    color: var(--color-on-lit);
+    font-size: var(--text-caption);
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .card-check {
+    inline-size: 18px;
+    block-size: 18px;
+    padding: 0;
+    display: grid;
+    place-items: center;
   }
 
   .theme-name {
@@ -988,18 +1537,62 @@
     color: var(--color-warning);
   }
 
-  .chip-row,
+  .filter-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .labeled-seg {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .seg-label {
+    font-size: var(--text-caption);
+    font-weight: 500;
+    color: var(--color-muted);
+  }
+
+  .chip-rail {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    padding-block-end: 2px;
+  }
+
+  .chip-rail.sub-rail {
+    margin-block-start: -6px;
+  }
+
   .action-row {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .gallery-search-row {
+    display: flex;
+    align-items: center;
     gap: 6px;
   }
 
+  .upload-btn {
+    flex: none;
+    block-size: var(--control-regular);
+  }
+
   .chip,
+  .fav-toggle,
   .ghost-btn,
   .primary-btn,
-  .apply-btn,
-  .load-more {
+  .load-more,
+  .alert-btn,
+  .mini-reset {
+    flex: none;
     block-size: var(--control-height);
     padding-inline: 10px;
     border: 0;
@@ -1009,28 +1602,43 @@
     font: inherit;
     font-size: var(--text-caption);
     font-weight: 500;
+    white-space: nowrap;
     cursor: default;
+    transition: background-color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .chip.subtle {
+    background: var(--color-fill);
+    color: var(--color-muted);
   }
 
   .chip.active,
+  .fav-toggle.active,
   .primary-btn {
     background: var(--color-lit);
     color: var(--color-on-lit);
   }
 
   .ghost-btn:hover,
-  .chip:hover,
-  .apply-btn:hover,
-  .load-more:hover {
+  .chip:hover:not(.active),
+  .fav-toggle:hover:not(.active),
+  .load-more:hover,
+  .alert-btn:hover,
+  .mini-reset:hover {
     background: var(--color-control-hover);
   }
 
-  .primary-btn:hover {
+  .primary-btn:disabled {
+    opacity: 0.6;
+  }
+
+  .primary-btn:hover:not(:disabled) {
     background: var(--color-lit-hover);
   }
 
   .field {
     inline-size: 100%;
+    min-inline-size: 0;
     block-size: var(--control-regular);
     padding-inline: 10px;
     border: 1px solid var(--color-border);
@@ -1048,17 +1656,33 @@
   }
 
   .media-card {
+    padding: 0;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-row);
     background: var(--color-fill);
+    color: var(--color-text);
+    font: inherit;
+    text-align: start;
     overflow: hidden;
     display: flex;
     flex-direction: column;
+    cursor: default;
+    transition: border-color var(--motion-instant) var(--ease-smooth);
+  }
+
+  .media-card:hover {
+    border-color: var(--color-border-strong);
+  }
+
+  .media-card.selected,
+  .media-card.previewing {
+    border-color: var(--color-lit);
   }
 
   .media-preview {
     position: relative;
-    aspect-ratio: 16 / 9;
+    inline-size: 100%;
+    aspect-ratio: 16 / 10;
     background: var(--color-raised);
     overflow: hidden;
   }
@@ -1079,22 +1703,24 @@
     font-size: var(--text-caption);
   }
 
-  .badge {
+  .badge-tl {
     position: absolute;
     inset-block-start: 4px;
-    inset-inline-end: 4px;
-    padding: 2px 6px;
+    inset-inline-start: 4px;
+    padding: 1px 6px;
     border-radius: var(--radius-capsule);
     background: var(--color-surface);
     color: var(--color-text);
     font-size: var(--text-caption);
+    line-height: 16px;
   }
 
   .media-meta {
-    padding: 8px;
+    padding: 6px 8px 8px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
+    min-inline-size: 0;
   }
 
   .media-title {
@@ -1113,8 +1739,46 @@
     white-space: nowrap;
   }
 
-  .slider-row,
-  .toggle-row {
+  .font-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .font-chip {
+    block-size: var(--control-regular);
+    padding-inline: 8px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control-compact);
+    background: var(--color-fill);
+    color: var(--color-text);
+    font-size: var(--text-label);
+    cursor: default;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .font-chip.active {
+    border-color: var(--color-lit);
+    background: var(--color-fill-active);
+  }
+
+  .slider-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .slider-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--text-label);
+    color: var(--color-label-secondary);
+  }
+
+  .slider-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1125,6 +1789,18 @@
 
   .slider-row input[type="range"] {
     inline-size: 140px;
+  }
+
+  .local-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .switch-row {
+    display: flex;
+    align-items: center;
   }
 
   .city-list {
@@ -1157,9 +1833,74 @@
     font-size: var(--text-caption);
   }
 
-  .error {
-    margin: 8px 14px 0;
+  .scoped-alert {
+    padding: 8px 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-row);
+    background: var(--color-raised);
     color: var(--color-danger);
     font-size: var(--text-caption);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .alert-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+
+  .preview-bar {
+    flex: none;
+    padding: 10px 12px;
+    border-top: 1px solid var(--color-border-strong);
+    background: var(--color-raised);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .preview-info {
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .preview-kicker {
+    font-size: var(--text-caption);
+    color: var(--color-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .preview-title {
+    font-size: var(--text-label);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .preview-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+
+  .applied-bar {
+    justify-content: center;
+  }
+
+  .applied-text {
+    font-size: var(--text-label);
+    font-weight: 600;
+    color: var(--color-success);
   }
 </style>

@@ -591,7 +591,7 @@ fn prepare_thumb_bytes(bytes: Vec<u8>) -> Option<(Vec<u8>, &'static str)> {
                 let mut dec_reader = ImageReader::with_format(Cursor::new(&bytes), fmt);
                 dec_reader.limits(strict_image_limits());
                 let decoded = dec_reader.decode().ok()?;
-                let target_w = w.min(THUMB_MAX_WIDTH).max(1);
+                let target_w = w.clamp(1, THUMB_MAX_WIDTH);
                 let target_h = ((u64::from(h) * u64::from(target_w)).div_ceil(u64::from(w.max(1))))
                     .clamp(1, u64::from(THUMB_MAX_WIDTH)) as u32;
                 let resized =
@@ -954,7 +954,7 @@ fn list_local_backgrounds_in_dir(dir: &Path, tokens: &[String]) -> Vec<UnifiedWa
             },
         ));
     }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|b| std::cmp::Reverse(b.0));
     found.into_iter().map(|(_, item)| item).collect()
 }
 

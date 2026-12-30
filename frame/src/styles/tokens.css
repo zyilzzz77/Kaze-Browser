@@ -441,6 +441,27 @@
     -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI Variable Text", "Segoe UI", "Noto Sans",
     "Cantarell", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Menlo", "Consolas", monospace;
+  --font-hero-zephium: var(--font-sans);
+  --font-hero-sans: var(--font-sans);
+  --font-hero-serif: ui-serif, "New York", "Iowan Old Style", "Sitka Text", "Georgia", serif;
+  --font-hero-mono: var(--font-mono);
+  --font-hero-rounded:
+    ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  --font-hero-pixel: "Cascadia Mono", "Consolas", "Courier New", ui-monospace, monospace;
+
+  /* Start Page Liquid Glass weather pill tokens: smoked-dark translucent glass
+     so pure white ink remains legible on both bright daytime skies and dark wallpapers. */
+  --weather-glass-fill: rgb(14 16 24 / 0.48);
+  --weather-glass-fill-hover: rgb(18 20 30 / 0.62);
+  --weather-glass-frosted-fill: rgb(20 22 30 / 0.68);
+  --weather-glass-minimal-fill: rgb(14 16 24 / 0.28);
+  --weather-glass-solid-fill: rgb(20 22 28 / 0.92);
+  --weather-glass-rim: rgb(255 255 255 / 0.24);
+  --weather-glass-specular: rgb(255 255 255 / 0.46);
+  --weather-glass-depth: rgb(0 0 0 / 0.34);
+  --weather-glass-ink: #fff;
+  --weather-glass-ink-muted: rgb(255 255 255 / 0.84);
+  --weather-glass-text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
 
   --text-caption: 11px;
   --text-label: 12px;

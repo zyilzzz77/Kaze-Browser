@@ -14,6 +14,7 @@
     bgId = "",
     addonPackId = "",
     addonAssetFile = "",
+    previewSrc = "",
     isGif = false,
     width,
     height,
@@ -28,6 +29,7 @@
     bgId?: string;
     addonPackId?: string;
     addonAssetFile?: string;
+    previewSrc?: string;
     isGif?: boolean;
     width: number;
     height: number;
@@ -76,6 +78,9 @@
   );
 
   let src = $derived.by(() => {
+    if (previewSrc) {
+      return previewSrc;
+    }
     if (addonPackId && addonAssetFile) {
       return startpageAddonUrl(addonPackId, addonAssetFile, pauseGif);
     }
@@ -92,11 +97,11 @@
   });
 
   let effectiveDim = $derived(
-    bgId || addonPackId ? Math.max(0, Math.min(85, dimPct)) : dim ? 35 : 0,
+    previewSrc || bgId || addonPackId ? Math.max(0, Math.min(85, dimPct)) : dim ? 35 : 0,
   );
   let effectiveBlur = $derived(Math.max(0, Math.min(24, blurPx)));
   let effectiveVignette = $derived(
-    bgId || addonPackId ? Math.max(0, Math.min(80, vignettePct)) : 0,
+    previewSrc || bgId || addonPackId ? Math.max(0, Math.min(80, vignettePct)) : 0,
   );
 </script>
 

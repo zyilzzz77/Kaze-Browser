@@ -18,7 +18,7 @@
   import { clockFace, clockFormat, untilNextMinute } from "../lib/clock";
   import { readSystemClock, systemHour24 } from "../lib/system-clock.svelte";
   import { groundPath, notchShape, notchWidth } from "../lib/ground";
-  import { layout, type Box } from "../lib/layout";
+  import { layout, type Box, type HeroAlign, type HeroSize } from "../lib/layout";
   import { WORDMARK } from "$shared/lib/wordmark";
   import { reducedMotion } from "$shared/lib/motion";
   import {
@@ -36,9 +36,14 @@
   import {
     formatTemp,
     parseStoredLocation,
+    sanitizeHeroText,
     weatherGlyph,
     weatherLabel,
+    type HeroFont,
+    type StartPagePreview,
     type TempUnit,
+    type WeatherGlass,
+    type WeatherSize,
   } from "../lib/weather";
 
   let {
@@ -67,6 +72,7 @@
   let customizeOpen = $state(false);
   let weatherPopoverOpen = $state(false);
   let activeTheme = $state<StartPageThemeView | null>(null);
+  let previewState = $state<StartPagePreview>(null);
   let weatherSnapshot = $state<WeatherSnapshot | null>(null);
   let weatherLoading = $state(false);
   let weatherError = $state("");
@@ -80,59 +86,84 @@
 
   let incognito = $derived(tabs.profile()?.kind === "incognito");
   const account = accountFoot({ private: () => incognito });
-  // The account is in its own pane beside the page's settings, and the
-  // settings keep the corner, so nothing moves when the account is known.
   let showAccount = $derived(!!onaccount && account.available);
   let signInWidth = $state(0);
   let nameWidth = $state(0);
-  // The name beside the picture only where the page is wide enough to spare it.
   let named = $derived(width >= 1100);
   let profile = $derived(tabs.profile()?.id ?? null);
   let picture = $derived(newTabImage());
-  let bgId = $derived(
+  let savedBgId = $derived(
     preferences.value("ui.newtab-background") === "media"
       ? preferences.value("ui.newtab-bg-id")
       : "",
   );
-  let bgIsGif = $derived(preferences.value("ui.newtab-bg-kind") === "gif");
+  let savedBgIsGif = $derived(preferences.value("ui.newtab-bg-kind") === "gif");
   let themeId = $derived(preferences.value("ui.newtab-theme") || "midnight-clouds");
   let dimPct = $derived(Number(preferences.value("ui.newtab-dim-pct")) || 0);
   let blurPx = $derived(Number(preferences.value("ui.newtab-blur-px")) || 0);
   let vignettePct = $derived(Number(preferences.value("ui.newtab-vignette-pct")) || 0);
 
+  // Ephemeral live preview overrides rendered canvas without touching saved preferences or disk.
+  let effectiveTheme = $derived(
+    previewState?.kind === "theme"
+      ? previewState.theme
+      : previewState?.kind === "media"
+        ? null
+        : activeTheme,
+  );
+  let previewMediaSrc = $derived(
+    previewState?.kind === "media" && !previewState.localBgId
+      ? (previewState.previewSrc ?? "")
+      : "",
+  );
+  let effectiveBgId = $derived(
+    previewState?.kind === "theme"
+      ? ""
+      : previewState?.kind === "media"
+        ? (previewState.localBgId ?? "")
+        : savedBgId,
+  );
+  let effectiveBgIsGif = $derived(
+    previewState?.kind === "media" ? previewState.isGif : savedBgIsGif,
+  );
+
   let addonMedia = $derived(
-    activeTheme?.backgroundKind === "addon_media" &&
-      activeTheme.addonPackId &&
-      activeTheme.addonAssetFile
+    effectiveTheme?.backgroundKind === "addon_media" &&
+      effectiveTheme.addonPackId &&
+      effectiveTheme.addonAssetFile
       ? {
-          packId: activeTheme.addonPackId,
-          assetFile: activeTheme.addonAssetFile,
-          isGif: activeTheme.addonAssetIsGif,
+          packId: effectiveTheme.addonPackId,
+          assetFile: effectiveTheme.addonAssetFile,
+          isGif: effectiveTheme.addonAssetIsGif,
         }
       : null,
   );
   let hasStartpageMedia = $derived(
-    (bgId.length > 0 && bgFailedKey !== bgId) ||
+    previewMediaSrc.length > 0 ||
+      (effectiveBgId.length > 0 && bgFailedKey !== effectiveBgId) ||
       (addonMedia !== null && bgFailedKey !== addonMedia.packId),
   );
+  let effectivePicture = $derived(previewState !== null ? null : picture);
   let useGradientTheme = $derived(
-    !picture &&
+    !effectivePicture &&
       !hasStartpageMedia &&
-      activeTheme !== null &&
-      activeTheme.backgroundKind === "gradient" &&
-      activeTheme.gradientStops.length >= 2,
+      effectiveTheme !== null &&
+      effectiveTheme.backgroundKind === "gradient" &&
+      effectiveTheme.gradientStops.length >= 2,
   );
-  let useSky = $derived(!picture && !hasStartpageMedia && !useGradientTheme);
+  let useSky = $derived(!effectivePicture && !hasStartpageMedia && !useGradientTheme);
   let showWeatherAtmosphere = $derived(
-    preferences.value("ui.newtab-weather-atmosphere") === "true" ||
-      themeId === "dynamic-weather-sky" ||
-      activeTheme?.weatherAtmosphere === true,
+    previewState?.kind === "theme"
+      ? previewState.theme.weatherAtmosphere
+      : preferences.value("ui.newtab-weather-atmosphere") === "true" ||
+          themeId === "dynamic-weather-sky" ||
+          activeTheme?.weatherAtmosphere === true,
   );
   let background = $derived.by(() => {
-    if (hasStartpageMedia || picture) {
+    if (hasStartpageMedia || effectivePicture) {
       return import("./CustomBackground.svelte").catch(() => {
-        if (picture) imageFailed(picture.key);
-        if (bgId) bgFailedKey = bgId;
+        if (effectivePicture) imageFailed(effectivePicture.key);
+        if (effectiveBgId) bgFailedKey = effectiveBgId;
         return null;
       });
     }
@@ -148,16 +179,61 @@
     weatherPopoverOpen ? import("./WeatherDetailPopover.svelte").catch(() => null) : null,
   );
 
+  // Hero & Weather Layout Preferences (Pure-Rust persisted & cloud synced)
   let showWordmark = $derived(preferences.value("ui.newtab-wordmark") !== "false");
+  let heroMode = $derived(
+    preferences.value("ui.newtab-hero-mode") === "custom" ? "custom" : "wordmark",
+  );
+  let heroText = $derived.by(() => {
+    const clean = sanitizeHeroText(preferences.value("ui.newtab-hero-text"));
+    return clean.length > 0 ? clean : "ZEPHIUM";
+  });
+  let heroFont = $derived.by((): HeroFont => {
+    const raw = preferences.value("ui.newtab-hero-font");
+    if (
+      raw === "sans" ||
+      raw === "serif" ||
+      raw === "mono" ||
+      raw === "rounded" ||
+      raw === "pixel"
+    ) {
+      return raw;
+    }
+    return "zephium";
+  });
+  let heroAlign = $derived.by((): HeroAlign => {
+    const raw = preferences.value("ui.newtab-hero-align");
+    return raw === "left" || raw === "right" ? raw : "center";
+  });
+  let heroOffsetPct = $derived.by(() => {
+    const n = Number(preferences.value("ui.newtab-hero-offset"));
+    return Number.isFinite(n) ? Math.max(-35, Math.min(35, Math.round(n))) : 0;
+  });
+  let heroSize = $derived.by((): HeroSize => {
+    const raw = preferences.value("ui.newtab-hero-size");
+    return raw === "s" || raw === "l" ? raw : "m";
+  });
+  let clockAlign = $derived(
+    preferences.value("ui.newtab-clock-align") === "center" ? "center" : "follow",
+  );
   let showTrackers = $derived(preferences.value("ui.newtab-trackers") !== "false");
   let showGreeting = $derived(preferences.value("ui.newtab-greeting") === "true");
   let showClock = $derived(preferences.value("ui.newtab-clock") === "true");
   let showWeather = $derived(
     !incognito && preferences.value("ui.newtab-weather-enabled") !== "false",
   );
+  let showWhenRow = $derived(showClock || showWeather);
   let weatherUnit = $derived(
     (preferences.value("ui.newtab-weather-unit") === "f" ? "f" : "c") as TempUnit,
   );
+  let weatherSize = $derived.by((): WeatherSize => {
+    const raw = preferences.value("ui.newtab-weather-size");
+    return raw === "compact" || raw === "large" ? raw : "regular";
+  });
+  let weatherGlass = $derived.by((): WeatherGlass => {
+    const raw = preferences.value("ui.newtab-weather-glass");
+    return raw === "minimal" || raw === "frosted" ? raw : "liquid";
+  });
   let weatherLocation = $derived(
     parseStoredLocation(preferences.value("ui.newtab-weather-location")),
   );
@@ -210,8 +286,6 @@
   });
   let clockSetting = $derived(clockFormat(preferences.value("ui.newtab-clock-format")));
   let face = $derived(clockFace(now, clockSetting, undefined, systemHour24()));
-  // The system's own setting is read when the page opens and when the window
-  // comes back, which is where a change made in System Settings arrives.
   $effect(() => {
     if (!showClock || clockSetting !== "system") return;
     void readSystemClock();
@@ -226,11 +300,8 @@
   );
   const number = new Intl.NumberFormat();
 
-  // Private windows show no figures. Only active browser stats remain (Work pills removed).
   let figures = $derived(incognito ? [] : [...(showTrackers ? ["trackers"] : [])]);
 
-  // Read when the page opens and with the minute's redraw while it shows, so
-  // it keeps up with browsing in other tabs without a timer of its own.
   $effect(() => {
     const owner = profile;
     void now;
@@ -258,24 +329,45 @@
   let page = $derived(
     layout(width, height, {
       controls,
-      clock: showClock,
+      clock: showWhenRow,
       wordmark: showWordmark,
+      heroAlign,
+      heroOffsetPct,
+      heroSize,
     }),
   );
-  // The sky is held quieter behind the name and the time, so they read on
-  // cloud as well as on open sky.
+
+  // Horizontal alignment & offset for `.when` row (follows Hero or stays centered).
+  let whenJustify = $derived(
+    clockAlign === "center"
+      ? "center"
+      : heroAlign === "left"
+        ? "flex-start"
+        : heroAlign === "right"
+          ? "flex-end"
+          : "center",
+  );
+  let whenOffsetPx = $derived(
+    clockAlign === "center" || width <= 0
+      ? 0
+      : Math.round(Math.max(-width * 0.25, Math.min(width * 0.25, (width * heroOffsetPct) / 100))),
+  );
+  let heroFontFamily = $derived(`var(--font-hero-${heroFont})`);
+
   let quiet = $derived.by(() => {
     const top = page.mark.y;
     const bottom = page.when === null ? top + page.mark.h : page.when + 20;
     if (bottom <= top) return null;
     const ry = (bottom - top) * 1.4 + 24;
-    return { x: width / 2, y: (top + bottom) / 2, rx: Math.max(page.mark.w, 320) * 0.85, ry };
+    return {
+      x: page.mark.x + page.mark.w / 2,
+      y: (top + bottom) / 2,
+      rx: Math.max(page.mark.w, 320) * 0.85,
+      ry,
+    };
   });
   const at = ({ x, y, w, h }: Box) => `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
 
-  // On Windows the window's controls come down into the page's top corner on
-  // hover; the account and settings step down out of their way meanwhile, with
-  // the same timing, and back up as they go.
   let caption = $state({ height: 0, duration: 0 });
   $effect(() => {
     if (!IS_WINDOWS) return;
@@ -292,28 +384,15 @@
     void commands.captionReplay().catch(() => {});
     return () => window.removeEventListener("zephium:caption", moved);
   });
-  // The caption paints its buttons 3px inside its band: the controls stop
-  // just under them, not under the band, so they step down only as far as
-  // they have to.
   const CAPTION_TUCK = 1;
   const stepDown = (box: Box) =>
     caption.height > 0 ? Math.max(0, caption.height - CAPTION_TUCK - box.y) : 0;
 
-  // Day over a light page, night over a dark one.
   let scene = $derived(skyScene());
-
-  // The sky arrives once a session, as the first new tab opens, and is simply
-  // there on every one after.
   const arriving = !seen(untrack(() => scene));
-  // The print comes up once it is drawn; until then the page is its paper.
   let shown = $state<Scene | null>(seen(untrack(() => scene)) ? untrack(() => scene) : null);
 
-  // The picture is the page: painted with it, nothing drawn of its own. The
-  // page is cut by the notch the field hangs in, so the window's own glass
-  // reaches down into it around the field.
   let sky = $derived(placeSky(width, page.horizon));
-  // The glass beside the page is lit from the picture's left edge, so it is
-  // told where the picture lies in the window whenever either moves.
   let section = $state<HTMLElement>();
   $effect(() => {
     if (!useSky) return;
@@ -321,7 +400,6 @@
     const pageHeight = height;
     void width;
     if (!section || h <= 0) return;
-    // Laid out rather than as drawn: the page may be mid-flight in a push.
     let left = 0;
     let top = 0;
     for (let at: HTMLElement | null = section; at; at = at.offsetParent as HTMLElement | null) {
@@ -338,9 +416,12 @@
     `scale(${page.mark.w / WORDMARK.width}) ` +
       `translate(${-WORDMARK.x} ${-WORDMARK.y}) scale(${WORDMARK.scaleX} ${WORDMARK.scaleY})`,
   );
-  // One pass of light across the name as the first sky arrives, then
-  // stillness: driven by the document, nothing left running once it passes.
   const glint = arriving && !reducedMotion();
+
+  function closeCustomize() {
+    previewState = null;
+    customizeOpen = false;
+  }
 
   onMount(() => {
     void accountSession.retain();
@@ -349,7 +430,6 @@
 
   onMount(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // One redraw per minute, on the turn, and none while the page is hidden.
     function update() {
       now = new Date();
       clearTimeout(timer);
@@ -369,13 +449,6 @@
   });
 </script>
 
-<!--
-  Drawn by the chrome, so a new tab costs no WebView and shows no paint flash.
-  The page is a window onto the Zephium sky: solid above, dissolving through
-  a halftone screen into the page below the horizon. The window's own glass
-  reaches down into it through the notch the field hangs in. The dots are
-  baked into the picture, so the page only shows it.
--->
 <section
   bind:this={section}
   class="newtab"
@@ -397,20 +470,21 @@
       class="page"
       aria-hidden="true"
       style:clip-path={`path(evenodd, "${ground}")`}
-      style:background={useGradientTheme && activeTheme
-        ? `linear-gradient(${activeTheme.gradientAngleDeg}deg, ${activeTheme.gradientStops.join(", ")})`
+      style:background={useGradientTheme && effectiveTheme
+        ? `linear-gradient(${effectiveTheme.gradientAngleDeg}deg, ${effectiveTheme.gradientStops.join(", ")})`
         : undefined}
     >
-      {#if (hasStartpageMedia || picture) && width > 0 && height > 0}
-        {#key bgId || addonMedia?.packId || picture?.key}
+      {#if (hasStartpageMedia || effectivePicture) && width > 0 && height > 0}
+        {#key previewMediaSrc || effectiveBgId || addonMedia?.packId || effectivePicture?.key}
           {#await background then loaded}
             {#if loaded}<loaded.default
-                profile={picture?.profile ?? ""}
-                digest={picture?.digest ?? ""}
-                {bgId}
+                profile={effectivePicture?.profile ?? ""}
+                digest={effectivePicture?.digest ?? ""}
+                bgId={effectiveBgId}
+                previewSrc={previewMediaSrc}
                 addonPackId={addonMedia?.packId ?? ""}
                 addonAssetFile={addonMedia?.assetFile ?? ""}
-                isGif={addonMedia ? addonMedia.isGif : bgIsGif}
+                isGif={addonMedia ? addonMedia.isGif : effectiveBgIsGif}
                 {width}
                 {height}
                 dim={preferences.value("ui.newtab-dim") === "true"}
@@ -418,8 +492,8 @@
                 {blurPx}
                 {vignettePct}
                 onfailure={() => {
-                  if (picture) imageFailed(picture.key);
-                  if (bgId) bgFailedKey = bgId;
+                  if (effectivePicture) imageFailed(effectivePicture.key);
+                  if (effectiveBgId) bgFailedKey = effectiveBgId;
                   if (addonMedia) bgFailedKey = addonMedia.packId;
                 }}
               />{/if}
@@ -449,8 +523,11 @@
       {/if}
     </div>{/if}
 
-  <!-- Light caught along the edge where the page meets the window, fading
-       away from it: a strip as tall as the notch, so it is drawn once. -->
+  {#if customizeOpen}
+    <button type="button" class="drawer-scrim" aria-label={m.ntp_close()} onclick={closeCustomize}
+    ></button>
+  {/if}
+
   {#if useSky}<svg class="rim" aria-hidden="true" style:height={`${page.notch.height + 1}px`}>
       <defs>
         <linearGradient id={`${id}-lip`} x1="0" y1="1" x2="0" y2="0">
@@ -462,42 +539,54 @@
     </svg>
   {/if}
 
-  <!-- The name, drawn only as large as itself. -->
-  {#if showWordmark}<svg class="mark" role="img" aria-label="Zephium" style={at(page.mark)}>
-      <defs>
-        <path id={`${id}-letters`} d={WORDMARK.d} transform={letters} />
-        {#if glint && useSky}<linearGradient
-            id={`${id}-glint`}
-            gradientUnits="userSpaceOnUse"
-            x1={-page.mark.h * 3}
-            x2="0"
-            y1="0"
-            y2={page.mark.h}
-          >
-            <stop offset="0" class="glint" stop-opacity="0" />
-            <stop offset="0.5" class="glint" />
-            <stop offset="1" class="glint" stop-opacity="0" />
-            <animateTransform
-              attributeName="gradientTransform"
-              type="translate"
-              from="0 0"
-              to={`${page.mark.w + page.mark.h * 3} 0`}
-              begin="0.5s"
-              dur="1.3s"
-              calcMode="spline"
-              keyTimes="0;1"
-              keySplines="0.3 0 0.2 1"
-              fill="freeze"
-            />
-          </linearGradient>{/if}
-      </defs>
-      <use class="name" href={`#${id}-letters`} />
-      {#if glint && useSky}<use href={`#${id}-letters`} fill={`url(#${id}-glint)`} />{/if}
-    </svg>
+  <!-- Hero: either the default ZEPHIUM SVG wordmark or user-customized hero text. -->
+  {#if showWordmark}
+    {#if heroMode === "custom"}
+      <div
+        class="mark custom-hero"
+        data-hero-font={heroFont}
+        data-hero-size={heroSize}
+        data-hero-align={heroAlign}
+        style={at(page.mark)}
+        style:font-family={heroFontFamily}
+      >
+        <span class="custom-hero-text">{heroText}</span>
+      </div>
+    {:else}
+      <svg class="mark" role="img" aria-label="Zephium" style={at(page.mark)}>
+        <defs>
+          <path id={`${id}-letters`} d={WORDMARK.d} transform={letters} />
+          {#if glint && useSky}<linearGradient
+              id={`${id}-glint`}
+              gradientUnits="userSpaceOnUse"
+              x1={-page.mark.h * 3}
+              x2="0"
+              y1="0"
+              y2={page.mark.h}
+            >
+              <stop offset="0" class="glint" stop-opacity="0" />
+              <stop offset="0.5" class="glint" />
+              <stop offset="1" class="glint" stop-opacity="0" />
+              <animateTransform
+                attributeName="gradientTransform"
+                type="translate"
+                from="0 0"
+                to={`${page.mark.w + page.mark.h * 3} 0`}
+                begin="0.5s"
+                dur="1.3s"
+                calcMode="spline"
+                keyTimes="0;1"
+                keySplines="0.3 0 0.2 1"
+                fill="freeze"
+              />
+            </linearGradient>{/if}
+        </defs>
+        <use class="name" href={`#${id}-letters`} />
+        {#if glint && useSky}<use href={`#${id}-letters`} fill={`url(#${id}-glint)`} />{/if}
+      </svg>
+    {/if}
   {/if}
 
-  <!-- The band the field hangs in is the window's title bar: beside the
-       field, it moves the window. -->
   <div
     class="drag"
     data-tauri-drag-region
@@ -521,36 +610,51 @@
   {/if}
 
   {#if page.when !== null}
-    <div class="when" style:top={`${page.when}px`}>
-      <time class="time" datetime={now.toISOString()}>
-        {#if face.period !== null && face.periodLeading}<span class="period">
-            {`${face.period} `}
-          </span>{/if}{face.time}{#if face.period !== null && !face.periodLeading}<span
-            class="period"
-          >
-            {` ${face.period}`}
-          </span>{/if}
-      </time><span class="date">{date}</span>{#if showWeather}<button
+    <div
+      class="when"
+      style:top={`${page.when}px`}
+      style:justify-content={whenJustify}
+      style:padding-inline={clockAlign === "center" ? "20px" : "min(48px, 6%)"}
+      style:translate={whenOffsetPx !== 0 ? `${whenOffsetPx}px 0` : undefined}
+    >
+      {#if showClock}
+        <time class="time" datetime={now.toISOString()}>
+          {#if face.period !== null && face.periodLeading}<span class="period">
+              {`${face.period} `}
+            </span>{/if}{face.time}{#if face.period !== null && !face.periodLeading}<span
+              class="period"
+            >
+              {` ${face.period}`}
+            </span>{/if}
+        </time><span class="date">{date}</span>
+      {/if}
+      {#if showWeather}
+        <button
           type="button"
           class="weather-pill"
+          data-size={weatherSize}
+          data-glass={weatherGlass}
           onclick={() => (weatherPopoverOpen = !weatherPopoverOpen)}
         >
           {#if weatherSnapshot}
-            <span aria-hidden="true">
+            <span class="weather-glyph" aria-hidden="true">
               {weatherGlyph(weatherSnapshot.atmosphere, weatherSnapshot.isDay)}
             </span>
-            <span>{formatTemp(weatherSnapshot.temperatureC, weatherUnit)}</span>
-            <span>{weatherLabel(weatherSnapshot)}</span>
+            <span class="weather-temp">
+              {formatTemp(weatherSnapshot.temperatureC, weatherUnit)}
+            </span>
+            <span class="weather-label">{weatherLabel(weatherSnapshot)}</span>
             <span class="weather-city">{weatherSnapshot.location.name}</span>
           {:else}
-            <span>{weatherLocation?.name ?? m.ntp_weather_choose_city()}</span>
+            <span class="weather-city">{weatherLocation?.name ?? m.ntp_weather_choose_city()}</span>
           {/if}
-        </button>{/if}
+        </button>
+      {/if}
     </div>
   {/if}
 
   {#if weatherPopoverOpen && weatherPopoverModule}
-    <div class="weather-anchor" style:top={`${(page.when ?? page.horizon) + 28}px`}>
+    <div class="weather-anchor" style:top={`${(page.when ?? page.horizon) + 38}px`}>
       {#await weatherPopoverModule then loaded}
         {#if loaded}
           <loaded.default
@@ -570,7 +674,6 @@
     </div>
   {/if}
 
-  <!-- In a narrow pane the controls sit above the field. -->
   {#if showAccount && onaccount && page.controls[0]}
     <div
       class="control"
@@ -594,7 +697,10 @@
         shape="circle"
         size={16}
         buttonSize={32}
-        onclick={() => (customizeOpen = !customizeOpen)}
+        onclick={() => {
+          if (customizeOpen) closeCustomize();
+          else customizeOpen = true;
+        }}
       />
     </div>
   {/if}
@@ -603,12 +709,14 @@
     {#await customizeModule then loaded}
       {#if loaded}
         <loaded.default
-          onclose={() => (customizeOpen = false)}
+          preview={previewState}
+          onpreview={(next) => (previewState = next)}
+          onclose={closeCustomize}
           onthemechange={(theme) => (activeTheme = theme)}
           onweatherlocation={(loc) => void refreshWeather(loc, true)}
           onopensettings={oncustomize
             ? () => {
-                customizeOpen = false;
+                closeCustomize();
                 oncustomize?.();
               }
             : undefined}
@@ -617,11 +725,9 @@
     {/await}
   {/if}
 
-  <!-- A private window has no figures; what it promises stands in their place. -->
   {#if incognito}
     <p class="note">{m.ntp_private()}</p>
   {:else if figures.length}
-    <!-- Active browser figures along the foot of the page (Work mode pills removed). -->
     <div class="figures">
       {#each figures as figure (figure)}
         {#if figure === "trackers"}
@@ -637,10 +743,6 @@
 </section>
 
 <style>
-  /* Whatever the page leaves open is the window: the chrome's own colour on
-     an opaque window, and its material where it has one. Below the horizon
-     the page is the colour the sky dissolves into. Everything is placed in
-     the page's physical pixels, which do not mirror in a right-to-left page. */
   .newtab {
     --sky-paper: var(--sky-day-paper);
     --sky-shadow: var(--sky-day-shadow);
@@ -711,9 +813,16 @@
     background: var(--sky-paper);
   }
 
-  /* The picture eases off at the page's sides rather than ending at them,
-     so a bright cloud sinks into the edge instead of meeting whatever the
-     window's glass is showing beside it. */
+  .drawer-scrim {
+    position: absolute;
+    z-index: 22;
+    inset: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: default;
+  }
+
   .newtab:not(.custom) .page::after {
     position: absolute;
     inset: 0;
@@ -744,8 +853,6 @@
     pointer-events: none;
   }
 
-  /* Light along the notch's foot: white by day, a cool moonlit tone at
-     night, where white would read as a drawn border. */
   .rim path {
     fill: none;
     stroke-width: 1;
@@ -759,6 +866,60 @@
     position: absolute;
     overflow: visible;
     pointer-events: none;
+  }
+
+  .custom-hero {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--sky-name);
+    text-shadow:
+      0 0 1px var(--sky-type-edge),
+      0 2px 8px var(--sky-type-edge),
+      0 2px 20px var(--sky-type-halo);
+  }
+
+  .custom-hero[data-hero-align="left"] {
+    justify-content: flex-start;
+  }
+
+  .custom-hero[data-hero-align="right"] {
+    justify-content: flex-end;
+  }
+
+  .custom-hero-text {
+    font-size: clamp(28px, 5.2cqi, 64px);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.025em;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .custom-hero[data-hero-size="s"] .custom-hero-text {
+    font-size: clamp(22px, 3.8cqi, 46px);
+  }
+
+  .custom-hero[data-hero-size="l"] .custom-hero-text {
+    font-size: clamp(34px, 6.4cqi, 78px);
+  }
+
+  .custom-hero[data-hero-font="serif"] .custom-hero-text {
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .custom-hero[data-hero-font="mono"] .custom-hero-text {
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .custom-hero[data-hero-font="pixel"] .custom-hero-text {
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
   }
 
   .name {
@@ -776,7 +937,6 @@
     inset-inline: 0;
   }
 
-  /* The field fills the notch: the window's glass is its material. */
   .field {
     position: absolute;
     z-index: 2;
@@ -807,13 +967,13 @@
     opacity: 0.86;
   }
 
-  /* One line under the name: the time set firm, the date beside it a step
-     quieter, a point of light between them. */
   .when {
+    box-sizing: border-box;
     display: flex;
-    align-items: baseline;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: 6px 8px;
     font-size: 16px;
     line-height: 20px;
   }
@@ -848,27 +1008,36 @@
     opacity: 0.6;
   }
 
+  /* Liquid Glass Weather Pill: smoked-dark translucent glass + top specular rim
+     for effortless white-ink contrast over both bright daytime skies and dark art. */
   .weather-pill {
     pointer-events: auto;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
+    max-inline-size: min(360px, calc(100cqi - 32px));
     margin-inline-start: 4px;
-    padding: 2px 10px;
+    padding: 4px 12px;
     border: 0;
     border-radius: var(--radius-capsule);
-    background: var(--disc-fill);
-    box-shadow: inset 0 0 0 0.5px var(--disc-rim);
-    color: inherit;
+    background: var(--weather-glass-fill);
+    backdrop-filter: blur(18px) saturate(165%);
+    box-shadow:
+      inset 0 1px 0 var(--weather-glass-specular),
+      inset 0 0 0 1px var(--weather-glass-rim),
+      0 2px 3px var(--weather-glass-depth);
+    color: var(--weather-glass-ink);
+    text-shadow: var(--weather-glass-text-shadow);
     font: inherit;
     font-size: var(--text-body);
     font-weight: 500;
+    line-height: 1.25;
     cursor: default;
     transition: background-color var(--motion-instant) var(--ease-smooth);
   }
 
   .weather-pill:hover {
-    background: var(--color-fill-hover);
+    background: var(--weather-glass-fill-hover);
   }
 
   .weather-pill:focus-visible {
@@ -876,8 +1045,65 @@
     outline-offset: 2px;
   }
 
+  .weather-pill[data-glass="minimal"] {
+    background: var(--weather-glass-minimal-fill);
+    backdrop-filter: none;
+    box-shadow: inset 0 0 0 1px var(--weather-glass-rim);
+  }
+
+  .weather-pill[data-glass="frosted"] {
+    background: var(--weather-glass-frosted-fill);
+    backdrop-filter: blur(12px) saturate(130%);
+    box-shadow:
+      inset 0 0 0 1px var(--weather-glass-rim),
+      0 1px 2px var(--weather-glass-depth);
+  }
+
+  .weather-temp {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .weather-label {
+    white-space: nowrap;
+  }
+
+  .weather-pill[data-size="compact"] {
+    gap: 4px;
+    padding: 2px 9px;
+    font-size: var(--text-label);
+  }
+
+  .weather-pill[data-size="compact"] .weather-label {
+    display: none;
+  }
+
+  .weather-pill[data-size="large"] {
+    gap: 8px;
+    padding: 6px 16px;
+    font-size: var(--text-reading);
+  }
+
+  .weather-pill[data-size="large"] .weather-glyph {
+    font-size: var(--text-object-title);
+  }
+
   .weather-city {
-    opacity: 0.78;
+    color: var(--weather-glass-ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-inline-size: 0;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .weather-pill,
+    .weather-pill[data-glass="frosted"],
+    .weather-pill[data-glass="minimal"] {
+      background: var(--weather-glass-solid-fill);
+      backdrop-filter: none;
+    }
   }
 
   .weather-anchor {
@@ -886,8 +1112,6 @@
     inset-inline: 0;
   }
 
-  /* A disc of light on the sky: the sky behind it is still, so it needs no
-     blur of its own. */
   .control {
     position: absolute;
     z-index: 1;
@@ -903,15 +1127,12 @@
     color: var(--sky-ink);
   }
 
-  /* In the notch these controls sit on the window, outside the picture. */
   .stacked .control {
     --sky-ink: var(--color-text);
     --disc-fill: var(--color-fill);
     --disc-rim: var(--color-border);
   }
 
-  /* White on the sky for the buttons alone: the account's panel opens from
-     inside the disc and keeps the theme's own ink. */
   .control :global(:is(.ntp-account, .sign-in, .icon-button)) {
     --color-text: var(--sky-ink);
     --color-muted: var(--sky-ink);
@@ -930,7 +1151,6 @@
     text-align: center;
   }
 
-  /* The day's figures: quiet capsules on the page, each read as one line. */
   .figures {
     position: absolute;
     inset-inline: 0;
@@ -945,10 +1165,6 @@
       translate var(--motion-base) var(--ease-out);
   }
 
-  /* Open results take the sky to themselves: the name and the time step
-     back under them rather than showing round them, and return as soon as
-     the results close, whatever is left in the field. Each is only as large as
-     itself, so the fade composites a few small layers and repaints nothing. */
   .mark,
   .greeting,
   .when {
@@ -996,13 +1212,10 @@
     color: var(--color-label-secondary);
   }
 
-  /* A wash, not a live blur: it keeps arbitrary wallpaper legible at no GPU cost. */
   :global(:root:not([data-material="none"])[data-material]) .newtab.custom {
     --figure-surface: color-mix(in srgb, var(--color-surface) 92%, transparent);
   }
 
-  /* A narrow pane keeps each figure to its icon and value on one row; the
-     rest is still read out. */
   @container newtab (inline-size < 720px) {
     .figure .name {
       position: absolute;
@@ -1013,11 +1226,22 @@
     }
   }
 
+  @container newtab (inline-size < 460px) {
+    .weather-pill[data-size="large"] {
+      padding: 4px 12px;
+      font-size: var(--text-body);
+    }
+
+    .weather-pill .weather-label {
+      display: none;
+    }
+  }
+
   @container newtab (inline-size < 300px) {
     .when {
       flex-direction: column;
       align-items: center;
-      gap: 2px;
+      gap: 4px;
     }
 
     .date {
@@ -1039,8 +1263,6 @@
     }
   }
 
-  /* The first new tab of a session waits for its sky, then the sky and
-     what stands on it come up together. */
   .arriving :is(.sky, .mark, .greeting, .when, .control) {
     transition: opacity 640ms var(--ease-out);
   }
@@ -1049,9 +1271,6 @@
     opacity: 0;
   }
 
-  /* Every new tab after the first comes up out of its own horizon: the
-     picture settles in as the window turns to the sky, and the name rises
-     out of the dots into focus, with the time a beat behind it. */
   .entering .page {
     animation: settle 320ms var(--ease-out) backwards;
   }
@@ -1106,7 +1325,8 @@
     }
 
     .greeting,
-    .when {
+    .when,
+    .weather-pill {
       color: CanvasText;
     }
   }

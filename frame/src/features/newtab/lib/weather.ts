@@ -1,5 +1,42 @@
-import type { WeatherAtmosphere, WeatherLocation, WeatherSnapshot } from "$shared/ipc/bindings";
+import type {
+  StartPageThemeView,
+  WeatherAtmosphere,
+  WeatherLocation,
+  WeatherSnapshot,
+} from "$shared/ipc/bindings";
 import { IS_MAC } from "$shared/platform";
+
+export type HeroFont = "zephium" | "sans" | "serif" | "mono" | "rounded" | "pixel";
+export type WeatherSize = "compact" | "regular" | "large";
+export type WeatherGlass = "minimal" | "frosted" | "liquid";
+
+export type StartPagePreview =
+  | {
+      kind: "theme";
+      theme: StartPageThemeView;
+    }
+  | {
+      kind: "media";
+      id: string;
+      title: string;
+      sourceLabel: string;
+      previewSrc: string | null;
+      applyRef: string;
+      localBgId: string | null;
+      isGif: boolean;
+      sizeBytes: number | null;
+    }
+  | null;
+
+const FORBIDDEN_HERO_RE = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+
+/** Sanitize custom Start Page hero text (mirrors Rust `preferences::sanitize_hero_text`). */
+export function sanitizeHeroText(raw: string): string {
+  return Array.from(raw.replace(FORBIDDEN_HERO_RE, "").replace(/\s+/gu, " ").trim())
+    .slice(0, 48)
+    .join("")
+    .trim();
+}
 
 const DIGEST = /^[0-9a-f]{64}$/;
 const PROFILE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
