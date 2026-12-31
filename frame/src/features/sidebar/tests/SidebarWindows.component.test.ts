@@ -112,3 +112,52 @@ test("closing a disclosure panel after the pointer already left closes the peeki
   expect(aside.dataset.peek).toBeUndefined();
   panel.remove();
 });
+
+test("resting or leaving into the 0..6px left-edge trigger band or moving inside target card mid-slide never oscillates the peeking card closed", async () => {
+  await sidebar.init("hidden");
+  await render(SidebarHost);
+  const aside = document.querySelector<HTMLElement>(".browser-sidebar")!;
+  native(true, true);
+  await expect.poll(() => aside.dataset.peek).toBe("true");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  // Mid-slide pointermove inside the target card width must not falsely trigger release().
+  document.dispatchEvent(
+    new PointerEvent("pointermove", {
+      clientX: 100,
+      clientY: 60,
+      bubbles: true,
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(aside.dataset.peek).toBe("true");
+
+  const rect = aside.getBoundingClientRect();
+  // Crossing left of rect.left (2px) into x = 1px triggers pointerleave + document pointermove.
+  aside.dispatchEvent(
+    new PointerEvent("pointerleave", {
+      clientX: 1,
+      clientY: rect.top + 40,
+    }),
+  );
+  document.dispatchEvent(
+    new PointerEvent("pointermove", {
+      clientX: 1,
+      clientY: rect.top + 42,
+      bubbles: true,
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(aside.dataset.peek).toBe("true");
+
+  // Moving past the right edge of the card still closes cleanly.
+  document.dispatchEvent(
+    new PointerEvent("pointermove", {
+      clientX: Math.max(rect.right, 260) + 120,
+      clientY: rect.top + 42,
+      bubbles: true,
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(aside.dataset.peek).toBeUndefined();
+});

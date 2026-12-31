@@ -92,6 +92,19 @@ test("docked Left Sidebar uses default Clear Liquid Glass without Snell overhead
   expect(getComputedStyle(aside).boxShadow).not.toBe("none");
   expect(aside.dataset.lgActive).toBeUndefined();
   expect(aside.style.opacity).toBe("");
+
+  // Favicons inside Clear Liquid Glass keep 100% original brightness & color (never dimmed/desaturated).
+  const cs = getComputedStyle(aside);
+  expect(cs.getPropertyValue("--favicon-rest-opacity").trim()).toBe("1");
+  expect(cs.getPropertyValue("--favicon-rest-saturation").trim()).toBe("1");
+
+  const plate = document.createElement("span");
+  plate.className = "favicon-plate";
+  aside.appendChild(plate);
+  const plateStyle = getComputedStyle(plate);
+  expect(plateStyle.opacity).toBe("1");
+  expect(plateStyle.filter).not.toContain("drop-shadow");
+  plate.remove();
 });
 
 test("auto-hide Left Sidebar activates half-res Snell lens over New Tab, skips opacity on glass shell, and disables lens over external WebView2 or opt-out", async () => {
@@ -101,14 +114,19 @@ test("auto-hide Left Sidebar activates half-res Snell lens over New Tab, skips o
   screen.container.style.cssText = "inline-size:1200px;block-size:780px;";
   const aside = document.querySelector<HTMLElement>(".browser-sidebar")!;
 
-  // Collapsed/hidden: 0% idle lens work.
+  // Collapsed/hidden: 0% idle lens work and resting card hides shadow/rim slivers.
   expect(aside.dataset.hidden).toBe("true");
   expect(aside.dataset.peek).toBeUndefined();
+  expect(aside.dataset.cardResting).toBe("true");
+  expect(getComputedStyle(aside).visibility).toBe("hidden");
+  expect(getComputedStyle(aside).boxShadow).toBe("none");
   expect(aside.dataset.lgActive).toBeUndefined();
 
   // State A: peeking over New Tab activates Clear Liquid Glass + debounced Snell lens.
   edge(true, true);
   await expect.poll(() => aside.dataset.peek).toBe("true");
+  expect(aside.dataset.cardResting).toBeUndefined();
+  expect(getComputedStyle(aside).visibility).toBe("visible");
   // Anti-blink: opacity is NEVER animated on the glass shell itself, only on inner children via custom property.
   expect(aside.style.opacity).toBe("");
   expect(aside.style.getPropertyValue("--sidebar-card-opacity")).not.toBe("");

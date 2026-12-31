@@ -230,8 +230,8 @@
   {#if !disabled}<span
       aria-hidden="true"
       class={[
-        "absolute top-1/2 right-1.5 h-7 w-0.5 -translate-y-1/2 rounded-full bg-transparent group-focus-visible:bg-accent",
-        (!nativeCapture || isHidden()) && "group-hover:bg-text-muted",
+        "resize-indicator absolute top-1/2 right-1.5 h-7 w-0.5 -translate-y-1/2 rounded-full bg-transparent group-focus-visible:bg-accent",
+        (!nativeCapture || isHidden()) && "resize-indicator-hover",
       ]}
     ></span>{/if}
 </div>
@@ -243,3 +243,13 @@
     style:left={`${(liveColumn ? guide : Math.min(startWidth, guide)) - 2}px`}
   ></span>
 {/if}
+
+<style>
+  .group:hover .resize-indicator-hover {
+    background: var(--hero-glass-resize-hover, var(--color-muted));
+  }
+
+  :global(.browser-sidebar[data-card-resting="true"]) .resize-indicator {
+    opacity: 0;
+  }
+</style>

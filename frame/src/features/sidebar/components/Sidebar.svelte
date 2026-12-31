@@ -553,6 +553,35 @@
   // past that, exactly as the base CSS transform puts it.
   let cardProgress = $derived(sidebarCardProgress());
   let cardShift = $derived((width + 16 + 24) * (1 - cardProgress));
+  let cardResting = $derived(away && !peeking && cardProgress <= 0.001);
+
+  /** Mirrors `REACH` in `desktop/src/edge_reach.rs` so resting at x = 0..6px
+   *  (including the 0..2px left gutter and Windows fractional DPI) never fights
+   *  native edge-hover detection. */
+  const EDGE_REACH_PX = 6;
+  const HIDDEN_CARD_LEFT_PX = 2;
+  const HIDDEN_CARD_PAD_X_PX = 16;
+
+  function pointerOutsideHiddenCard(
+    event: PointerEvent,
+    node: HTMLElement,
+    useRestingRight: boolean,
+  ): boolean {
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    // Synthetic zero-coordinate pointerleave events or pointers resting inside
+    // the native left-edge trigger band (0..6px) are not outside departures.
+    if (event.clientX >= 0 && event.clientX <= EDGE_REACH_PX) return false;
+    // While sliding open before the pointer has entered the card, evaluate
+    // against the resting right bound so mid-slide translate3d coordinates
+    // never falsely trigger release().
+    const restingRight = HIDDEN_CARD_LEFT_PX + width + HIDDEN_CARD_PAD_X_PX;
+    const effectiveRight =
+      useRestingRight && cardProgress < 0.98 ? Math.max(rect.right, restingRight) : rect.right;
+    return (
+      event.clientX > effectiveRight || event.clientY < rect.top || event.clientY > rect.bottom
+    );
+  }
 
   let docVisible = $state(
     typeof document === "undefined" ? true : document.visibilityState === "visible",
@@ -622,14 +651,7 @@
     if (!away || (!peeking && !chromeRaised) || !aside) return;
     const node = aside;
     const onDocMove = (event: PointerEvent) => {
-      const rect = node.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const outside =
-        event.clientX > rect.right ||
-        event.clientX < rect.left ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom;
-      if (!outside) return;
+      if (!pointerOutsideHiddenCard(event, node, !pointerIn)) return;
       const target = event.target;
       if (target instanceof Node && node.contains(target)) {
         return;
@@ -709,6 +731,7 @@
   }}
   data-hidden={away || undefined}
   data-peek={(away && peeking) || undefined}
+  data-card-resting={cardResting || undefined}
   data-cut={CUT_TO_CARD || undefined}
   data-leaving={leaving ? true : undefined}
   style:left={leaving ? `${leaving.left}px` : undefined}
@@ -737,15 +760,14 @@
   }}
   onpointerleave={(event: PointerEvent) => {
     pointerIn = false;
-    if (aside) {
-      const rect = aside.getBoundingClientRect();
-      if (
-        rect.width > 0 &&
-        (event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)
-      ) {
-        atEdge = false;
-        overCard = false;
-      }
+    if (away && atEdge && event.clientX >= 0 && event.clientX <= EDGE_REACH_PX) {
+      // Moving across rect.left (2px) into the 0..6px left-edge trigger band
+      // keeps atEdge intact so resting at the outer edge never oscillates.
+      return;
+    }
+    if (aside && pointerOutsideHiddenCard(event, aside, false)) {
+      atEdge = false;
+      overCard = false;
     }
     if (away && (peeking || chromeRaised)) release();
   }}
@@ -901,6 +923,15 @@
 
   .browser-sidebar[data-hidden] > :global(:not(.lg-refract)) {
     opacity: var(--sidebar-card-opacity, 1);
+  }
+
+  /* Fully closed auto-hide card: hide shell & 36px shadow so zero subpixel
+     white rim slivers can ever leak at the left edge on fractional DPI. */
+  .browser-sidebar[data-hidden][data-card-resting="true"] {
+    visibility: hidden;
+    pointer-events: none;
+    box-shadow: none;
+    backdrop-filter: none;
   }
 
   /* State B (Auto-Hide over external child WebView2): CUT_TO_CARD exposes the
