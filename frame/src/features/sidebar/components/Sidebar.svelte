@@ -5,8 +5,10 @@
   import { IS_WINDOWS } from "$shared/platform";
   import { isComposing } from "$shared/lib/keyboard";
   import * as motion from "$session/motion.svelte";
+  import { preferences } from "$domain/preferences";
   import { surface as browserPage } from "$domain/surface";
   import { tabs } from "$domain/tabs";
+  import { liquidGlassLens, type LensIntensity } from "$shared/lib/liquid-glass-lens";
   import * as tools from "$session/tools.svelte";
   import { tick, untrack } from "svelte";
   import {
@@ -552,6 +554,53 @@
   let cardProgress = $derived(sidebarCardProgress());
   let cardShift = $derived((width + 16 + 24) * (1 - cardProgress));
 
+  let docVisible = $state(
+    typeof document === "undefined" ? true : document.visibilityState === "visible",
+  );
+  let reduceTransparency = $state(
+    typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-transparency: reduce)").matches,
+  );
+  let reduceMotionSys = $state(
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  $effect(() => {
+    const onVis = () => {
+      docVisible = document.visibilityState === "visible";
+    };
+    const mTrans = window.matchMedia("(prefers-reduced-transparency: reduce)");
+    const mMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onTrans = () => {
+      reduceTransparency = mTrans.matches;
+    };
+    const onMotion = () => {
+      reduceMotionSys = mMotion.matches;
+    };
+    document.addEventListener("visibilitychange", onVis);
+    mTrans.addEventListener("change", onTrans);
+    mMotion.addEventListener("change", onMotion);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      mTrans.removeEventListener("change", onTrans);
+      mMotion.removeEventListener("change", onMotion);
+    };
+  });
+  let glassIntensity = $derived.by((): LensIntensity => {
+    const raw = preferences.value("ui.glass-intensity");
+    return raw === "subtle" || raw === "deep" ? raw : "balanced";
+  });
+  let sidebarLensActive = $derived(
+    away &&
+      peeking &&
+      !overPage &&
+      !sidebarResizeActive() &&
+      docVisible &&
+      !reduceTransparency &&
+      !reduceMotionSys &&
+      preferences.value("ui.reduce-motion") !== "true" &&
+      preferences.value("ui.glass-refraction") !== "false",
+  );
+
   // Dispatch runs untracked and behind a sequence guard. Handlers read the
   // state they mutate (the sidebar shape, the tab projection), so a tracked
   // effect would subscribe to its own writes and re-fire on the same command,
@@ -650,6 +699,14 @@
 
 <aside
   bind:this={aside}
+  data-hero-glass="true"
+  use:liquidGlassLens={{
+    enabled: sidebarLensActive,
+    intensity: glassIntensity,
+    profile: "sidebar",
+    maxBezel: 18,
+    debounceMs: 120,
+  }}
   data-hidden={away || undefined}
   data-peek={(away && peeking) || undefined}
   data-cut={CUT_TO_CARD || undefined}
@@ -665,7 +722,7 @@
   style:width={`${width}px`}
   style:--sidebar-width={`${width}px`}
   style:transform={away ? `translate3d(${-cardShift}px, 0, 0)` : undefined}
-  style:opacity={away ? 0.55 + 0.45 * cardProgress : undefined}
+  style:--sidebar-card-opacity={away ? 0.55 + 0.45 * cardProgress : undefined}
   data-menu-material={IS_WINDOWS && !settings && overPage ? "opaque" : undefined}
   data-reshaping={reshaping}
   data-collapsing={(reshaping && reshapingClosing) || undefined}
@@ -762,15 +819,59 @@
     }
   }
 
+  /* States C & D (Docked): clear luminous glass shell over Windows 11 DWM Acrylic. */
+  .browser-sidebar:not([data-hidden]) {
+    border-radius: var(--content-radius);
+    background: var(--hero-glass-sheet-bg);
+    box-shadow: var(--hero-glass-rim-shadow);
+  }
+
   /* A stack opened from the rail spills over the page beside it, so the
      column rises over that page for as long as it is open. */
   .browser-sidebar:not([data-hidden]):has(:global(.ui-disclosure-panel[data-open="true"])) {
     z-index: 2;
   }
 
-  /* Hidden, the column is a card that waits beside the window and slides
-     over the page: a solid sheet of the window's own colour with its own
-     edge, so bringing it out costs one transform. */
+  /* Default Clear Liquid Glass on Left Sidebar across all 4 states, matching
+     the 3 New Tab hero elements 1:1 while keeping tabs flat and clean (zero
+     nested backdrop-filter, zero plastic bevels). */
+  :global(:root) .browser-sidebar[data-hero-glass="true"] {
+    --color-text: var(--hero-glass-ink);
+    --color-label-secondary: var(--hero-glass-ink-muted);
+    --color-muted: var(--hero-glass-ink-muted);
+    --color-faint: var(--hero-glass-ink-faint);
+    --color-address: var(--hero-glass-subcard-bg);
+    --color-address-hover: var(--hero-glass-subcard-hover);
+    --color-tile: var(--hero-glass-subcard-bg);
+    --color-tile-hover: var(--hero-glass-subcard-hover);
+    --row-hover: var(--hero-glass-subcard-bg);
+    --row-active: var(--hero-glass-row-active);
+    --row-pressed: var(--hero-glass-subcard-hover);
+    --row-rim: var(--hero-glass-row-active-rim);
+    --color-border: var(--hero-glass-divider);
+
+    isolation: isolate;
+  }
+
+  .browser-sidebar[data-hero-glass="true"]
+    :global(:is(.tab-label, .space-name, .address-input, .find-input)) {
+    text-shadow: var(--hero-glass-text-shadow);
+  }
+
+  .browser-sidebar[data-hero-glass="true"]
+    :global(:is(header svg, .space-chip svg, .space-new-tab svg, .rail-site svg, .essential svg)) {
+    filter: var(--hero-glass-icon-shadow);
+  }
+
+  :global(:root[data-material="none"]) .browser-sidebar:not([data-hidden]) {
+    background: var(--color-chrome);
+    box-shadow: none;
+  }
+
+  /* State A (Auto-Hide over New Tab / internal pages): live Clear Liquid Glass
+     + half-res Snell rim refraction directly over the wallpaper canvas.
+     Never animate opacity on the glass shell itself so Chromium keeps
+     backdrop-filter active from frame 0; fade inner content children instead. */
   .browser-sidebar[data-hidden] {
     position: absolute;
     inset-block: 8px;
@@ -784,10 +885,26 @@
     padding-inline: 8px;
     padding-block-end: 8px;
     border-radius: var(--content-radius);
-    background: var(--sidebar-card);
-    box-shadow: var(--shadow-overlay);
+    background: var(--hero-glass-sheet-bg);
+    backdrop-filter: var(--hero-glass-sheet-backdrop);
+    box-shadow: var(--shadow-overlay), var(--hero-glass-rim-shadow);
     transform: translate3d(calc(-100% - 24px), 0, 0);
-    will-change: transform, opacity;
+    will-change: transform;
+  }
+
+  .browser-sidebar[data-hidden] > :global(:not(.lg-refract)) {
+    opacity: var(--sidebar-card-opacity, 1);
+  }
+
+  /* State B (Auto-Hide over external child WebView2): CUT_TO_CARD exposes the
+     translucent DWM Acrylic window underneath; skip DOM backdrop-filter here
+     to avoid WebView2 compositing artifacts while keeping the clear rim. */
+  .browser-sidebar[data-hidden][data-over-page] {
+    backdrop-filter: none;
+  }
+
+  :global(:root[data-material="none"]) .browser-sidebar[data-hidden][data-over-page] {
+    background: var(--sidebar-card);
   }
 
   /* On its way out beside the new tab: where it stood, out of the row. */
@@ -811,34 +928,19 @@
 
   /* Handed over from the card, the column lets the card's sheet go as the
      page slides out from beside it, down to the window's own material. */
-  .browser-sidebar[data-handing] {
-    isolation: isolate;
-  }
-
   .browser-sidebar[data-handing]::before {
     content: "";
     position: absolute;
     inset: 0;
     z-index: -1;
     border-radius: var(--content-radius);
-    background: var(--sidebar-card);
+    background: var(--hero-glass-sheet-bg);
     pointer-events: none;
     transition: opacity var(--motion-sidebar-open) var(--ease-sidebar);
   }
 
   .browser-sidebar[data-handing="fading"]::before {
     opacity: 0;
-  }
-
-  /* Out over the page, the card draws its own edge: a hairline inside its
-     corners, so it reads clearly against a page as light as it is. */
-  .browser-sidebar[data-hidden]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 1px var(--sidebar-card-edge);
-    pointer-events: none;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -853,26 +955,19 @@
     transition-duration: var(--motion-sidebar-reduced);
   }
 
-  /* Clear Liquid Glass for Left Sidebar: docked sits over translucent DWM
-     Acrylic; auto-hide floating uses real backdrop blur over internal pages
-     and clear-frosted DWM Acrylic wash over external WebView2 pages. */
-  :global(:root[data-surface="liquid-glass"]:not([data-material="none"]))
+  @media (forced-colors: active) {
+    .browser-sidebar[data-hidden] {
+      border: 1px solid CanvasText;
+      background: Canvas;
+      color: CanvasText;
+      backdrop-filter: none;
+      box-shadow: none;
+    }
+
     .browser-sidebar:not([data-hidden]) {
-    box-shadow: inset -1px 0 0 var(--glass-rim-soft);
-  }
-
-  :global(:root[data-surface="liquid-glass"]) .browser-sidebar[data-hidden]:not([data-over-page]) {
-    background: var(--glass-tint-panel);
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--shadow-overlay), var(--glass-rim-shadow);
-  }
-
-  :global(:root[data-surface="liquid-glass"]) .browser-sidebar[data-hidden][data-over-page] {
-    background: var(--glass-tint-sidebar-web);
-    box-shadow: var(--shadow-overlay), var(--glass-rim-shadow);
-  }
-
-  :global(:root[data-surface="liquid-glass"]) .browser-sidebar[data-hidden]::after {
-    display: none;
+      background: Canvas;
+      color: CanvasText;
+      box-shadow: none;
+    }
   }
 </style>
