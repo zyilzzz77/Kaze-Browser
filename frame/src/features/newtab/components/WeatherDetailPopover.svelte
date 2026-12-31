@@ -95,6 +95,7 @@
 
 <div
   class="weather-popover"
+  data-hero-glass="true"
   data-closing={closing || undefined}
   role="dialog"
   aria-label={m.ntp_weather_title()}
@@ -220,11 +221,13 @@
     margin-inline: auto;
     inline-size: min(360px, calc(100% - 32px));
     padding: 14px;
-    border: 1px solid var(--color-border-strong);
+    border: 0;
     border-radius: var(--radius-panel);
-    background: var(--color-surface);
-    box-shadow: var(--shadow-popover);
-    color: var(--color-text);
+    background: var(--hero-glass-sheet-bg);
+    backdrop-filter: var(--hero-glass-sheet-backdrop);
+    box-shadow: var(--shadow-popover), var(--hero-glass-rim-shadow);
+    color: var(--hero-glass-ink);
+    text-shadow: var(--hero-glass-text-shadow);
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -278,6 +281,7 @@
 
   .glyph {
     font-size: var(--text-title);
+    filter: var(--hero-glass-icon-shadow);
   }
 
   .temp {
@@ -287,7 +291,7 @@
   }
 
   .subtitle {
-    color: var(--color-muted);
+    color: var(--hero-glass-ink-muted);
     font-size: var(--text-label);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -305,7 +309,7 @@
     display: inline-flex;
     padding: 2px;
     border-radius: var(--radius-control-compact);
-    background: var(--color-fill);
+    background: var(--hero-glass-subcard-bg);
   }
 
   .unit-btn,
@@ -315,8 +319,8 @@
     padding-inline: 8px;
     border: 0;
     border-radius: var(--radius-control-compact);
-    background: var(--color-control);
-    color: var(--color-text);
+    background: var(--hero-glass-subcard-bg);
+    color: var(--hero-glass-ink);
     font: inherit;
     font-size: var(--text-caption);
     font-weight: 500;
@@ -333,12 +337,13 @@
 
   .unit-btn {
     background: transparent;
-    color: var(--color-muted);
+    color: var(--hero-glass-ink-muted);
   }
 
   .unit-btn.active {
     background: var(--color-lit);
     color: var(--color-on-lit);
+    text-shadow: none;
   }
 
   .detect-btn {
@@ -348,7 +353,7 @@
 
   .action-btn:hover,
   .detect-btn:hover {
-    background: var(--color-control-hover);
+    background: var(--hero-glass-subcard-hover);
   }
 
   .metrics {
@@ -361,14 +366,15 @@
   .metric {
     padding: 8px 10px;
     border-radius: var(--radius-row);
-    background: var(--color-fill);
+    background: var(--hero-glass-subcard-bg);
+    box-shadow: var(--hero-glass-row-active-rim);
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
 
   .metric dt {
-    color: var(--color-faint);
+    color: var(--hero-glass-ink-faint);
     font-size: var(--text-caption);
   }
 
@@ -389,12 +395,16 @@
     min-inline-size: 0;
     block-size: var(--control-regular);
     padding-inline: 10px;
-    border: 1px solid var(--color-border);
+    border: 1px solid var(--hero-glass-divider);
     border-radius: var(--radius-control-compact);
-    background: var(--color-field);
-    color: var(--color-text);
+    background: var(--hero-glass-subcard-bg);
+    color: var(--hero-glass-ink);
     font: inherit;
     font-size: var(--text-label);
+  }
+
+  .city-input::placeholder {
+    color: var(--hero-glass-ink-faint);
   }
 
   .city-input:focus-visible {
@@ -419,7 +429,7 @@
     border: 0;
     border-radius: var(--radius-row);
     background: transparent;
-    color: var(--color-text);
+    color: var(--hero-glass-ink);
     font: inherit;
     text-align: start;
     display: flex;
@@ -429,7 +439,7 @@
   }
 
   .city-row:hover {
-    background: var(--color-fill-hover);
+    background: var(--hero-glass-row-active);
   }
 
   .city-name {
@@ -438,7 +448,7 @@
   }
 
   .city-meta {
-    color: var(--color-faint);
+    color: var(--hero-glass-ink-faint);
     font-size: var(--text-caption);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -452,7 +462,7 @@
   }
 
   .hint {
-    color: var(--color-muted);
+    color: var(--hero-glass-ink-muted);
   }
 
   .error {
@@ -460,16 +470,17 @@
   }
 
   .foot {
-    color: var(--color-faint);
+    color: var(--hero-glass-ink-faint);
     font-size: var(--text-caption);
     display: flex;
     justify-content: space-between;
   }
 
-  :global(:root[data-surface="liquid-glass"]) .weather-popover {
-    border-color: transparent;
-    background: var(--glass-tint-panel);
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--shadow-popover), var(--glass-rim-shadow);
+  @media (forced-colors: active) {
+    .weather-popover {
+      border: 1px solid CanvasText;
+      background: Canvas;
+      color: CanvasText;
+    }
   }
 </style>

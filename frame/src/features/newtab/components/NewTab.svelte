@@ -17,7 +17,7 @@
   import { greetingFor } from "../lib/greeting";
   import { clockFace, clockFormat, untilNextMinute } from "../lib/clock";
   import { readSystemClock, systemHour24 } from "../lib/system-clock.svelte";
-  import { groundPath, notchShape, notchWidth } from "../lib/ground";
+  import { notchWidth } from "../lib/ground";
   import { layout, type Box, type HeroAlign, type HeroSize } from "../lib/layout";
   import { WORDMARK } from "$shared/lib/wordmark";
   import { reducedMotion } from "$shared/lib/motion";
@@ -343,12 +343,11 @@
     return raw === "subtle" || raw === "deep" ? raw : "balanced";
   });
 
-  let snellActive = $derived(
+  let heroSnellActive = $derived(
     docVisible &&
       !reduceTransparency &&
       !reduceMotionSys &&
       preferences.value("ui.reduce-motion") !== "true" &&
-      preferences.value("ui.surface-style") === "liquid_glass" &&
       preferences.value("ui.glass-refraction") !== "false",
   );
 
@@ -461,9 +460,9 @@
     placeSkyInWindow({ left, top, height: pageHeight, y, h });
   });
   const id = $props.id();
-  let ground = $derived(groundPath(width, height, page.notch));
-  let lip = $derived(notchShape(width, height, page.notch));
   let fieldWidth = $derived(notchWidth(width, page.notch));
+  let fieldTop = $derived(page.fieldTop > 0 ? page.fieldTop : 10);
+  let fieldHeight = $derived(page.notch.height - page.fieldTop);
   let letters = $derived(
     `scale(${page.mark.w / WORDMARK.width}) ` +
       `translate(${-WORDMARK.x} ${-WORDMARK.y}) scale(${WORDMARK.scaleX} ${WORDMARK.scaleY})`,
@@ -518,10 +517,9 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
 >
-  {#if ground}<div
+  {#if width > 0 && height > 0}<div
       class="page"
       aria-hidden="true"
-      style:clip-path={`path(evenodd, "${ground}")`}
       style:background={useGradientTheme && effectiveTheme
         ? `linear-gradient(${effectiveTheme.gradientAngleDeg}deg, ${effectiveTheme.gradientStops.join(", ")})`
         : undefined}
@@ -585,17 +583,6 @@
     ></button>
   {/if}
 
-  {#if useSky}<svg class="rim" aria-hidden="true" style:height={`${page.notch.height + 1}px`}>
-      <defs>
-        <linearGradient id={`${id}-lip`} x1="0" y1="1" x2="0" y2="0">
-          <stop offset="0" class="lip" />
-          <stop offset="0.6" class="lip" stop-opacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={lip} stroke={`url(#${id}-lip)`} />
-    </svg>
-  {/if}
-
   <!-- Hero: either the default KAZE SVG wordmark or user-customized hero text. -->
   {#if showWordmark}
     {#if heroMode === "custom"}
@@ -648,15 +635,20 @@
     class="drag"
     data-tauri-drag-region
     aria-hidden="true"
-    style:height={`${page.notch.height}px`}
+    style:height={`${fieldTop + fieldHeight}px`}
   ></div>
 
   <div
     class="field"
-    use:liquidGlassLens={{ enabled: snellActive, intensity: glassIntensity }}
+    data-hero-glass="true"
+    use:liquidGlassLens={{
+      enabled: heroSnellActive,
+      intensity: glassIntensity,
+      profile: "hero",
+    }}
     style:width={`${fieldWidth}px`}
-    style:top={`${page.fieldTop}px`}
-    style:height={`${page.notch.height - page.fieldTop}px`}
+    style:top={`${fieldTop}px`}
+    style:height={`${fieldHeight}px`}
   >
     {@render search()}
   </div>
@@ -690,7 +682,12 @@
         <button
           type="button"
           class="weather-pill"
-          use:liquidGlassLens={{ enabled: snellActive, intensity: glassIntensity }}
+          data-hero-glass={weatherGlass === "liquid" ? "true" : undefined}
+          use:liquidGlassLens={{
+            enabled: heroSnellActive && weatherGlass === "liquid",
+            intensity: glassIntensity,
+            profile: "hero",
+          }}
           data-size={weatherSize}
           data-glass={weatherGlass}
           onclick={() => (weatherPopoverOpen = !weatherPopoverOpen)}
@@ -713,7 +710,7 @@
   {/if}
 
   {#if weatherPresence.rendered && weatherPopoverModule}
-    <div class="weather-anchor" style:top={`${(page.when ?? page.horizon) + 38}px`}>
+    <div class="weather-anchor" style:top={`${(page.when ?? page.horizon) + 42}px`}>
       {#await weatherPopoverModule then loaded}
         {#if loaded}
           <loaded.default
@@ -794,7 +791,12 @@
         {#if figure === "trackers"}
           <div
             class="figure"
-            use:liquidGlassLens={{ enabled: snellActive, intensity: glassIntensity }}
+            data-hero-glass="true"
+            use:liquidGlassLens={{
+              enabled: heroSnellActive,
+              intensity: glassIntensity,
+              profile: "hero",
+            }}
           >
             <Icon icon={Shield01Icon} size={14} /><span class="name">
               {m.ntp_trackers_blocked()}
@@ -909,23 +911,6 @@
     background-repeat: no-repeat;
   }
 
-  .rim {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline: 0;
-    inline-size: 100%;
-    pointer-events: none;
-  }
-
-  .rim path {
-    fill: none;
-    stroke-width: 1;
-  }
-
-  .lip {
-    stop-color: var(--sky-lip);
-  }
-
   .mark {
     position: absolute;
     overflow: visible;
@@ -1006,6 +991,19 @@
     z-index: 2;
     inset-inline: 0;
     margin-inline: auto;
+    isolation: isolate;
+    border-radius: var(--radius-capsule);
+    background: var(--hero-glass-pill-bg);
+    backdrop-filter: var(--hero-glass-pill-backdrop);
+    box-shadow: var(--hero-glass-rim-shadow), var(--shadow-float);
+    color: var(--hero-glass-ink);
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      box-shadow var(--motion-fast) var(--ease-smooth);
+  }
+
+  .field:hover {
+    background: var(--hero-glass-pill-hover);
   }
 
   .greeting,
@@ -1072,26 +1070,25 @@
     opacity: 0.6;
   }
 
-  /* Liquid Glass Weather Pill: smoked-dark translucent glass + top specular rim
-     for effortless white-ink contrast over both bright daytime skies and dark art. */
+  /* Default Clear Liquid Glass Weather Pill: crystal-clear optical bezel +
+     luminous -135deg rim with crisp text-shadow contrast over bright skies. */
   .weather-pill {
+    position: relative;
+    isolation: isolate;
     pointer-events: auto;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     max-inline-size: min(360px, calc(100cqi - 32px));
     margin-inline-start: 4px;
-    padding: 4px 12px;
+    padding: 7px 16px;
     border: 0;
     border-radius: var(--radius-capsule);
-    background: var(--weather-glass-fill);
-    backdrop-filter: blur(18px) saturate(165%);
-    box-shadow:
-      inset 0 1px 0 var(--weather-glass-specular),
-      inset 0 0 0 1px var(--weather-glass-rim),
-      0 2px 3px var(--weather-glass-depth);
-    color: var(--weather-glass-ink);
-    text-shadow: var(--weather-glass-text-shadow);
+    background: var(--hero-glass-pill-bg);
+    backdrop-filter: var(--hero-glass-pill-backdrop);
+    box-shadow: var(--hero-glass-rim-shadow), var(--shadow-float);
+    color: var(--hero-glass-ink);
+    text-shadow: var(--hero-glass-text-shadow);
     font: inherit;
     font-size: var(--text-body);
     font-weight: 500;
@@ -1103,7 +1100,7 @@
   }
 
   .weather-pill:hover {
-    background: var(--weather-glass-fill-hover);
+    background: var(--hero-glass-pill-hover);
   }
 
   .weather-pill:active {
@@ -1128,6 +1125,10 @@
     box-shadow:
       inset 0 0 0 1px var(--weather-glass-rim),
       0 1px 2px var(--weather-glass-depth);
+  }
+
+  .weather-glyph {
+    filter: var(--hero-glass-icon-shadow);
   }
 
   .weather-temp {
@@ -1161,7 +1162,7 @@
   }
 
   .weather-city {
-    color: var(--weather-glass-ink-muted);
+    color: var(--hero-glass-ink-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1247,44 +1248,54 @@
   }
 
   .figure {
+    position: relative;
+    isolation: isolate;
     display: flex;
     align-items: center;
     gap: 7px;
-    block-size: 34px;
-    padding: 0 14px 0 12px;
+    block-size: 38px;
+    padding: 0 18px 0 15px;
     border: 0;
     border-radius: var(--radius-capsule);
-    background: color-mix(in srgb, var(--color-text) 5%, transparent);
-    color: var(--color-muted);
+    background: var(--hero-glass-pill-bg);
+    backdrop-filter: var(--hero-glass-pill-backdrop);
+    box-shadow: var(--hero-glass-rim-shadow), var(--shadow-float);
+    color: var(--hero-glass-ink-muted);
+    text-shadow: var(--hero-glass-text-shadow);
     font: inherit;
     font-size: 12.5px;
     font-weight: 500;
     white-space: nowrap;
-    animation: arrive var(--motion-page) var(--ease-emphasized) 80ms backwards;
+    cursor: default;
+    animation: arrive var(--motion-base) var(--ease-emphasized) 60ms backwards;
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
+  }
+
+  .figure:hover {
+    background: var(--hero-glass-pill-hover);
+  }
+
+  .figure:active {
+    scale: 0.97;
+    transition-duration: var(--motion-instant);
   }
 
   .figure :global(svg) {
     flex: none;
-    color: var(--color-faint);
+    color: var(--hero-glass-ink);
+    filter: var(--hero-glass-icon-shadow);
   }
 
   .value {
-    color: var(--color-text);
+    color: var(--hero-glass-ink);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 
   .custom .control {
     --sky-ink: var(--color-text);
-  }
-
-  .custom .figure {
-    background: var(--figure-surface, var(--color-surface));
-    color: var(--color-label-secondary);
-  }
-
-  :global(:root:not([data-material="none"])[data-material]) .newtab.custom {
-    --figure-surface: color-mix(in srgb, var(--color-surface) 92%, transparent);
   }
 
   @container newtab (inline-size < 720px) {
@@ -1377,7 +1388,8 @@
 
   @keyframes arrive {
     from {
-      opacity: 0;
+      scale: 0.96;
+      translate: 0 6px;
     }
   }
 
@@ -1386,7 +1398,10 @@
       display: none;
     }
 
-    .custom .figure {
+    .field,
+    .figure,
+    .weather-pill {
+      border: 1px solid CanvasText;
       background: Canvas;
       color: CanvasText;
     }
@@ -1396,8 +1411,7 @@
     }
 
     .greeting,
-    .when,
-    .weather-pill {
+    .when {
       color: CanvasText;
     }
   }
@@ -1424,45 +1438,7 @@
     transition: none;
   }
 
-  /* Tier 1 Hero Floating Pills in global Clear Liquid Glass mode. */
-  :global(:root[data-surface="liquid-glass"]) .field {
-    isolation: isolate;
-    border-radius: var(--radius-panel);
-    background: var(--glass-tint-pill);
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--glass-rim-shadow), var(--shadow-float);
-  }
-
-  :global(:root[data-surface="liquid-glass"]) .weather-pill {
-    position: relative;
-    isolation: isolate;
-    padding: 7px 16px;
-    background: var(--glass-tint-pill);
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--glass-rim-shadow), var(--shadow-float);
-  }
-
-  :global(:root[data-surface="liquid-glass"]) .weather-pill:hover {
-    background: var(--glass-tint-pill-hover);
-  }
-
-  :global(:root[data-surface="liquid-glass"]) .figure {
-    position: relative;
-    isolation: isolate;
-    block-size: 38px;
-    padding: 0 18px 0 15px;
-    background: var(--glass-tint-pill);
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--glass-rim-shadow), var(--shadow-float);
-    color: var(--weather-glass-ink-muted);
-    text-shadow: var(--weather-glass-text-shadow);
-  }
-
-  :global(:root[data-surface="liquid-glass"]) .figure :global(svg),
-  :global(:root[data-surface="liquid-glass"]) .figure .value {
-    color: var(--weather-glass-ink);
-  }
-
+  /* Top-right controls adopt global Liquid Glass only when enabled globally. */
   :global(:root[data-surface="liquid-glass"]) .control {
     background: var(--glass-sublens-bg);
     box-shadow: var(--glass-sublens-shadow);
