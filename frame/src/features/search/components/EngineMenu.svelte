@@ -207,13 +207,20 @@
     border: 0;
     border-radius: var(--radius-inset);
     background: transparent;
-    color: inherit;
-    transition: background-color var(--motion-instant) var(--ease-smooth);
+    color: var(--hero-glass-ink);
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
   }
 
   :global(.engine:hover),
   :global(.engine[data-state="open"]) {
-    background: var(--color-fill);
+    background: var(--hero-glass-row-active);
+  }
+
+  :global(.engine:active) {
+    scale: 0.95;
+    transition-duration: var(--motion-instant);
   }
 
   :global(.engine:focus-visible) {
@@ -235,25 +242,123 @@
     display: grid;
     grid-area: 1 / 1;
     place-items: center;
+    filter: var(--hero-glass-icon-shadow);
   }
 
   .chevron {
     display: grid;
     padding-inline-start: 3px;
     place-items: center;
-    color: var(--color-faint);
-    transition: color var(--motion-instant) var(--ease-smooth);
+    color: var(--hero-glass-ink-faint);
+    filter: var(--hero-glass-icon-shadow);
+    transition:
+      color var(--motion-instant) var(--ease-smooth),
+      rotate var(--motion-fast) var(--ease-emphasized);
   }
 
   :global(.engine:hover) .chevron,
   :global(.engine[data-state="open"]) .chevron {
-    color: var(--color-muted);
+    color: var(--hero-glass-ink);
   }
 
-  /* It opens over the page's sky, which no trace of should read through. */
-  :global(.engine-menu) {
-    background: color-mix(in srgb, var(--color-float) 98%, transparent);
-    backdrop-filter: blur(30px) saturate(1.4);
+  :global(.engine[data-state="open"]) .chevron {
+    rotate: 180deg;
+  }
+
+  /* Default Clear Liquid Glass strictly scoped to the New Tab engine picker;
+     animate only scale/translate on the glass shell (opacity on children) so
+     Chromium never drops backdrop-filter during open/close. */
+  :global(.ui-menu.engine-menu) {
+    background: var(--hero-glass-sheet-bg);
+    backdrop-filter: var(--hero-glass-sheet-backdrop);
+    box-shadow: var(--shadow-menu), var(--hero-glass-rim-shadow);
+    color: var(--hero-glass-ink);
+    text-shadow: var(--hero-glass-text-shadow);
     max-block-size: min(360px, var(--bits-dropdown-menu-content-available-height, 360px));
+    animation: ui-menu-in var(--motion-base) var(--ease-emphasized);
+  }
+
+  :global(.ui-menu.engine-menu[data-state="closed"]) {
+    animation: engine-menu-out var(--motion-fast) var(--ease-exit) forwards;
+  }
+
+  :global(.ui-menu.engine-menu > *) {
+    animation: engine-menu-items-in var(--motion-fast) var(--ease-out) backwards;
+  }
+
+  :global(.ui-menu.engine-menu[data-state="closed"] > *) {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
+  }
+
+  @keyframes engine-menu-out {
+    to {
+      scale: 0.97;
+      translate: 0 -4px;
+    }
+  }
+
+  @keyframes engine-menu-items-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  :global(.ui-menu.engine-menu .ui-menu-item) {
+    color: var(--hero-glass-ink);
+  }
+
+  :global(.ui-menu.engine-menu .ui-menu-item[data-highlighted]),
+  :global(.ui-menu.engine-menu .ui-menu-item[data-state="open"]) {
+    background: var(--hero-glass-row-active);
+    box-shadow: var(--hero-glass-row-active-rim);
+  }
+
+  :global(.ui-menu.engine-menu .ui-menu-heading),
+  :global(.ui-menu.engine-menu .ui-menu-hint),
+  :global(.ui-menu.engine-menu .ui-menu-chevron) {
+    color: var(--hero-glass-ink-faint);
+  }
+
+  :global(.ui-menu.engine-menu .ui-menu-icon),
+  :global(.ui-menu.engine-menu .ui-menu-mark) {
+    color: var(--hero-glass-ink);
+    filter: var(--hero-glass-icon-shadow);
+  }
+
+  :global(.ui-menu.engine-menu .ui-menu-separator) {
+    background: var(--hero-glass-divider);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chevron,
+    :global(.engine) {
+      transition: none;
+    }
+
+    :global(.ui-menu.engine-menu),
+    :global(.ui-menu.engine-menu[data-state="closed"]),
+    :global(.ui-menu.engine-menu > *) {
+      animation: none;
+    }
+  }
+
+  :global(:root[data-reduce-motion="true"]) .chevron,
+  :global(:root[data-reduce-motion="true"]) :global(.engine) {
+    transition: none;
+  }
+
+  :global(:root[data-reduce-motion="true"]) :global(.ui-menu.engine-menu),
+  :global(:root[data-reduce-motion="true"]) :global(.ui-menu.engine-menu[data-state="closed"]),
+  :global(:root[data-reduce-motion="true"]) :global(.ui-menu.engine-menu > *) {
+    animation: none;
+  }
+
+  @media (forced-colors: active) {
+    :global(.ui-menu.engine-menu) {
+      border: 1px solid ButtonText;
+      background: Canvas;
+      color: CanvasText;
+    }
   }
 </style>

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { fade } from "svelte/transition";
-  import { reducedMotion } from "$shared/lib/motion";
   import { Cancel01Icon } from "@hugeicons/core-free-icons";
   import * as m from "$shared/i18n/messages";
+  import { preferences } from "$domain/preferences";
+  import { createPresence } from "$shared/lib/presence.svelte";
+  import { liquidGlassLens, type LensIntensity } from "$shared/lib/liquid-glass-lens";
   import SearchField from "$shared/ui/SearchField";
   import IconButton from "$shared/ui/IconButton";
   import ResultList from "./ResultList.svelte";
@@ -64,6 +65,31 @@
     surface.open &&
       active &&
       (surface.rows.length > 0 || surface.empty || surface.failed || surface.error !== "none"),
+  );
+  const sheetPresence = createPresence(() => visible);
+
+  let docVisible = $state(
+    typeof document === "undefined" ? true : document.visibilityState === "visible",
+  );
+  let reduceTransparency = $state(
+    typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-transparency: reduce)").matches,
+  );
+  let reduceMotionSys = $state(
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  let glassIntensity = $derived.by((): LensIntensity => {
+    const raw = preferences.value("ui.glass-intensity");
+    return raw === "subtle" || raw === "deep" ? raw : "balanced";
+  });
+  let sheetSnellActive = $derived(
+    visible &&
+      !sheetPresence.closing &&
+      docVisible &&
+      !reduceTransparency &&
+      !reduceMotionSys &&
+      preferences.value("ui.reduce-motion") !== "true" &&
+      preferences.value("ui.glass-refraction") !== "false",
   );
 
   $effect(() => {
@@ -131,10 +157,27 @@
     input?.focus();
     measure();
     window.addEventListener("resize", measure);
+    const onVis = () => {
+      docVisible = document.visibilityState === "visible";
+    };
+    const mTrans = window.matchMedia("(prefers-reduced-transparency: reduce)");
+    const mMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onTrans = () => {
+      reduceTransparency = mTrans.matches;
+    };
+    const onMotion = () => {
+      reduceMotionSys = mMotion.matches;
+    };
+    document.addEventListener("visibilitychange", onVis);
+    mTrans.addEventListener("change", onTrans);
+    mMotion.addEventListener("change", onMotion);
     const stop = surface.mount();
     const unpark = input ? parkCaret(input, (value) => (parked = value)) : () => {};
     return () => {
       window.removeEventListener("resize", measure);
+      document.removeEventListener("visibilitychange", onVis);
+      mTrans.removeEventListener("change", onTrans);
+      mMotion.removeEventListener("change", onMotion);
       unpark();
       stop();
     };
@@ -214,12 +257,20 @@
     {/if}
   </div>
 
-  {#if visible}
+  {#if sheetPresence.rendered}
     <div
       class="sheet"
+      data-hero-glass="true"
       data-measured={measured}
+      data-closing={sheetPresence.closing || undefined}
+      use:liquidGlassLens={{
+        enabled: sheetSnellActive,
+        intensity: glassIntensity,
+        profile: "sheet",
+        maxBezel: 18,
+        debounceMs: 120,
+      }}
       style:block-size={contentHeight ? `min(${contentHeight}px, var(--available))` : undefined}
-      out:fade={{ duration: reducedMotion() ? 0 : 120 }}
     >
       <div class="scroll">
         <div class="content" bind:this={content}>
@@ -290,12 +341,21 @@
   .dock .bar :global(.ui-search[data-size] > svg) {
     inline-size: 16px;
     block-size: 16px;
+    color: var(--hero-glass-ink-muted);
+    filter: var(--hero-glass-icon-shadow);
   }
 
   .dock .bar :global(.ui-search[data-size] input) {
     height: 44px;
     font-size: 15px;
     letter-spacing: -0.008em;
+    color: var(--hero-glass-ink);
+    text-shadow: var(--hero-glass-text-shadow);
+  }
+
+  .dock .bar :global(.ui-search[data-size] input::placeholder) {
+    color: var(--hero-glass-ink-faint);
+    text-shadow: var(--hero-glass-text-shadow);
   }
 
   .clear {
@@ -304,41 +364,62 @@
     inset-inline-end: 10px;
     display: flex;
     align-items: center;
+    animation: clear-in var(--motion-fast) var(--ease-spring) backwards;
   }
 
-  /* The results drop out of the notch into the page below it, read as the
-     launcher's list: rows that name their kind at the edge and one
-     highlight that glides between them. */
+  .clear :global(.icon-button) {
+    color: var(--hero-glass-ink-muted);
+    filter: var(--hero-glass-icon-shadow);
+    transition:
+      background-color var(--motion-instant) var(--ease-smooth),
+      color var(--motion-instant) var(--ease-smooth),
+      scale var(--motion-base) var(--ease-spring);
+  }
+
+  .clear :global(.icon-button:hover) {
+    background: var(--hero-glass-row-active);
+    color: var(--hero-glass-ink);
+  }
+
+  .clear :global(.icon-button:active) {
+    scale: 0.92;
+    transition-duration: var(--motion-instant);
+  }
+
+  @keyframes clear-in {
+    from {
+      opacity: 0;
+      scale: 0.84;
+    }
+  }
+
+  /* The results drop out of the floating glass search pill as a unified Clear
+     Liquid Glass sheet: 60fps CSS glass while typing/resizing, upgraded with
+     a debounced concave Snell edge lens once height settles. */
   .sheet {
-    --row-radius: calc(var(--radius-panel) - 6px);
-    --gap: 6px;
+    --row-radius: calc(var(--radius-panel) - 8px);
+    --gap: 8px;
 
     position: absolute;
+    isolation: isolate;
     inset-block-start: calc(100% + var(--gap));
     inset-inline: 0;
     z-index: 1;
     max-block-size: var(--available);
     overflow: hidden;
     border-radius: var(--radius-panel);
-
-    /* A sheet of frosted glass on the sky: the sky's own frost, laid where
-       the picture lies beneath it, under the glass's tint. Stretching a
-       small picture is the blur, so nothing is blurred as it opens. */
-    background:
-      linear-gradient(var(--sky-card), var(--sky-card)),
-      var(--sky-frost, none) var(--sky-frost-x, 0) calc(var(--sky-frost-y, 0px) - var(--gap)) /
-        var(--sky-frost-size, cover) no-repeat,
-      var(--color-raised);
-    box-shadow:
-      inset 0 0 0 0.5px var(--sky-card-edge, var(--color-border)),
-      inset 0 1px 0 var(--sky-card-rim, transparent),
-      var(--shadow-float);
+    background: var(--hero-glass-sheet-bg);
+    backdrop-filter: var(--hero-glass-sheet-backdrop);
+    box-shadow: var(--hero-glass-rim-shadow), var(--shadow-float);
+    color: var(--hero-glass-ink);
     transform-origin: 50% 0;
-    animation: sheet-in 340ms var(--ease-emphasized) backwards;
-
-    /* Its own layer while it shows: as it grows and settles, the sky under
-       it is uncovered from what is already painted, never painted again. */
+    animation: sheet-in var(--motion-base) var(--ease-emphasized) backwards;
     will-change: transform;
+  }
+
+  .sheet[data-closing="true"] {
+    pointer-events: none;
+    animation: sheet-out var(--motion-fast) var(--ease-exit) forwards;
   }
 
   /* The height goes straight for each answer as it lands, longer or
@@ -348,18 +429,25 @@
     transition: block-size var(--motion-slow) var(--ease-emphasized);
   }
 
-  /* It unfolds out of the field: the edge travels down from the top while
-     the sheet settles into place. The clip reaches past the sides and foot
-     so its shadow is never cut, and only the opening is animated. */
+  /* Animate scale + translate on the glass shell and opacity only on the inner
+     scroll wrapper so Chromium never disables backdrop-filter mid-animation. */
   @keyframes sheet-in {
     from {
-      opacity: 0;
-      transform: translateY(-6px);
-      clip-path: inset(0 -48px calc(100% - 12px) -48px);
+      scale: 0.97;
+      translate: 0 -6px;
     }
+  }
 
+  @keyframes sheet-out {
     to {
-      clip-path: inset(0 -48px -48px -48px);
+      scale: 0.97;
+      translate: 0 -4px;
+    }
+  }
+
+  @keyframes sheet-content-in {
+    from {
+      opacity: 0;
     }
   }
 
@@ -367,18 +455,70 @@
     max-block-size: var(--available);
     overflow-y: auto;
     overscroll-behavior: contain;
+    animation: sheet-content-in var(--motion-fast) var(--ease-out) backwards;
+  }
+
+  .sheet[data-closing="true"] .scroll {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-exit);
   }
 
   /* Padding lives on the measured element so the animated height accounts for
-     it. */
+     it and keeps first/last row text comfortably inside the neutral Snell
+     interior (beyond maxBezel 18px). */
   .content {
-    padding: 6px;
+    padding: 10px 8px;
+  }
+
+  /* Scoped strictly inside .dock .sheet so shared ResultList/ResultRow in
+     LauncherPanel remain untouched. */
+  .dock .sheet :global(.launcher .glide) {
+    background: var(--hero-glass-row-active);
+    box-shadow: var(--hero-glass-row-active-rim);
+  }
+
+  .dock .sheet :global(.row) {
+    color: var(--hero-glass-ink);
+    text-shadow: var(--hero-glass-text-shadow);
+  }
+
+  .dock .sheet :global(.row .glyph) {
+    color: var(--hero-glass-ink-muted);
+    filter: var(--hero-glass-icon-shadow);
+  }
+
+  .dock .sheet :global(.row.selected .glyph) {
+    color: var(--hero-glass-ink);
+  }
+
+  .dock .sheet :global(.row .title),
+  .dock .sheet :global(.row mark),
+  .dock .sheet :global(.row .answer) {
+    color: var(--hero-glass-ink);
+  }
+
+  .dock .sheet :global(.row .detail),
+  .dock .sheet :global(.row .expression) {
+    color: var(--hero-glass-ink-muted);
+  }
+
+  .dock .sheet :global(.row .kind),
+  .dock .sheet :global(.row .equals),
+  .dock .sheet :global(.heading) {
+    color: var(--hero-glass-ink-faint);
+  }
+
+  .dock .sheet :global(kbd) {
+    background: var(--hero-glass-subcard-bg);
+    color: var(--hero-glass-ink-muted);
+    box-shadow: var(--hero-glass-row-active-rim);
   }
 
   .empty {
     margin: 0;
     padding: 22px 12px;
-    color: var(--color-faint);
+    color: var(--hero-glass-ink-muted);
+    text-shadow: var(--hero-glass-text-shadow);
     font-size: 13px;
     text-align: center;
   }
@@ -390,6 +530,7 @@
     gap: 12px;
     padding: 8px 10px;
     color: var(--color-danger);
+    text-shadow: var(--hero-glass-text-shadow);
     font-size: 12px;
   }
 
@@ -397,32 +538,38 @@
     padding: 5px 10px;
     border: 0;
     border-radius: var(--radius-inset);
-    background: var(--color-fill);
-    color: var(--color-text);
+    background: var(--hero-glass-subcard-bg);
+    color: var(--hero-glass-ink);
     cursor: default;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .sheet {
+    .clear,
+    .sheet,
+    .scroll {
       animation: none;
     }
 
-    .sheet[data-measured="true"] {
+    .sheet[data-measured="true"],
+    .sheet[data-closing="true"] .scroll {
       transition: none;
     }
   }
 
-  :global(:root[data-reduce-motion="true"]) .sheet {
+  :global(:root[data-reduce-motion="true"]) :is(.clear, .sheet, .scroll) {
     animation: none;
   }
 
-  :global(:root[data-reduce-motion="true"]) .sheet[data-measured="true"] {
+  :global(:root[data-reduce-motion="true"])
+    :is(.sheet[data-measured="true"], .sheet[data-closing="true"] .scroll) {
     transition: none;
   }
 
   @media (forced-colors: active) {
     .sheet {
       border: 1px solid CanvasText;
+      background: Canvas;
+      color: CanvasText;
     }
   }
 </style>
