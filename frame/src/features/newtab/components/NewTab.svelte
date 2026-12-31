@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "$styles/tokens/hero-glass.css";
   import { onMount, untrack, type Snippet } from "svelte";
   import { accountFoot, accountSession } from "$domain/account";
   import { Settings01Icon, Shield01Icon } from "@hugeicons/core-free-icons";
