@@ -21,7 +21,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const MAX_CACHE_ENTRIES = 24;
 
 export type LensIntensity = "subtle" | "balanced" | "deep";
-export type LensProfile = "default" | "hero" | "sheet";
+export type LensProfile = "default" | "hero" | "sheet" | "sidebar";
 
 export interface LensParams {
   blur: number;
@@ -36,6 +36,8 @@ export interface LensParams {
   rim: number;
   rimWidth: number;
   light: number;
+  /** Optional map resolution multiplier (e.g. 0.5 for tall ~260x1000px surfaces). */
+  resolutionScale?: number;
 }
 
 export const LENS_PRESETS: Record<LensIntensity, LensParams> = {
@@ -184,6 +186,61 @@ export const SHEET_LENS_PRESETS: Record<LensIntensity, LensParams> = {
   },
 };
 
+/**
+ * Tall vertical Left Sidebar presets (~260x1000px): generates displacement &
+ * specular maps at half resolution (`resolutionScale: 0.5`, 4x faster and 4x
+ * lower RAM) scaled cleanly by GPU bilinear filtering via `<feImage
+ * preserveAspectRatio="none">`, while clamping bezel <= 18px so all tab titles,
+ * address input text, and icons remain 100% undistorted in the neutral interior.
+ */
+export const SIDEBAR_LENS_PRESETS: Record<LensIntensity, LensParams> = {
+  subtle: {
+    blur: 4.5,
+    saturate: 1.58,
+    lum: 1.06,
+    contrast: 1.01,
+    bezel: 0.24,
+    maxBezel: 16,
+    depth: 1.2,
+    ior: 1.5,
+    dispersion: 0.024,
+    rim: 0.42,
+    rimWidth: 0.85,
+    light: -135,
+    resolutionScale: 0.5,
+  },
+  balanced: {
+    blur: 6,
+    saturate: 1.78,
+    lum: 1.08,
+    contrast: 1.02,
+    bezel: 0.28,
+    maxBezel: 18,
+    depth: 1.38,
+    ior: 1.5,
+    dispersion: 0.032,
+    rim: 0.52,
+    rimWidth: 0.9,
+    light: -135,
+    resolutionScale: 0.5,
+  },
+  deep: {
+    blur: 8,
+    saturate: 1.88,
+    lum: 1.07,
+    contrast: 1.03,
+    bezel: 0.32,
+    maxBezel: 18,
+    depth: 1.48,
+    ior: 1.5,
+    dispersion: 0.038,
+    rim: 0.58,
+    rimWidth: 0.95,
+    light: -135,
+    resolutionScale: 0.5,
+  },
+};
+
 export function resolveLensParams(
   intensity: LensIntensity,
   profile: LensProfile = "default",
@@ -194,7 +251,9 @@ export function resolveLensParams(
       ? HERO_LENS_PRESETS
       : profile === "sheet"
         ? SHEET_LENS_PRESETS
-        : LENS_PRESETS;
+        : profile === "sidebar"
+          ? SIDEBAR_LENS_PRESETS
+          : LENS_PRESETS;
   const base = table[intensity];
   if (maxBezelOverride !== undefined && maxBezelOverride > 0) {
     return { ...base, maxBezel: Math.min(base.maxBezel, maxBezelOverride) };
@@ -318,19 +377,26 @@ export function computeLensBuffers(w: number, h: number, radius: number, p: Lens
   const profile = buildRimProfile(bezelPx, bezelPx * p.depth, p.ior);
   const scale = Math.max(1, profile.max * 2.1);
 
-  const disp = new Uint8ClampedArray(w * h * 4);
-  const spec = new Uint8ClampedArray(w * h * 4);
+  const resScale =
+    p.resolutionScale !== undefined && p.resolutionScale > 0 && p.resolutionScale < 1
+      ? p.resolutionScale
+      : 1;
+  const mapWidth = resScale === 1 ? w : Math.max(4, Math.round(w * resScale));
+  const mapHeight = resScale === 1 ? h : Math.max(4, Math.round(h * resScale));
+
+  const disp = new Uint8ClampedArray(mapWidth * mapHeight * 4);
+  const spec = new Uint8ClampedArray(mapWidth * mapHeight * 4);
   const la = (p.light * Math.PI) / 180;
   const lx = Math.cos(la);
   const ly = Math.sin(la);
   const glow = bezelPx * 0.55;
 
-  for (let y = 0; y < h; y++) {
-    const py = y + 0.5 - h / 2;
-    for (let x = 0; x < w; x++) {
-      const px = x + 0.5 - w / 2;
+  for (let y = 0; y < mapHeight; y++) {
+    const py = resScale === 1 ? y + 0.5 - h / 2 : ((y + 0.5) / mapHeight - 0.5) * h;
+    for (let x = 0; x < mapWidth; x++) {
+      const px = resScale === 1 ? x + 0.5 - w / 2 : ((x + 0.5) / mapWidth - 0.5) * w;
       const s = roundedRectSdf(px, py, w / 2, h / 2, r);
-      const idx = (y * w + x) * 4;
+      const idx = (y * mapWidth + x) * 4;
       const depth = -s.d;
 
       // Displacement map: strictly neutral (128, 128, 128, 255) in the interior.
@@ -363,7 +429,7 @@ export function computeLensBuffers(w: number, h: number, radius: number, p: Lens
       }
     }
   }
-  return { disp, spec, scale };
+  return { disp, spec, scale, mapWidth, mapHeight };
 }
 
 function encodePng(pixels: Uint8ClampedArray, w: number, h: number): string {
@@ -390,10 +456,10 @@ function getOrCreateMaps(
   const hit = cacheGet(key);
   if (hit) return hit;
   const p = resolveLensParams(intensity, profile, maxBezel);
-  const { disp, spec, scale } = computeLensBuffers(w, h, radius, p);
+  const { disp, spec, scale, mapWidth, mapHeight } = computeLensBuffers(w, h, radius, p);
   const built: LensMaps = {
-    displacement: encodePng(disp, w, h),
-    specular: encodePng(spec, w, h),
+    displacement: encodePng(disp, mapWidth, mapHeight),
+    specular: encodePng(spec, mapWidth, mapHeight),
     scale,
   };
   cacheSet(key, built);

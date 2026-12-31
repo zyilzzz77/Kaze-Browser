@@ -1,9 +1,9 @@
 /*
  * Default Clear Liquid Glass tokens strictly scoped to the 3 New Tab hero
  * surfaces (Search Notch + Autocomplete Sheet + Engine Picker, Weather Pill
- * + Weather Popover, Ads & Trackers Pill). Imported lazily by New Tab and
- * NewTabSearch so eager browser/onboarding/panel/mini CSS stays lean while
- * remaining active even when global `ui.surface-style` is "default".
+ * + Weather Popover, Ads & Trackers Pill) and the Left Sidebar. Defined once
+ * as a single shared token source so eager and lazy chunks never duplicate it,
+ * while remaining active even when global `ui.surface-style` is "default".
  */
 :root {
   --hero-glass-sheen: linear-gradient(145deg, rgb(255 255 255 / 11%), rgb(180 215 255 / 7%));

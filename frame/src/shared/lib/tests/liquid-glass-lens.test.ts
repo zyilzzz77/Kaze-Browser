@@ -3,6 +3,7 @@ import {
   HERO_LENS_PRESETS,
   LENS_PRESETS,
   SHEET_LENS_PRESETS,
+  SIDEBAR_LENS_PRESETS,
   buildRimProfile,
   computeLensBuffers,
   quantizePx,
@@ -104,5 +105,37 @@ describe("liquid-glass-lens optics (tomacco/amazing-glass MIT model)", () => {
     const bottomRowIdx = ((h - 20) * w + Math.floor(w / 2)) * 4;
     expect([disp[topRowIdx], disp[topRowIdx + 1]]).toEqual([128, 128]);
     expect([disp[bottomRowIdx], disp[bottomRowIdx + 1]]).toEqual([128, 128]);
+  });
+
+  test("SIDEBAR_LENS_PRESETS renders half-res maps with <= 18px bezel and neutral text interior", () => {
+    const sidebar = resolveLensParams("balanced", "sidebar", 18);
+    expect(sidebar.resolutionScale).toBe(0.5);
+    expect(sidebar.blur).toBe(6);
+    expect(sidebar.depth).toBe(1.38);
+    expect(sidebar.dispersion).toBe(0.032);
+    expect(sidebar.maxBezel).toBeLessThanOrEqual(18);
+    expect(SIDEBAR_LENS_PRESETS.balanced.ior).toBe(1.5);
+
+    const w = 260;
+    const h = 1000;
+    const { disp, spec, mapWidth, mapHeight, scale } = computeLensBuffers(w, h, 12, sidebar);
+    expect(mapWidth).toBe(130);
+    expect(mapHeight).toBe(500);
+    expect(scale).toBeGreaterThan(5);
+    // Center interior is strictly neutral rgb(128, 128, 128, 255).
+    const centerIdx = (Math.floor(mapHeight / 2) * mapWidth + Math.floor(mapWidth / 2)) * 4;
+    expect([
+      disp[centerIdx],
+      disp[centerIdx + 1],
+      disp[centerIdx + 2],
+      disp[centerIdx + 3],
+    ]).toEqual([128, 128, 128, 255]);
+    // Interior at CSS x = 20 (map x = 10) is past maxBezel 18px -> strictly neutral.
+    const innerEdgeIdx = (Math.floor(mapHeight / 2) * mapWidth + 10) * 4;
+    expect([disp[innerEdgeIdx], disp[innerEdgeIdx + 1]]).toEqual([128, 128]);
+    // Outer bezel at CSS x = 3 (map x = 1) has active horizontal Snell bending + specular rim.
+    const outerEdgeIdx = (Math.floor(mapHeight / 2) * mapWidth + 1) * 4;
+    expect(disp[outerEdgeIdx]).not.toBe(128);
+    expect(spec[outerEdgeIdx + 3]).toBeGreaterThan(0);
   });
 });

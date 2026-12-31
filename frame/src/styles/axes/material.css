@@ -37,10 +37,11 @@
   --wash-launcher: 48%;
 }
 
-/* Let the native acrylic carry the depth; a light theme wash preserves text
-   contrast without stacking an almost opaque color over the system material. */
+/* Let Windows 11 DWM Acrylic carry luminous translucent depth by default so
+   both docked and floating Clear Liquid Glass sidebars let desktop color bleed
+   cleanly without dark grey muddiness. */
 :root[data-material="acrylic"] {
-  --wash-window: 28%;
+  --wash-window: 16%;
   --material-window-ground: color-mix(in srgb, var(--color-chrome) var(--wash-window), transparent);
   --wash-raised: 56%;
 
@@ -48,10 +49,8 @@
   --wash-launcher: 64%;
 }
 
-/* Windows 11's dark acrylic is a light grey haze on its own; the dark theme
-   lays in enough of its colour that the window reads black through it. */
 :root[data-material="acrylic"][data-theme="dark"] {
-  --wash-window: 52%;
+  --wash-window: 12%;
 }
 
 /* Mica is near-opaque and already dark-framed, so the wash only lays the

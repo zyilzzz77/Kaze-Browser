@@ -1,5 +1,4 @@
 <script lang="ts">
-  import "$styles/tokens/hero-glass.css";
   import { onMount, untrack } from "svelte";
   import { Cancel01Icon } from "@hugeicons/core-free-icons";
   import * as m from "$shared/i18n/messages";

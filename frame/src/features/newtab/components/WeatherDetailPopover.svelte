@@ -1,5 +1,4 @@
 <script lang="ts">
-  import "$styles/tokens/hero-glass.css";
   import { onDestroy } from "svelte";
   import { commands, type WeatherLocation, type WeatherSnapshot } from "$shared/ipc/bindings";
   import { preferences } from "$domain/preferences";

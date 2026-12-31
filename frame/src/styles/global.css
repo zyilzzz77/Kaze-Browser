@@ -10,6 +10,7 @@
 @import "./axes/contrast.css";
 @import "./axes/material.css";
 @import "./axes/surface.css";
+@import "./tokens/hero-glass.css";
 @import "./axes/motion.css";
 @import "./axes/type.css";
 @import "./controls.css";
