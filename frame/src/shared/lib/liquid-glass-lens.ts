@@ -21,6 +21,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const MAX_CACHE_ENTRIES = 24;
 
 export type LensIntensity = "subtle" | "balanced" | "deep";
+export type LensProfile = "default" | "hero" | "sheet";
 
 export interface LensParams {
   blur: number;
@@ -81,6 +82,125 @@ export const LENS_PRESETS: Record<LensIntensity, LensParams> = {
     light: -135,
   },
 };
+
+/**
+ * Hero Clear Concave Glass presets for New Tab floating pills (Search Notch,
+ * Weather Pill, Ads & Trackers Pill): lower blur (4-8px) keeps background lines
+ * sharp enough to reveal physical Snell bezel lensing and subtle RGB dispersion
+ * while the interior remains 100% neutral rgb(128, 128, 128) for razor-sharp text.
+ */
+export const HERO_LENS_PRESETS: Record<LensIntensity, LensParams> = {
+  subtle: {
+    blur: 4,
+    saturate: 1.58,
+    lum: 1.06,
+    contrast: 1.01,
+    bezel: 0.44,
+    maxBezel: 26,
+    depth: 1.2,
+    ior: 1.5,
+    dispersion: 0.026,
+    rim: 0.44,
+    rimWidth: 0.85,
+    light: -135,
+  },
+  balanced: {
+    blur: 5.5,
+    saturate: 1.78,
+    lum: 1.08,
+    contrast: 1.02,
+    bezel: 0.48,
+    maxBezel: 30,
+    depth: 1.4,
+    ior: 1.5,
+    dispersion: 0.036,
+    rim: 0.54,
+    rimWidth: 0.95,
+    light: -135,
+  },
+  deep: {
+    blur: 7.5,
+    saturate: 1.88,
+    lum: 1.07,
+    contrast: 1.03,
+    bezel: 0.5,
+    maxBezel: 34,
+    depth: 1.52,
+    ior: 1.5,
+    dispersion: 0.042,
+    rim: 0.6,
+    rimWidth: 1.0,
+    light: -135,
+  },
+};
+
+/**
+ * Autocomplete sheet presets: compact bezel (<=18px) so first and last rows sit
+ * entirely inside the 100% neutral interior while the outer glass rim still
+ * exhibits crisp Snell curvature and dispersion once typing settles.
+ */
+export const SHEET_LENS_PRESETS: Record<LensIntensity, LensParams> = {
+  subtle: {
+    blur: 8,
+    saturate: 1.58,
+    lum: 1.06,
+    contrast: 1.01,
+    bezel: 0.28,
+    maxBezel: 16,
+    depth: 1.22,
+    ior: 1.5,
+    dispersion: 0.024,
+    rim: 0.42,
+    rimWidth: 0.85,
+    light: -135,
+  },
+  balanced: {
+    blur: 10,
+    saturate: 1.78,
+    lum: 1.08,
+    contrast: 1.02,
+    bezel: 0.32,
+    maxBezel: 18,
+    depth: 1.38,
+    ior: 1.5,
+    dispersion: 0.034,
+    rim: 0.52,
+    rimWidth: 0.9,
+    light: -135,
+  },
+  deep: {
+    blur: 12,
+    saturate: 1.88,
+    lum: 1.07,
+    contrast: 1.03,
+    bezel: 0.35,
+    maxBezel: 18,
+    depth: 1.48,
+    ior: 1.5,
+    dispersion: 0.04,
+    rim: 0.58,
+    rimWidth: 0.95,
+    light: -135,
+  },
+};
+
+export function resolveLensParams(
+  intensity: LensIntensity,
+  profile: LensProfile = "default",
+  maxBezelOverride?: number,
+): LensParams {
+  const table =
+    profile === "hero"
+      ? HERO_LENS_PRESETS
+      : profile === "sheet"
+        ? SHEET_LENS_PRESETS
+        : LENS_PRESETS;
+  const base = table[intensity];
+  if (maxBezelOverride !== undefined && maxBezelOverride > 0) {
+    return { ...base, maxBezel: Math.min(base.maxBezel, maxBezelOverride) };
+  }
+  return base;
+}
 
 export interface ShapeSample {
   d: number;
@@ -258,11 +378,18 @@ function encodePng(pixels: Uint8ClampedArray, w: number, h: number): string {
   return canvas.toDataURL("image/png");
 }
 
-function getOrCreateMaps(w: number, h: number, radius: number, intensity: LensIntensity): LensMaps {
-  const key = `${w}x${h}r${radius}:${intensity}`;
+function getOrCreateMaps(
+  w: number,
+  h: number,
+  radius: number,
+  intensity: LensIntensity,
+  profile: LensProfile,
+  maxBezel?: number,
+): LensMaps {
+  const key = `${w}x${h}r${radius}:${profile}:${intensity}:${maxBezel ?? ""}`;
   const hit = cacheGet(key);
   if (hit) return hit;
-  const p = LENS_PRESETS[intensity];
+  const p = resolveLensParams(intensity, profile, maxBezel);
   const { disp, spec, scale } = computeLensBuffers(w, h, radius, p);
   const built: LensMaps = {
     displacement: encodePng(disp, w, h),
@@ -350,6 +477,16 @@ function updateFilterNode(
 export interface LiquidGlassLensOptions {
   enabled: boolean;
   intensity: LensIntensity;
+  /** Optical tuning profile: `"hero"` for New Tab pills, `"sheet"` for dynamic dropdowns. */
+  profile?: LensProfile;
+  /** Optional ceiling on bezel width in CSS pixels to protect text near edges. */
+  maxBezel?: number;
+  /**
+   * Optional debounce (ms) for dynamic-height surfaces (e.g. autocomplete sheet):
+   * falls back to 60fps CSS `backdrop-filter` while resizing and builds the Snell
+   * refraction map once dimensions settle.
+   */
+  debounceMs?: number;
 }
 
 /**
@@ -362,14 +499,29 @@ export function liquidGlassLens(node: HTMLElement, options: LiquidGlassLensOptio
   let filter: SVGFilterElement | null = null;
   let ro: ResizeObserver | null = null;
   let frame = 0;
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let lastKey = "";
   const id = `kaze-lg-${++filterSeq}`;
 
-  function teardown() {
+  function clearPending() {
+    if (debounceTimer !== undefined) {
+      clearTimeout(debounceTimer);
+      debounceTimer = undefined;
+    }
     if (frame) {
       cancelAnimationFrame(frame);
       frame = 0;
     }
+  }
+
+  function suspendForResize() {
+    if (layer) layer.style.display = "none";
+    node.style.removeProperty("backdrop-filter");
+    delete node.dataset.lgActive;
+  }
+
+  function teardown() {
+    clearPending();
     ro?.disconnect();
     ro = null;
     filter?.remove();
@@ -394,11 +546,17 @@ export function liquidGlassLens(node: HTMLElement, options: LiquidGlassLensOptio
     let parsedR = Number.parseFloat(rawRadius) || 0;
     if (rawRadius.includes("%")) parsedR = (Math.min(w, h) * parsedR) / 100;
     const r = quantizePx(Math.min(parsedR, w / 2, h / 2));
-    const key = `${w}x${h}r${r}:${current.intensity}`;
-    if (key === lastKey && layer && filter) return;
+    const profile = current.profile ?? "default";
+    const key = `${w}x${h}r${r}:${profile}:${current.intensity}:${current.maxBezel ?? ""}`;
+    if (key === lastKey && layer && filter) {
+      layer.style.display = "";
+      node.style.backdropFilter = "none";
+      node.dataset.lgActive = "true";
+      return;
+    }
     lastKey = key;
 
-    const maps = getOrCreateMaps(w, h, r, current.intensity);
+    const maps = getOrCreateMaps(w, h, r, current.intensity, profile, current.maxBezel);
     if (!maps.displacement) return;
 
     if (!layer) {
@@ -409,8 +567,10 @@ export function liquidGlassLens(node: HTMLElement, options: LiquidGlassLensOptio
         "position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background-size:100% 100%;";
       node.prepend(layer);
     }
+    layer.style.display = "";
     filter ??= createFilterNode(id);
-    updateFilterNode(filter, w, h, maps.displacement, maps.scale, LENS_PRESETS[current.intensity]);
+    const params = resolveLensParams(current.intensity, profile, current.maxBezel);
+    updateFilterNode(filter, w, h, maps.displacement, maps.scale, params);
     layer.style.backdropFilter = `url("#${id}")`;
     layer.style.backgroundImage = maps.specular ? `url("${maps.specular}")` : "";
     // Avoid double-blurring on the host once the single-pass SVG filter is live.
@@ -418,9 +578,24 @@ export function liquidGlassLens(node: HTMLElement, options: LiquidGlassLensOptio
     node.dataset.lgActive = "true";
   }
 
-  function schedule() {
+  function scheduleFrame() {
     if (!current.enabled || frame || typeof requestAnimationFrame === "undefined") return;
     frame = requestAnimationFrame(render);
+  }
+
+  function schedule() {
+    if (!current.enabled) return;
+    const delay = current.debounceMs ?? 0;
+    if (delay > 0) {
+      clearPending();
+      suspendForResize();
+      debounceTimer = setTimeout(() => {
+        debounceTimer = undefined;
+        scheduleFrame();
+      }, delay);
+      return;
+    }
+    scheduleFrame();
   }
 
   function setup() {
@@ -439,7 +614,12 @@ export function liquidGlassLens(node: HTMLElement, options: LiquidGlassLensOptio
 
   return {
     update(next: LiquidGlassLensOptions) {
-      const changed = next.enabled !== current.enabled || next.intensity !== current.intensity;
+      const changed =
+        next.enabled !== current.enabled ||
+        next.intensity !== current.intensity ||
+        next.profile !== current.profile ||
+        next.maxBezel !== current.maxBezel ||
+        next.debounceMs !== current.debounceMs;
       current = next;
       if (!current.enabled) {
         teardown();
