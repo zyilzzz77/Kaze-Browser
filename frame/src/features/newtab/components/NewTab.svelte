@@ -461,7 +461,7 @@
   });
   const id = $props.id();
   let fieldWidth = $derived(notchWidth(width, page.notch));
-  let fieldTop = $derived(page.fieldTop > 0 ? page.fieldTop : 10);
+  let fieldTop = $derived(page.fieldTop > 0 ? page.fieldTop : 8);
   let fieldHeight = $derived(page.notch.height - page.fieldTop);
   let letters = $derived(
     `scale(${page.mark.w / WORDMARK.width}) ` +

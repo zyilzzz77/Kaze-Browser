@@ -1,9 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
+  HERO_LENS_PRESETS,
   LENS_PRESETS,
+  SHEET_LENS_PRESETS,
   buildRimProfile,
   computeLensBuffers,
   quantizePx,
+  resolveLensParams,
   roundedRectSdf,
   snellOffset,
   squircleHeight,
@@ -59,5 +62,47 @@ describe("liquid-glass-lens optics (tomacco/amazing-glass MIT model)", () => {
     expect(profile.at(0)).toBe(0);
     expect(profile.at(16)).toBe(0);
     expect(profile.at(2)).toBeGreaterThan(0);
+  });
+
+  test("HERO_LENS_PRESETS sharpens concave lensing while keeping pill interior strictly neutral", () => {
+    const hero = HERO_LENS_PRESETS.balanced;
+    expect(hero.blur).toBeLessThanOrEqual(6);
+    expect(hero.depth).toBeGreaterThanOrEqual(1.38);
+    expect(hero.dispersion).toBeGreaterThanOrEqual(0.034);
+    expect(hero.ior).toBe(1.5);
+
+    const w = 220;
+    const h = 48;
+    const { disp, spec, scale } = computeLensBuffers(w, h, 24, hero);
+    expect(scale).toBeGreaterThan(LENS_PRESETS.balanced.depth * 5);
+    const centerIdx = (Math.floor(h / 2) * w + Math.floor(w / 2)) * 4;
+    expect([
+      disp[centerIdx],
+      disp[centerIdx + 1],
+      disp[centerIdx + 2],
+      disp[centerIdx + 3],
+    ]).toEqual([128, 128, 128, 255]);
+    // Outer bezel pixel near top edge must exhibit non-neutral Snell bending & specular rim.
+    const rimIdx = (2 * w + Math.floor(w / 2)) * 4;
+    expect(disp[rimIdx + 1]).not.toBe(128);
+    expect(spec[rimIdx + 3]).toBeGreaterThan(0);
+  });
+
+  test("SHEET_LENS_PRESETS caps bezel <= 18px so top/bottom suggestion rows stay undistorted", () => {
+    const sheet = resolveLensParams("balanced", "sheet", 18);
+    expect(sheet.maxBezel).toBeLessThanOrEqual(18);
+    expect(SHEET_LENS_PRESETS.balanced.maxBezel).toBeLessThanOrEqual(18);
+
+    const w = 560;
+    const h = 240;
+    const { disp } = computeLensBuffers(w, h, 22, sheet);
+    // Outer bezel pixel (y = 3) refracts vertically.
+    const outerIdx = (3 * w + Math.floor(w / 2)) * 4;
+    expect(disp[outerIdx + 1]).not.toBe(128);
+    // Interior pixels at y = 20 and y = h - 20 (where first/last suggestion text sits) are 100% neutral.
+    const topRowIdx = (20 * w + Math.floor(w / 2)) * 4;
+    const bottomRowIdx = ((h - 20) * w + Math.floor(w / 2)) * 4;
+    expect([disp[topRowIdx], disp[topRowIdx + 1]]).toEqual([128, 128]);
+    expect([disp[bottomRowIdx], disp[bottomRowIdx + 1]]).toEqual([128, 128]);
   });
 });

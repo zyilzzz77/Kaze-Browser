@@ -26,23 +26,11 @@
  * `ui.surface-style` is "default" without leaking glass onto tabs or chrome.
  */
 :root {
-  --hero-glass-pill-bg: linear-gradient(
-      145deg,
-      rgb(255 255 255 / 11%),
-      rgb(180 215 255 / 7%)
-    )
+  --hero-glass-pill-bg: linear-gradient(145deg, rgb(255 255 255 / 11%), rgb(180 215 255 / 7%))
     rgb(15 22 38 / 10%);
-  --hero-glass-pill-hover: linear-gradient(
-      145deg,
-      rgb(255 255 255 / 16%),
-      rgb(195 226 255 / 11%)
-    )
+  --hero-glass-pill-hover: linear-gradient(145deg, rgb(255 255 255 / 16%), rgb(195 226 255 / 11%))
     rgb(15 22 38 / 12%);
-  --hero-glass-sheet-bg: linear-gradient(
-      155deg,
-      rgb(255 255 255 / 11%),
-      rgb(180 215 255 / 7%)
-    )
+  --hero-glass-sheet-bg: linear-gradient(155deg, rgb(255 255 255 / 11%), rgb(180 215 255 / 7%))
     rgb(12 20 36 / 14%);
   --hero-glass-pill-backdrop: blur(8px) saturate(1.78) brightness(1.08) contrast(1.02);
   --hero-glass-sheet-backdrop: blur(13px) saturate(1.78) brightness(1.08) contrast(1.02);
@@ -57,7 +45,7 @@
   --hero-glass-subcard-bg: rgb(255 255 255 / 10%);
   --hero-glass-subcard-hover: rgb(255 255 255 / 16%);
   --hero-glass-divider: rgb(215 235 255 / 20%);
-  --hero-glass-ink: #ffffff;
+  --hero-glass-ink: #fff;
   --hero-glass-ink-muted: rgb(255 255 255 / 88%);
   --hero-glass-ink-faint: rgb(240 248 255 / 74%);
   --hero-glass-text-shadow: 0 1px 2px rgb(6 12 24 / 52%), 0 0 1px rgb(6 12 24 / 32%);
@@ -65,21 +53,9 @@
 }
 
 :root[data-theme="light"] {
-  --hero-glass-pill-bg: linear-gradient(
-    145deg,
-    rgb(255 255 255 / 26%),
-    rgb(235 245 255 / 18%)
-  );
-  --hero-glass-pill-hover: linear-gradient(
-    145deg,
-    rgb(255 255 255 / 38%),
-    rgb(242 248 255 / 28%)
-  );
-  --hero-glass-sheet-bg: linear-gradient(
-    155deg,
-    rgb(255 255 255 / 32%),
-    rgb(238 246 255 / 24%)
-  );
+  --hero-glass-pill-bg: linear-gradient(145deg, rgb(255 255 255 / 26%), rgb(235 245 255 / 18%));
+  --hero-glass-pill-hover: linear-gradient(145deg, rgb(255 255 255 / 38%), rgb(242 248 255 / 28%));
+  --hero-glass-sheet-bg: linear-gradient(155deg, rgb(255 255 255 / 32%), rgb(238 246 255 / 24%));
   --hero-glass-pill-backdrop: blur(8px) saturate(1.68) brightness(1.06) contrast(1.01);
   --hero-glass-sheet-backdrop: blur(13px) saturate(1.68) brightness(1.06) contrast(1.01);
   --hero-glass-rim-lit: rgb(255 255 255 / 92%);
