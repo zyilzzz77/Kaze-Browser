@@ -849,6 +849,9 @@
     --row-pressed: var(--hero-glass-subcard-hover);
     --row-rim: var(--hero-glass-row-active-rim);
     --color-border: var(--hero-glass-divider);
+    --favicon-rest-opacity: 1;
+    --favicon-rest-saturation: 1;
+    --favicon-plate: var(--hero-glass-favicon-plate);
 
     isolation: isolate;
   }
@@ -858,8 +861,12 @@
     text-shadow: var(--hero-glass-text-shadow);
   }
 
+  /* Restrict drop-shadow strictly to monochrome chrome UI glyphs, never site
+     favicons (canvas/img/.favicon-plate) or pinned brand tiles. */
   .browser-sidebar[data-hero-glass="true"]
-    :global(:is(header svg, .space-chip svg, .space-new-tab svg, .rail-site svg, .essential svg)) {
+    :global(
+      :is(header .icon-button svg, .space-chip svg, .space-new-tab svg, .favicon-fallback svg)
+    ) {
     filter: var(--hero-glass-icon-shadow);
   }
 

@@ -30,6 +30,8 @@
   --hero-glass-ink-faint: rgb(240 248 255 / 74%);
   --hero-glass-text-shadow: 0 1px 2px rgb(6 12 24 / 52%), 0 0 1px rgb(6 12 24 / 32%);
   --hero-glass-icon-shadow: drop-shadow(0 1px 1.5px rgb(6 12 24 / 45%));
+  --hero-glass-favicon-plate: rgb(255 255 255 / 94%);
+  --hero-glass-resize-hover: rgb(225 242 255 / 32%);
 }
 
 :root[data-theme="light"] {
@@ -50,6 +52,8 @@
   --hero-glass-ink-faint: rgb(15 23 42 / 62%);
   --hero-glass-text-shadow: 0 1px 1px rgb(255 255 255 / 55%);
   --hero-glass-icon-shadow: drop-shadow(0 1px 1px rgb(255 255 255 / 45%));
+  --hero-glass-favicon-plate: rgb(15 23 42 / 86%);
+  --hero-glass-resize-hover: rgb(15 23 42 / 24%);
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -69,6 +73,8 @@
     --hero-glass-ink-faint: var(--color-faint);
     --hero-glass-text-shadow: none;
     --hero-glass-icon-shadow: none;
+    --hero-glass-favicon-plate: color-mix(in srgb, var(--color-text) 88%, transparent);
+    --hero-glass-resize-hover: var(--color-muted);
   }
 }
 
@@ -80,5 +86,7 @@
     --hero-glass-row-active-rim: none;
     --hero-glass-text-shadow: none;
     --hero-glass-icon-shadow: none;
+    --hero-glass-favicon-plate: color-mix(in srgb, var(--color-text) 88%, transparent);
+    --hero-glass-resize-hover: var(--color-muted);
   }
 }
